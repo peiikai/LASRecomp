@@ -6667,6 +6667,7 @@ static NvnTexture *sc_shmap;  // the game's shadow map this frame and its light 
 static float sc_lvp[16], sc_lzn, sc_lzf;
 static bool sc_ldm1;
 static uint64_t sc_lframe = ~0ull;
+static float sc_green;  // this draw: a bonked winter tree's green (0..1: weather_tree_green)
 static int sc_tree;  // this draw: a tree shaken bare, its slot 1..6 (stencil bits 1-3), 7 a face tree, 0: none
 static int sc_mark;  // this draw: 0 as the game has it, 1 the level's model, 2 anything else, 3 grass and bushes,
                      // 4 a character
@@ -6733,7 +6734,7 @@ static void snow_cover_encode(void) {
 
 // before each draw: renderer.m's snow_cover_check (the same tests; the comments there say why)
 static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
-    sc_mark = sc_tree = 0;
+    sc_mark = sc_tree = 0, sc_green = 0;
     uint64_t frame = renderer_exec_frame();
     if (sc_done == frame || !st.rt.depth) return;
     NvnTexture *sd = st.rt.depth;  // (the shadow pass: its light - renderer.m)
@@ -6754,7 +6755,8 @@ static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
         snow_cover_encode();
         return;
     }
-    if (!weather_snow_on()) return;
+    bool cover = weather_snow_on();  // (no snow on the ground in Winter: only the trees, for a bonk - no marks)
+    if (!cover && !weather_trees_on()) return;
     uint64_t s4 = st.ubuf[0][4].addr ? st.ubuf[0][4].size : 0, inst = indexed ? r->x[6] : r->x[4];
     bool level = (s4 == 912 || s4 == 928) && inst <= 1 && st.ubuf[0][1].addr && st.ubuf[0][1].size == 1024;
     if (level && st.rt.ncolor) {  // (the water is part of the level's model: told by its maps)
@@ -6807,18 +6809,19 @@ static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
         if (actor && (sc_mark == 2 || animated)) sc_mark = 4;
         if (st.rt.ncolor && !level) {  // (grass and bushes: a dusting; trees: their bonk slot; rocks, face trees)
             enum { FC = 1024 };
-            static struct { uint64_t key; bool fol, tree, rock, face; } fc[FC];
+            static struct { uint64_t key; bool fol, tree, rock, face, bonk; } fc[FC];
             uint64_t key = ((uint64_t)(uintptr_t)pr * 0x9E3779B97F4A7C15ull ^ st.vbuf[0].addr) | 1;
             uint32_t k = (uint32_t)(key ^ key >> 29) & (FC - 1);
             if (fc[k].key != key) {
-                bool fol = false, tree = false, rock = false, face = false;
+                bool fol = false, tree = false, rock = false, face = false, bonk = false;
                 for (int i = 0; i < pr->fi->ntex; i++) {
                     int c = tex_class(shader_texture_object(1, &pr->fi->tex[i]));
                     fol |= c == 18 || c == 23 || c == 24;  // (S_BUSH, S_LIME, S_LAWN)
-                    tree |= c == 16 || c == 17 || c == 22;  // (S_TREE, S_PALM, S_MYST)
+                    tree |= c == 16 || c == 17 || c == 22 || c == 28;  // (S_TREE, S_PALM, S_MYST, S_OBJTREE: canopies)
+                    bonk |= c == 28;  // (S_OBJTREE: the trees Link can bonk - only they shake, weather.c)
                     rock |= c == 27, face |= c == 26;  // (S_ROCK, S_FACE)
                 }
-                fc[k].key = key, fc[k].fol = fol, fc[k].tree = tree, fc[k].rock = rock, fc[k].face = face;
+                fc[k].key = key, fc[k].fol = fol, fc[k].tree = tree, fc[k].rock = rock, fc[k].face = face, fc[k].bonk = bonk;
             }
             if (promoted && sc_mark == 4 && (fc[k].tree || fc[k].rock || fc[k].face)) sc_mark = 1;  // (scenery by its maps, even moving)
             if (fc[k].fol || (sc_mark == 1 && !fc[k].tree && !fc[k].rock && !fc[k].face)) sc_mark = 3;
@@ -6826,10 +6829,11 @@ static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
             else if (sc_mark == 1 && fc[k].tree && st.ubuf[0][3].addr && st.ubuf[0][3].size == 144) {
                 const float *m = (const float *)(uintptr_t)st.ubuf[0][3].addr;
                 float pos[3] = {m[3], m[7], m[11]};
-                sc_tree = weather_snow_tree(pos);
+                if (fc[k].bonk) sc_tree = weather_snow_tree(pos), sc_green = weather_tree_green(pos);
             }
         }
     }
+    if (!cover) sc_mark = sc_tree = 0;
     if (!scene || !level || blended || !st.ds[0]) return;
     sc_color = st.rt.color[0], sc_depth = st.rt.depth, sc_frame = frame;
     memcpy(sc_vp, (const float *)(uintptr_t)st.ubuf[0][1].addr, sizeof sc_vp);
@@ -7215,6 +7219,7 @@ static void draw_(CmdRec *r, bool indexed) {
             if (b && b->tp > 0) recolour_add(recol, recolour_class_of(b->tp - 1));
         }
         recolour_tint_draw(recol, tint);  // (the highlights below win)
+        if (sc_green > 0) recolour_tint_toward_none(tint, sc_green);  // (a bonked winter tree: weather.c)
         extern bool pot_tint(const float *m, float tint[8], uint64_t mesh);
         extern bool pot_glow_active(void);
         // (uniform buffer 2 = the model matrix, hardware cbuf 5 - only when the vertex shader reads it: a binding left
@@ -7529,6 +7534,7 @@ static void draw_(CmdRec *r, bool indexed) {
             extern void pot_gold_tint(float tint[8]);
             if (run_gold[ri]) pot_gold_tint(rtint);
             else recolour_tint_draw(recol, rtint);
+            if (!run_gold[ri] && sc_green > 0) recolour_tint_toward_none(rtint, sc_green);
             uint32_t rdyn[MAX_BIND], nrdyn = 0;
             VkDescriptorSet rset = stage_set(pr, pr->set_layout[1], 1, 1, pr->fi, rs0, rtint, 0, 0, 0, fii, rdyn, &nrdyn);
             rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pr->layout, 1, 1, &rset, nrdyn, nrdyn ? rdyn : NULL);

@@ -260,6 +260,17 @@ void recolour_tint_draw(const int cls[2], float tint[RECOLOUR_TINT_FLOATS]) {
     memcpy(tint + 8, t2, sizeof t2);
 }
 
+void recolour_tint_toward_none(float tint[RECOLOUR_TINT_FLOATS], float k) {
+    for (int w = 0; w < RECOLOUR_TINT_FLOATS; w += 8) {
+        if (tint[w + 3] >= 0) continue;  // (not a recolour window)
+        float sh = tint[w] > 0.5f ? tint[w] - 1 : tint[w];
+        sh *= 1 - k;
+        tint[w] = sh < 0 ? sh + 1 : sh;
+        for (int i = 1; i <= 2; i++) tint[w + i] += (1 - tint[w + i]) * k;
+        tint[w + 7] += (1 - tint[w + 7]) * k;
+    }
+}
+
 void recolour_tint(int cls, float tint[8]) {
     for (int k = 0; g_options[k]; k++)
         if (cls >= g_options[k]->cls_lo && cls <= g_options[k]->cls_hi) {

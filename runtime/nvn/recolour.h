@@ -46,6 +46,8 @@ void recolour_tint(int cls, float tint[8]);
 void recolour_add(int cls[2], int c);
 // The draw's recolour tint for its classes: cls[0]'s, and cls[1]'s as the second window when both are on and differ
 void recolour_tint_draw(const int cls[2], float tint[RECOLOUR_TINT_FLOATS]);
+// A draw's tint moved toward none by k (0..1: 1 the game's own colours - a bonked winter tree's green, weather.c)
+void recolour_tint_toward_none(float tint[RECOLOUR_TINT_FLOATS], float k);
 // Packs a recolour tint: hue moved by `shift` (turns), saturation / value scaled, for colours whose hue lies within
 // `width` (turns; >= 0.5: any) of `centre` and whose saturation is at least `min_sat` (all in the shader's HSV of
 // the gamma-encoded colour). spread: their hues' distance from `centre` is scaled by it (1: a plain shift; 0: all

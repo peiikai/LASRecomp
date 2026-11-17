@@ -23,7 +23,9 @@
 // graveyard's is drawn dark teal; S_FERN: the Mysterious Woods' ferns, olive fronds beside a brown trunk in one map.
 // Never tinted, for the snow on the ground only (renderer.m, snow_cover_check): S_FACE the face trees around Crazy
 // Tracy's and the Tabahl Wasteland, S_ROCK the liftable rocks)
-enum { S_TREE = 16, S_PALM, S_BUSH, S_GRASS, S_SAND, S_BEACH, S_MYST, S_LIME, S_LAWN, S_FERN, S_FACE, S_ROCK };
+// S_OBJTREE: the round trees Link can bonk (ObjTree), tinted as S_TREE - the snow pass tells them apart: only they
+// shake their snow off, and in Winter turn green a while (weather.c)
+enum { S_TREE = 16, S_PALM, S_BUSH, S_GRASS, S_SAND, S_BEACH, S_MYST, S_LIME, S_LAWN, S_FERN, S_FACE, S_ROCK, S_OBJTREE };
 
 static bool ends_alb(const char *t) { size_t n = strlen(t); return n > 4 && !strcmp(t + n - 4, "_alb"); }
 static bool pre(const char *t, const char *p) { return !strncmp(t, p, strlen(p)); }
@@ -35,7 +37,8 @@ static int field(int source, const char *t) {  // Field.bntx (the overworld's te
     if (pre(t, "MI_MysteriousTree_01_")) return S_MYST;
     if (pre(t, "MI_TabahlTree_01_")) return S_FACE;  // (the face trees: bark, nothing to tint)
     if (pre(t, "MI_Rock_01_")) return S_ROCK;
-    if (pre(t, "MI_Tree_01_") || pre(t, "MI_d2_2d_ha_") || pre(t, "MI_BdTel")) return S_TREE;
+    if (pre(t, "MI_Tree_01_")) return S_OBJTREE;
+    if (pre(t, "MI_d2_2d_ha_") || pre(t, "MI_BdTel")) return S_TREE;
     // lime and olive foliage (60-110 degrees: at or past the canopies' window's edge)
     if (pre(t, "MI_RiverTree_02_") || pre(t, "MI_Leaf_01_") || pre(t, "MI_TravellersTree_01_") ||
         pre(t, "MI_plants_01_") || pre(t, "MI_Osmunda_01_") || pre(t, "MI_LivelyWood_01_02_") ||
@@ -171,4 +174,4 @@ static bool tint(int cls, float t[8]) {
 }
 
 const RecolourOption g_recolour_seasons = {"leaves / grass / sand", k_sources, (int)(sizeof k_sources / sizeof *k_sources), S_TREE,
-                                           S_ROCK, tint};
+                                           S_OBJTREE, tint};

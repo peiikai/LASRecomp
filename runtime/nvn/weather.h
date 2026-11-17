@@ -106,6 +106,10 @@ float weather_snow_now(void);  // (their time base: the weather's time)
 // A tree drawn this frame (the renderer: a scenery actor with canopy maps; its model's world position): which shaken
 // tree slot it is (1..6, its snow regrowing after a bonk), 0: none
 int weather_snow_tree(const float pos[3]);
+// In Winter (issue #831): whether the snow pass should look for trees (a bonk turns one green), and how green the tree
+// at pos shows now (0: the season's colours, 1: the game's own)
+bool weather_trees_on(void);
+float weather_tree_green(const float pos[3]);
 // A scenery-looking actor drawn this frame (one drawn with the level's own shaders): whether it is animated - an
 // animal (its vertex data, posed for each frame, keeps changing), not a prop or a rock (still). key: its vertex
 // buffer's address, vtx / size: the data there. Render thread
