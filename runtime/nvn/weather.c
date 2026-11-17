@@ -56,17 +56,26 @@ static uint32_t mix32(uint32_t h) {
 
 static int g_random = WEATHER_OFF;  // Random: rolled each time the overworld is entered
 static int g_seasonal = WEATHER_OFF, g_seasonal_of = -2;  // On: rolled from the season (of), the same way
+static double g_on_t;                       // On: the overworld's time (s), counted while it's on screen
+static double g_storm_at, g_storm_len;      // On: when the storm was rolled (g_on_t), how long it lasts
 static bool snowy(int kind) { return kind == WEATHER_SNOW || kind == WEATHER_BLIZZARD; }
 static bool g_outdoors;
 
 int weather_current(void) {
     if (weather_cycle_on()) return weather_cycle_kind(NULL);
     int s = setting();
-    return s == WEATHER_RANDOM ? g_random : s == WEATHER_ON ? g_seasonal : s;
+    if (s != WEATHER_ON) return s == WEATHER_RANDOM ? g_random : s;
+    if (g_seasonal != WEATHER_STORM) return g_seasonal;
+    // (a storm grows out of rain and ends in it: rain 10 s, the storm, rain 10 s, then clear until the next roll -
+    // user 2026-11-17)
+    double e = g_on_t - g_storm_at;
+    return e < 10 || (e >= 10 + g_storm_len && e < 20 + g_storm_len) ? WEATHER_RAIN
+         : e < 10 + g_storm_len ? WEATHER_STORM : WEATHER_OFF;
 }
 
 // On (issue #831, user 2026-11-16): Winter snows, sometimes a blizzard; Spring and Autumn can rain; Summer is mostly
-// clear, but when it rains it storms. A season the rows match none of: Summer's.
+// clear, but when it rains it storms. A storm is 2-4 min between 10 s of rain each side (weather_current). A season
+// the rows match none of: Summer's.
 static float frand(void);
 static void seasonal_roll(void) {
     int season = season_current();
@@ -78,7 +87,11 @@ static void seasonal_roll(void) {
     case SEASON_AUTUMN: k = r < 0.1f ? WEATHER_STORM : r < 0.45f ? WEATHER_RAIN : WEATHER_OFF; break;
     default: k = r < 0.2f ? WEATHER_STORM : WEATHER_OFF; break;
     }
+    static float test = -1;  // LARECOMP_WEATHER_ON_STORM=<s> (test): every roll a storm, that long
+    if (test < 0) test = getenv("LARECOMP_WEATHER_ON_STORM") ? (float)atof(getenv("LARECOMP_WEATHER_ON_STORM")) : 0;
+    if (test > 0) k = WEATHER_STORM;
     g_seasonal = k, g_seasonal_of = season;
+    if (k == WEATHER_STORM) g_storm_at = g_on_t, g_storm_len = test > 0 ? test : 120 + 120 * frand();  // (2-4 min)
     if (setting() == WEATHER_ON) LOG("[weather] on: season %d -> %d\n", season, k);
 }
 
@@ -739,8 +752,12 @@ bool weather_frame(WeatherFrame *f, uint64_t frame, const float probe[WEATHER_PR
     }
     if (field && (!g_outdoors || season_current() != g_seasonal_of)) seasonal_roll();  // (and as the season turns)
     g_outdoors = field;
+    if (field && dt > 0 && dt < 0.25) g_on_t += dt;
     float level = 1;  // (the weather cycle: a change fading the old weather out and the new one in)
     int kind = weather_cycle_on() ? weather_cycle_kind(&level) : weather_current();
+    static int on_was = -1;
+    if (setting() == WEATHER_ON && kind != on_was) LOG("[weather] on: now %d\n", kind);
+    on_was = kind;
     if (field && dt > 0 && dt < 0.25) {  // the snow on the ground: builds while it snows, melts otherwise
         if (g_build < 0) g_build = env_f("LARECOMP_SNOW_BUILD", 90), g_cover = env_f("LARECOMP_SNOW_COVER", 0);  // (test)
         g_cover = snowy(kind) ? fminf(1, g_cover + (float)dt / (kind == WEATHER_BLIZZARD ? g_build * 0.45f : g_build))  // (a blizzard: faster)
