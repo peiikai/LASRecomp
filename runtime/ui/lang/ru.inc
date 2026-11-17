@@ -883,7 +883,7 @@
 {"Companions allowed in dungeons", "Спутники в подземельях"},
 {"Companions follow Link into dungeons, and the logic counts on what they can do there, like the Flying Rooster standing in for Roc's Feather.", "Спутники следуют за Линком в подземелья, и логика учитывает, что они могут там сделать: например, летающий петух заменяет перо птицы Рух."},
 {"Weather Cycle", "Смена погоды"},
-{"Adds a weather cycle, including storm and blizzard hazards.", "Добавляет смену погоды с опасностями грозы и метели."},
+{"Adds a season and weather cycle, including storm and blizzard hazards.", "Добавляет смену сезонов и погоды с опасностями грозы и метели."},
 {"Randomize music", "Случайная музыка"},
 {"Shuffles the game's music.", "Перемешивает музыку игры."},
 {"Randomize Cosmetics", "Случайный внешний вид"},

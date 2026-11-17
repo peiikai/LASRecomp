@@ -883,7 +883,7 @@
 {"Companions allowed in dungeons", "Begleiter in Labyrinthen"},
 {"Companions follow Link into dungeons, and the logic counts on what they can do there, like the Flying Rooster standing in for Roc's Feather.", "Begleiter folgen Link in Labyrinthe, und die Logik rechnet mit dem, was sie dort können, etwa dass der Fliegende Gockel die Greifenfeder ersetzt."},
 {"Weather Cycle", "Wetterwechsel"},
-{"Adds a weather cycle, including storm and blizzard hazards.", "Fügt einen Wetterwechsel hinzu, mit Gefahren durch Gewitter und Schneestürme."},
+{"Adds a season and weather cycle, including storm and blizzard hazards.", "Fügt einen Wechsel von Jahreszeiten und Wetter hinzu, mit Gefahren durch Gewitter und Schneestürme."},
 {"Randomize music", "Musik mischen"},
 {"Shuffles the game's music.", "Mischt die Musik des Spiels."},
 {"Randomize Cosmetics", "Zufällige Kosmetik"},

@@ -883,7 +883,7 @@
 {"Companions allowed in dungeons", "Metgezellen in kerkers"},
 {"Companions follow Link into dungeons, and the logic counts on what they can do there, like the Flying Rooster standing in for Roc's Feather.", "Metgezellen volgen Link de kerkers in, en de logica rekent op wat ze daar kunnen, zoals de vliegende haan die de Roc-veer vervangt."},
 {"Weather Cycle", "Weerwisseling"},
-{"Adds a weather cycle, including storm and blizzard hazards.", "Voegt een weerwisseling toe, met de gevaren van onweer en sneeuwstormen."},
+{"Adds a season and weather cycle, including storm and blizzard hazards.", "Voegt een wisseling van seizoenen en weer toe, met de gevaren van onweer en sneeuwstormen."},
 {"Randomize music", "Muziek willekeurig"},
 {"Shuffles the game's music.", "Schudt de muziek van het spel."},
 {"Randomize Cosmetics", "Uiterlijk willekeurig"},

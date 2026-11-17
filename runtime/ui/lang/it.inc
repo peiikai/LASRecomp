@@ -883,7 +883,7 @@
 {"Companions allowed in dungeons", "Compagni nei labirinti"},
 {"Companions follow Link into dungeons, and the logic counts on what they can do there, like the Flying Rooster standing in for Roc's Feather.", "I compagni seguono Link nei labirinti, e la logica tiene conto di cosa possono fare lì, come il gallo volante al posto della piuma di Roc."},
 {"Weather Cycle", "Ciclo meteo"},
-{"Adds a weather cycle, including storm and blizzard hazards.", "Aggiunge un ciclo meteo, con i pericoli di temporali e bufere."},
+{"Adds a season and weather cycle, including storm and blizzard hazards.", "Aggiunge un ciclo di stagioni e meteo, con i pericoli di temporali e bufere."},
 {"Randomize music", "Musica casuale"},
 {"Shuffles the game's music.", "Mischia la musica del gioco."},
 {"Randomize Cosmetics", "Aspetto casuale"},

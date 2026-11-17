@@ -883,7 +883,7 @@
 {"Companions allowed in dungeons", "おともとダンジョンに入れる"},
 {"Companions follow Link into dungeons, and the logic counts on what they can do there, like the Flying Rooster standing in for Roc's Feather.", "おともがダンジョンの中までついてきて、ロジックもそこでできることを考慮します。たとえば空飛ぶニワトリはロック鳥の羽根のかわりになります。"},
 {"Weather Cycle", "天気の移り変わり"},
-{"Adds a weather cycle, including storm and blizzard hazards.", "嵐や吹雪の危険を含む、天気の移り変わりを加えます。"},
+{"Adds a season and weather cycle, including storm and blizzard hazards.", "嵐や吹雪の危険を含む、季節と天気の移り変わりを加えます。"},
 {"Randomize music", "BGMをランダムにする"},
 {"Shuffles the game's music.", "ゲームのBGMをシャッフルします。"},
 {"Randomize Cosmetics", "見た目をランダムにする"},

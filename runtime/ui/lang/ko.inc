@@ -883,7 +883,7 @@
 {"Companions allowed in dungeons", "던전에 동료 동행"},
 {"Companions follow Link into dungeons, and the logic counts on what they can do there, like the Flying Rooster standing in for Roc's Feather.", "동료가 던전 안까지 따라오며, 로직은 하늘을 나는 닭이 로크의 깃털 대신이 되는 것처럼 동료가 할 수 있는 일을 계산에 넣습니다."},
 {"Weather Cycle", "날씨 변화"},
-{"Adds a weather cycle, including storm and blizzard hazards.", "폭풍우와 눈보라의 위험을 포함한 날씨 변화를 더합니다."},
+{"Adds a season and weather cycle, including storm and blizzard hazards.", "폭풍우와 눈보라의 위험을 포함한 계절과 날씨 변화를 더합니다."},
 {"Randomize music", "음악 랜덤"},
 {"Shuffles the game's music.", "게임 음악을 섞습니다."},
 {"Randomize Cosmetics", "외형 랜덤"},

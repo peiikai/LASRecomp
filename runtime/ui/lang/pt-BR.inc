@@ -883,7 +883,7 @@
 {"Companions allowed in dungeons", "Companheiros nas masmorras"},
 {"Companions follow Link into dungeons, and the logic counts on what they can do there, like the Flying Rooster standing in for Roc's Feather.", "Os companheiros seguem Link nas masmorras, e a lógica conta com o que eles fazem lá, como o Galo Voador substituindo a Pena de Roc."},
 {"Weather Cycle", "Ciclo do clima"},
-{"Adds a weather cycle, including storm and blizzard hazards.", "Adiciona um ciclo do clima, com os perigos de tempestades e nevascas."},
+{"Adds a season and weather cycle, including storm and blizzard hazards.", "Adiciona um ciclo de estações e clima, com os perigos de tempestades e nevascas."},
 {"Randomize music", "Música aleatória"},
 {"Shuffles the game's music.", "Embaralha a música do jogo."},
 {"Randomize Cosmetics", "Visual aleatório"},

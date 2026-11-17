@@ -883,7 +883,7 @@
 {"Companions allowed in dungeons", "同伴可進入迷宮"},
 {"Companions follow Link into dungeons, and the logic counts on what they can do there, like the Flying Rooster standing in for Roc's Feather.", "同伴會跟著林克進入迷宮，邏輯會考慮他們在迷宮裡能做的事，例如由飛天雞代替洛克鳥的羽毛。"},
 {"Weather Cycle", "天氣循環"},
-{"Adds a weather cycle, including storm and blizzard hazards.", "加入天氣循環，包括暴風雨和暴風雪的危險。"},
+{"Adds a season and weather cycle, including storm and blizzard hazards.", "加入季節與天氣循環，包括暴風雨和暴風雪的危險。"},
 {"Randomize music", "音樂隨機化"},
 {"Shuffles the game's music.", "打亂遊戲的音樂。"},
 {"Randomize Cosmetics", "外觀隨機化"},
