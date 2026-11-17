@@ -761,6 +761,7 @@ bool weather_frame(WeatherFrame *f, uint64_t frame, const float probe[WEATHER_PR
     if (field && dt > 0 && dt < 0.25) {  // the snow on the ground: builds while it snows, melts otherwise
         if (g_build < 0) g_build = env_f("LARECOMP_SNOW_BUILD", 90), g_cover = env_f("LARECOMP_SNOW_COVER", 0);  // (test)
         g_cover = snowy(kind) ? fminf(1, g_cover + (float)dt / (kind == WEATHER_BLIZZARD ? g_build * 0.45f : g_build))  // (a blizzard: faster)
+                              : season_current() == SEASON_WINTER ? g_cover  // (it lies till spring: user 2026-11-17)
                               : fmaxf(0, g_cover - (float)dt / 30);
     }
     if (!field || kind == WEATHER_OFF || g_cam_frame != frame)
