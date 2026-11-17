@@ -242,6 +242,19 @@ void weather_player_tick_(Cpu *c, uint64_t frame) {
     pthread_mutex_unlock(&g_link_lock);
 }
 
+// A tree was bonked: the game's own bonk handler (ObjTree's, runtime/hle/hooks.c TREE_BONK_SITE), game thread. Where
+// Link is then picks the tree (the drawn one nearest him, snow_link). Told by Link's dash stopping dead before, which
+// missed short run-ups - a second bonk of the same tree from close by (user 2026-11-17)
+static float g_bonk[3];
+static double g_bonk_at;  // (host time; 0 none waiting)
+void weather_tree_bonk(void) {
+    pthread_mutex_lock(&g_link_lock);
+    bool near = g_link_n && host_now() - g_link_at < 0.5;  // (Link's position is kept only in snow, storms, Winter)
+    if (near) memcpy(g_bonk, g_link, sizeof g_bonk), g_bonk_at = host_now();
+    pthread_mutex_unlock(&g_link_lock);
+    if (near) LOG("[snow] tree bonked, Link at %.2f %.2f\n", g_bonk[0], g_bonk[2]);
+}
+
 static SnowPrint g_prints[64];  // made, not stamped yet (weather_snow_prints)
 static int g_nprints;
 static SnowPuff g_puffs[SNOW_PUFFS];  // a ring
@@ -368,7 +381,11 @@ static void snow_link(void) {
     uint64_t n;
     pthread_mutex_lock(&g_link_lock);
     memcpy(p, g_link, sizeof p), at = g_link_at, n = g_link_n;
+    float bonk[3];
+    double bonk_at = g_bonk_at;
+    memcpy(bonk, g_bonk, sizeof bonk), g_bonk_at = 0;
     pthread_mutex_unlock(&g_link_lock);
+    if (bonk_at > 0 && host_now() - bonk_at < 0.5) shake_tree(bonk[0], bonk[2], 3.0f);  // (not one from long ago)
     if (n == seen) return;
     double dt = at - lat;
     float dx = p[0] - lp[0], dy = p[1] - lp[1], dz = p[2] - lp[2], d = sqrtf(dx * dx + dz * dz);
@@ -377,16 +394,10 @@ static void snow_link(void) {
     memcpy(lp, p, sizeof lp), lat = at;
     if (fresh || dt <= 0 || dt > 0.25 || d > 2) { stride = 0; return; }  // (first sample, a pause, a warp)
     float v = d / (float)dt;
-    {   // a bonk: dashing (the boots), then stopped dead - the tree just ahead is shaken. LARECOMP_SNOW_BONK=<s>
-        // (test): one then, at the tree nearest Link
-        static float last_ux, last_uz;
+    {   // LARECOMP_SNOW_BONK=<s> (test): a bonk then, at the tree nearest Link
         static double test_at = -2;
         if (test_at == -2) test_at = getenv("LARECOMP_SNOW_BONK") ? atof(getenv("LARECOMP_SNOW_BONK")) : -1;
-        static float dash_v0 = -1;
-        if (dash_v0 < 0) dash_v0 = env_f("LARECOMP_SNOW_DASH", 6.5f);
-        if (spd > dash_v0 && v < 1.5f && d < 0.05f) shake_tree(p[0] + last_ux * 1.0f, p[2] + last_uz * 1.0f, 2.5f);
         if (test_at >= 0 && t >= test_at) test_at = -1, shake_tree(p[0], p[2], 12);
-        if (d > 0.01f) last_ux = dx / d, last_uz = dz / d;
     }
     spd += (fminf(v, 14) - spd) * 0.1f;  // (the samples' host times jitter: walking reads 4.5 +- 3)
     bool ground = fabsf(dy) / (float)dt < 0.8f;  // (not jumping / falling)

@@ -20,6 +20,7 @@ int rt_gohma_free(void);
 uint32_t rt_gohma_heading(uint64_t gohma, uint32_t track);
 int rt_crashout_skip(uint64_t o);
 void rt_dig_hole(Cpu *c);  // digs.c
+void weather_tree_bonk(void);  // runtime/nvn/weather.c
 uint64_t rt_hole_cap(void);
 void rt_frame_job_kickoff(uint64_t owner);  // delegate_null.c
 void rt_frame_job_finish(uint64_t job);
@@ -49,6 +50,7 @@ int rt_text_snap(void);
     X(DIG_HOLE_SITE) \
     X(HOLE_CAP_SITES_0) \
     X(HOLE_CAP_SITES_1) \
+    X(TREE_BONK_SITE) \
     X(EMPTY_HANDLER_SITE) \
     X(CHOICE_COUNT_SITE) \
     X(FRAME_JOB_KICKOFF_SITES_0) \
@@ -132,6 +134,9 @@ int rt_hook(Cpu *c, uint64_t site) {
         return rt_gohma_free() ? 2 : 0;
     case H_DIG_HOLE_SITE:  // DIG_HOLE_SITE - ldr x22, [sp, #8]: a hole was dug
         rt_dig_hole(c);
+        return 0;
+    case H_TREE_BONK_SITE:  // TREE_BONK_SITE - mov x19, x0: ObjTree's bonk handler (a dash into it) - its snow
+        weather_tree_bonk();
         return 0;
     case H_HOLE_CAP_SITES_0:  // HOLE_CAP_SITES - cmp x8, #0x51 / cmp x8, #0x50: dug-hole limit
         (void)subs64(c, c->x[8], rt_hole_cap());
