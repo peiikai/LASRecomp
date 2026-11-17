@@ -173,6 +173,7 @@ Use it with `LARECOMP_INPUT` (to get into a save) and `LARECOMP_SAVE_DIR` (so th
 | `LARECOMP_SEASON` | `random` | Turn Season: Random on (the seasons go round as you play). |
 | `LARECOMP_SEASON_START` | `spring`, `summer`, `autumn`, `winter` | A save without a season file starts in this season, 20 seconds before the next change. |
 | `LARECOMP_SEASON_SPEED` | multiplier | Run the season clock this many times faster. |
+| `LARECOMP_SEASON_LENGTH` | seconds | Each season lasts this long instead of 15 minutes (the 20-second fade stays). |
 | `LARECOMP_WEATHER_HARM` | 1 | Lightning shocks Link outside a Weather Cycle seed too. |
 | `LARECOMP_WEATHER_PUSH` | 1 | Blizzard wind pushes Link outside a Weather Cycle seed too. |
 | `LARECOMP_MENU_AT` | frame | Open the overlay menu at that frame. |

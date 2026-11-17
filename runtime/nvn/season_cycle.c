@@ -6,7 +6,8 @@
 // Saved with each save slot: savedataN.bin -> savedataN.bin.season, written with the save and matched to it by the
 // save's body CRC like the weather cycle's file; a save without one (a new file, an older save) starts in Spring.
 // Tests: LARECOMP_SEASON=random on without the setting; LARECOMP_SEASON_SPEED=<x> the clock x times faster;
-// LARECOMP_SEASON_START=spring|summer|autumn|winter (a save without a file starts there, 20 s left)
+// LARECOMP_SEASON_START=spring|summer|autumn|winter (a save without a file starts there, 20 s left);
+// LARECOMP_SEASON_LENGTH=<s> each season this long (the fade stays FADE s)
 #include "season.h"
 
 #include <pthread.h>
@@ -28,7 +29,6 @@
 extern int game_in_play(void);  // runtime/hle/warp.c
 
 #define BODY_CRC 0x5EC4
-#define LENGTH (15 * 60.0f)
 #define FADE 20.0f
 #define MAGIC 0x314E5353u  // "SSN1"
 
@@ -51,6 +51,12 @@ static struct { char path[1024]; Cycle c; } g_slots[8];  // (what each slot's fi
 static int g_nslots;
 // what the renderer shows (it asks per draw: no lock): bit 31 set, from (bits 0-3), to (4-7), the fade (8-23, /65535)
 static _Atomic uint32_t g_show;
+
+static float length(void) {  // (s)
+    static float len = -1;
+    if (len < 0) len = getenv("LARECOMP_SEASON_LENGTH") ? (float)atof(getenv("LARECOMP_SEASON_LENGTH")) : 0;
+    return len > 0 ? len : 15 * 60.0f;
+}
 
 static double host_now(void) {
     struct timespec ts;
@@ -79,7 +85,7 @@ static void publish(void) {  // (g_lock held)
 static void fresh(void) {
     memset(&g_c, 0, sizeof g_c);
     g_c.magic = MAGIC, g_c.from = -1, g_c.fade = FADE;
-    g_c.kind = SEASON_SPRING, g_c.left = LENGTH;
+    g_c.kind = SEASON_SPRING, g_c.left = length();
     const char *e = getenv("LARECOMP_SEASON_START");
     for (int i = 0; e && i < N_SEASONS; i++) if (!strcmp(e, name(i))) g_c.kind = i, g_c.left = 20;
     g_have = true;
@@ -132,7 +138,7 @@ void season_tick(void) {
         if ((g_c.left -= s) <= 0) {
             int n = (g_c.kind + 1) % N_SEASONS;
             LOG("[season] %s -> %s\n", name(g_c.kind), name(n));
-            g_c.from = g_c.kind, g_c.kind = n, g_c.fade = 0, g_c.left = LENGTH;
+            g_c.from = g_c.kind, g_c.kind = n, g_c.fade = 0, g_c.left = length();
         }
     }
     if (g_have) publish();
