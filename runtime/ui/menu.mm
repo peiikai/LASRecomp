@@ -974,7 +974,7 @@ static void tab_cosmetics(void) {
             g_settings.weather = order[v];
     }
     // (the season's colours over them: Cycle, or the seed's seasons unless the seed has its own cosmetics)
-    bool seasons = g_settings.season_cycle || (weather_cycle_on() && !cosmetics_seed_on());
+    bool seasons = weather_cycle_on() ? !cosmetics_seed_on() : g_settings.season_cycle;
     if (seasons) opt_disable_next();
     opt_colour("Leaves color", &g_settings.leaves, COL_SLOT_LEAVES, "The overworld's tree leaves and bushes.");
     if (seasons) opt_disable_next();

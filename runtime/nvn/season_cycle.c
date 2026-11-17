@@ -77,8 +77,11 @@ static int env_mode(void) {  // LARECOMP_SEASON=cycle (test): 1
 // (the seed's option and its own cosmetics, as of the last tick: the renderer asks per draw, and these read files)
 static _Atomic bool g_seed_seasons, g_seed_look;
 bool season_cycle_on(void) { return env_mode() || g_settings.season_cycle || atomic_load(&g_seed_seasons); }
-static bool colours_on(void) {  // (a seed's own cosmetics keep their colours under the seed's seasons)
-    return env_mode() || g_settings.season_cycle || (atomic_load(&g_seed_seasons) && !atomic_load(&g_seed_look));
+static bool colours_on(void) {  // (a seed's own cosmetics keep their colours under the seed's seasons, whatever
+                                // the Season row says: it's locked then)
+    if (env_mode()) return true;
+    if (atomic_load(&g_seed_seasons)) return !atomic_load(&g_seed_look);
+    return g_settings.season_cycle;
 }
 
 static void publish(void) {  // (g_lock held)
