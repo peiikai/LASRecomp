@@ -825,7 +825,7 @@ bool weather_frame(WeatherFrame *f, uint64_t frame, const float probe[WEATHER_PR
             uint32_t rgb;
             int sf, st;
             float sk;  // (Season: Cycle, or the seed's seasons - the season's leaves)
-            int season = season_blend(&sf, &st, &sk) ? (sk < 0.5f ? sf : st) : -1;
+            int season = season_blend(&sf, &st, &sk) && season_row_follows(0) ? (sk < 0.5f ? sf : st) : -1;
             CosColour lc = season >= 0 ? (CosColour){g_season_preset[season][0], 0} : g_settings.leaves;
             if (col_target(&lc, COL_SLOT_LEAVES, &rgb))  // (sRGB to the scene's linear)
                 for (int i = 0; i < 3; i++) f->leaf[i] = powf((float)((rgb >> (16 - 8 * i)) & 0xFF) / 255.0f, 2.2f);

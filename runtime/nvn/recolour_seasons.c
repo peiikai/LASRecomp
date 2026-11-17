@@ -145,7 +145,7 @@ static bool tint(int cls, float t[8]) {
     float spread, on, sh, sf, vf;
     int from, to;
     float k;
-    if (season_blend(&from, &to, &k)) {
+    if (season_blend(&from, &to, &k) && season_row_follows(g.row)) {
         // Season: Cycle - one season fading into the next: the two targets mixed (in RGB: autumn's orange pales on
         // its way to winter's white, spring's pink greys a little on its way to the game's green - mixing the hues
         // instead swung through other colours)

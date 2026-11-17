@@ -167,6 +167,8 @@ static bool season_clock(int *from, int *to, float *t) {
     return true;
 }
 
+bool season_row_follows(int row) { return row >= 0 && row < 3 && g_settings.season_follow[row]; }
+
 bool season_blend(int *from, int *to, float *t) { return colours_on() && season_clock(from, to, t); }
 
 int season_current(void) {

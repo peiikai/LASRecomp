@@ -639,6 +639,7 @@
 {"Autumn", "가을"},
 {"Winter", "겨울"},
 {"Cycle", "순환"},
+{"Follow cycle", "순환 따르기"},
 {"Cherry blossom", "벚꽃"},
 {"Mixed", "혼합"},
 {"Season", "계절"},

@@ -17,6 +17,8 @@ int season_current(void);
 // The colours of the seasons going round: the season fading out, the one coming in and how far (0..1, eased; from ==
 // to: no change on). False: none (not going round, or a seed's own cosmetics keep their colours).
 bool season_blend(int *from, int *to, float *t);
+// Whether row `row` (0 leaves, 1 grass, 2 sand) takes the seasons' colours ("Follow cycle"), else its own
+bool season_row_follows(int row);
 
 void season_tick(void);   // game thread, every frame (runtime/nvn/weather.c)
 void season_scene(void);  // a scene composite was drawn: the clock runs (weather_cycle_scene)

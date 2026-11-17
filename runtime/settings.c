@@ -70,6 +70,7 @@ Settings g_settings = {
     .chaos_letters = CHAOS_LETTERS_MAP,
     .diff_damage = 1.0f,
     .walk_speed = 1.0f,
+    .season_follow = {true, true, true},
     .walk_speed_dungeons = false,
     .upscaler = UPSCALE_SHARP,  // (MetalFX on macOS, AMD FSR 1 on Windows)
     .upscaler_auto = true,
@@ -365,6 +366,8 @@ void settings_load(void) {
         else if (!strcmp(key, "leaves")) col_parse(&g_settings.leaves, val);
         else if (!strcmp(key, "grass")) col_parse(&g_settings.grass, val), col_fix(&g_settings.grass, COL_SLOT_GRASS);
         else if (!strcmp(key, "sand")) col_parse(&g_settings.sand, val);
+        else if (!strcmp(key, "season_follow"))  // (the rows that follow the Cycle: "leaves,grass,sand", "" none)
+            for (int i = 0; i < 3; i++) g_settings.season_follow[i] = strstr(val, (const char *[]){"leaves", "grass", "sand"}[i]) != NULL;
         else if (!strcmp(key, "season")) g_settings.season_cycle = !strcmp(val, "cycle") || !strcmp(val, "random");  // (random: a test build's name)
         else if (!strcmp(key, "water")) col_parse(&g_settings.water, val);
         else if (!strcmp(key, "fences")) col_parse(&g_settings.fences, val);
@@ -505,6 +508,8 @@ void settings_save(void) {
         fprintf(f, "%s = %s\n", cols[i].key, v);
     }
     fprintf(f, "season = %s\n", g_settings.season_cycle ? "cycle" : "colors");
+    fprintf(f, "season_follow = %s%s%s\n", g_settings.season_follow[0] ? "leaves," : "", g_settings.season_follow[1] ? "grass," : "",
+            g_settings.season_follow[2] ? "sand" : "");
     fprintf(f, "enemy_colours = %s\n", k_enemy_colour_keys[g_settings.enemy_colours]);
     fprintf(f, "screen_filter = %s\n", k_screen_filter_keys[g_settings.screen_filter]);
     fprintf(f, "weather = %s\n", k_weather_keys[g_settings.weather]);

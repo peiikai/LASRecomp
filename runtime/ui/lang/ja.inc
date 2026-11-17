@@ -639,6 +639,7 @@
 {"Autumn", "秋"},
 {"Winter", "冬"},
 {"Cycle", "サイクル"},
+{"Follow cycle", "サイクルに合わせる"},
 {"Cherry blossom", "桜"},
 {"Mixed", "ミックス"},
 {"Season", "季節"},

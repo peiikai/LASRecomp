@@ -639,6 +639,7 @@
 {"Autumn", "Herbst"},
 {"Winter", "Winter"},
 {"Cycle", "Zyklus"},
+{"Follow cycle", "Zyklus folgen"},
 {"Cherry blossom", "Kirschblüte"},
 {"Mixed", "Gemischt"},
 {"Season", "Jahreszeit"},
