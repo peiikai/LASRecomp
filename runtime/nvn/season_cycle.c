@@ -35,7 +35,7 @@ extern int game_in_play(void);  // runtime/hle/warp.c
 #define MAGIC 0x314E5353u  // "SSN1"
 
 const int g_season_preset[N_SEASONS][3] = {
-    {9, COL_DEFAULT, COL_DEFAULT}, {COL_DEFAULT, COL_DEFAULT, COL_DEFAULT}, {2, 3, 3}, {10, 10, 10}};
+    {9, COL_DEFAULT, COL_DEFAULT}, {COL_DEFAULT, COL_DEFAULT, COL_DEFAULT}, {2, 3, 3}, {4, 10, 10}};
 
 typedef struct {
     uint32_t magic, crc;  // (the save's body CRC this goes with)
