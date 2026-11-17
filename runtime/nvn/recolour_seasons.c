@@ -146,7 +146,7 @@ static bool tint(int cls, float t[8]) {
     int from, to;
     float k;
     if (season_blend(&from, &to, &k)) {
-        // Season: Random - one season fading into the next: the two targets mixed (in RGB: autumn's orange pales on
+        // Season: Cycle - one season fading into the next: the two targets mixed (in RGB: autumn's orange pales on
         // its way to winter's white, spring's pink greys a little on its way to the game's green - mixing the hues
         // instead swung through other colours)
         CosColour ca = {g_season_preset[from][g.row], 0}, cb = {g_season_preset[to][g.row], 0};

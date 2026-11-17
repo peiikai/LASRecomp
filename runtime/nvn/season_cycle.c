@@ -1,11 +1,11 @@
-// The Cosmetics tab's Season: Random (issue #831): the seasons go round as you play, Spring -> Summer -> Autumn ->
+// The Cosmetics tab's Season: Cycle (issue #831): the seasons go round as you play, Spring -> Summer -> Autumn ->
 // Winter -> Spring, LENGTH s each; a change fades the overworld's Leaves, Grass and Sand colours over FADE s
 // (recolour_seasons.c blends the two seasons' tints). The clock runs as the weather cycle's does (weather_cycle.c):
 // while the game is in play and draws its scene - indoors and in dungeons too, not on the file select or behind a
 // menu. Weather "On" follows the season (weather.c).
 // Saved with each save slot: savedataN.bin -> savedataN.bin.season, written with the save and matched to it by the
 // save's body CRC like the weather cycle's file; a save without one (a new file, an older save) starts in Spring.
-// Tests: LARECOMP_SEASON=random on without the setting; LARECOMP_SEASON_SPEED=<x> the clock x times faster;
+// Tests: LARECOMP_SEASON=cycle on without the setting; LARECOMP_SEASON_SPEED=<x> the clock x times faster;
 // LARECOMP_SEASON_START=spring|summer|autumn|winter (a save without a file starts there, 20 s left);
 // LARECOMP_SEASON_LENGTH=<s> each season this long (the fade stays FADE s)
 #include "season.h"
@@ -67,12 +67,12 @@ static const char *name(int s) {
     return (const char *const[]){"spring", "summer", "autumn", "winter"}[s >= 0 && s < N_SEASONS ? s : 0];
 }
 
-static int env_mode(void) {  // LARECOMP_SEASON=random (test): 1
+static int env_mode(void) {  // LARECOMP_SEASON=cycle (test): 1
     static int env = -1;
-    if (env < 0) env = getenv("LARECOMP_SEASON") && !strcmp(getenv("LARECOMP_SEASON"), "random");
+    if (env < 0) env = getenv("LARECOMP_SEASON") && (!strcmp(getenv("LARECOMP_SEASON"), "cycle") || !strcmp(getenv("LARECOMP_SEASON"), "random"));
     return env;
 }
-bool season_random_on(void) { return env_mode() || g_settings.season_random; }
+bool season_cycle_on(void) { return env_mode() || g_settings.season_cycle; }
 
 static void publish(void) {  // (g_lock held)
     int from = g_have && g_c.from >= 0 && g_c.fade < FADE ? g_c.from : g_c.kind;
@@ -116,7 +116,7 @@ static void adopt(uint32_t crc) {
 }
 
 void season_tick(void) {
-    if (!season_random_on()) return;
+    if (!season_cycle_on()) return;
     static double last;
     double now = host_now(), dt = now - last;
     last = now;
@@ -146,7 +146,7 @@ void season_tick(void) {
 }
 
 bool season_blend(int *from, int *to, float *t) {
-    if (!season_random_on()) return false;
+    if (!season_cycle_on()) return false;
     uint32_t v = atomic_load(&g_show);
     if (!v) v = 0x80000000u | SEASON_SPRING | SEASON_SPRING << 4 | 65535u << 8;  // (no save in play yet)
     *from = (int)(v & 15), *to = (int)(v >> 4 & 15), *t = (v >> 8 & 65535) / 65535.0f;
@@ -172,7 +172,7 @@ static void slot_path(const char *path, char *out, size_t n) {  // (the save's o
 }
 
 // a save file was read into guest memory: its season, kept for when that save comes into play (read whatever the
-// setting: Random may be turned on after the file select)
+// setting: Cycle may be turned on after the file select)
 void season_save_read(const char *path, uint64_t addr, int64_t off, int64_t size) {
     if (off != 0 || size < BODY_CRC + 4) return;
     char p[1100];
@@ -195,7 +195,7 @@ void season_save_read(const char *path, uint64_t addr, int64_t off, int64_t size
 
 // a save file was written from guest memory: the season now goes with it (replaced whole, as the weather cycle's)
 void season_save_written(const char *path, uint64_t addr, int64_t off, int64_t size) {
-    if (off != 0 || size < BODY_CRC + 4 || !season_random_on()) return;
+    if (off != 0 || size < BODY_CRC + 4 || !season_cycle_on()) return;
     pthread_mutex_lock(&g_lock);
     if (!g_have) { pthread_mutex_unlock(&g_lock); return; }
     Cycle c = g_c;

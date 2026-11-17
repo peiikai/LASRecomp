@@ -905,17 +905,17 @@ static void tab_cosmetics(void) {
     if (opt_button("Randomize all", "Picks a random color for everything below.")) {
         for (int i = 0; i < COL_SLOTS; i++)  // (a named colour the row offers: shown as what it is)
             rows[i]->pick = col_random_pick(i, (unsigned)rand());
-        g_settings.season_random = false;  // (else Season: Random would hide the new leaves / grass / sand)
+        g_settings.season_cycle = false;  // (else Season: Cycle would hide the new leaves / grass / sand)
     }
     if (opt_button("Default all", "Puts everything on this page back to the game's normal look.")) {
         for (CosColour *c : rows) c->pick = COL_DEFAULT;
         g_settings.enemy_colours = 0;
         g_settings.screen_filter = 0;
         g_settings.weather = 0;
-        g_settings.season_random = false;
+        g_settings.season_cycle = false;
     }
     if (cosmetics_seed_on() && opt_button("Seed's look", "Puts everything on this page back to this seed's look."))
-        cosmetics_seed_apply(), g_settings.season_random = false;
+        cosmetics_seed_apply(), g_settings.season_cycle = false;
     opt_section("Colors");
     opt_colour("Tunic color", &g_settings.tunic, COL_SLOT_TUNIC, "Link's tunic color.");
     opt_colour("Heart color", &g_settings.hearts, COL_SLOT_HEARTS, "The color of the hearts on the HUD.");
@@ -925,23 +925,23 @@ static void tab_cosmetics(void) {
     opt_section("Overworld");
     {   // Season: fills Leaves, Grass and Sand at once (g_season_preset, runtime/nvn/season.h; Water stays out: it has
         // no season, and white water would read as ice; nor fences, walls or houses: wood and stone have none);
-        // Random goes round the seasons as you play (season_cycle.c, issue #831), over the three rows' own colours,
+        // Cycle goes round the seasons as you play (season_cycle.c, issue #831), over the three rows' own colours,
         // which wait for it to be turned off; "Mixed" when they match no season
-        static const char *const names[] = {LN("Spring"), LN("Summer"), LN("Autumn"), LN("Winter"), LN("Random"),
+        static const char *const names[] = {LN("Spring"), LN("Summer"), LN("Autumn"), LN("Winter"), LN("Cycle"),
                                              LN("Mixed")};
         int cur = 5;
-        if (g_settings.season_random) cur = 4;
+        if (g_settings.season_cycle) cur = 4;
         else
             for (int i = 0; i < N_SEASONS; i++)
                 if (g_settings.leaves.pick == g_season_preset[i][0] && g_settings.grass.pick == g_season_preset[i][1] &&
                     g_settings.sand.pick == g_season_preset[i][2])
                     cur = i;
         int v = cur;
-        // (Mixed is never chosen: it's there only while the colours match no season; Right stops at Random)
+        // (Mixed is never chosen: it's there only while the colours match no season; Right stops at Cycle)
         if (opt_choice("Season", &v, names, cur == 5 ? 6 : 5, 1,
-                       "Sets the leaves, grass and sand colors below. Random goes through the seasons as you play.") &&
+                       "Sets the leaves, grass and sand colors below. Cycle goes through the seasons as you play.") &&
             v != cur) {
-            g_settings.season_random = v == 4;
+            g_settings.season_cycle = v == 4;
             if (v < N_SEASONS) {
                 g_settings.leaves.pick = g_season_preset[v][0];
                 g_settings.grass.pick = g_season_preset[v][1];
@@ -967,11 +967,11 @@ static void tab_cosmetics(void) {
             !cycle)
             g_settings.weather = order[v];
     }
-    if (g_settings.season_random) opt_disable_next();
+    if (g_settings.season_cycle) opt_disable_next();
     opt_colour("Leaves color", &g_settings.leaves, COL_SLOT_LEAVES, "The overworld's tree leaves and bushes.");
-    if (g_settings.season_random) opt_disable_next();
+    if (g_settings.season_cycle) opt_disable_next();
     opt_colour("Grass color", &g_settings.grass, COL_SLOT_GRASS, "The overworld's grass.");
-    if (g_settings.season_random) opt_disable_next();
+    if (g_settings.season_cycle) opt_disable_next();
     opt_colour("Sand color", &g_settings.sand, COL_SLOT_SAND, "The beaches, the desert and other sandy ground.");
     opt_colour("Water color", &g_settings.water, COL_SLOT_WATER, "The sea, rivers, ponds, waterfalls and dungeon water.");
     opt_colour("Fence color", &g_settings.fences, COL_SLOT_FENCES, "The wooden fences.");

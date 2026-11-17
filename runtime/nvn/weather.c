@@ -242,7 +242,7 @@ void weather_player_tick(Cpu *c, uint64_t frame) {
 static void strike_tick(Cpu *c);
 void weather_player_tick_(Cpu *c, uint64_t frame) {
     weather_cycle_tick();
-    season_tick();  // (runtime/nvn/season_cycle.c: Season Random's clock)
+    season_tick();  // (runtime/nvn/season_cycle.c: Season Cycle's clock)
     int kind = weather_current();
     if (!g_outdoors || !(snowy(kind) || kind == WEATHER_STORM) || !level_is_field()) return;
     if (kind == WEATHER_STORM) strike_tick(c);
@@ -839,7 +839,7 @@ bool weather_frame(WeatherFrame *f, uint64_t frame, const float probe[WEATHER_PR
         f->fill[3] = storm ? 0.74f : 0.93f;  // (overcast: a storm's heavier clouds)
         if (storm) {  // (a few leaves blowing about: the Leaves colour if one is set, else the texture's own)
             uint32_t rgb;
-            int season = season_random_on() ? season_current() : -1;  // (Season: Random - the season's leaves)
+            int season = season_cycle_on() ? season_current() : -1;  // (Season: Cycle - the season's leaves)
             CosColour lc = season >= 0 ? (CosColour){g_season_preset[season][0], 0} : g_settings.leaves;
             if (col_target(&lc, COL_SLOT_LEAVES, &rgb))  // (sRGB to the scene's linear)
                 for (int i = 0; i < 3; i++) f->leaf[i] = powf((float)((rgb >> (16 - 8 * i)) & 0xFF) / 255.0f, 2.2f);

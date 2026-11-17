@@ -365,7 +365,7 @@ void settings_load(void) {
         else if (!strcmp(key, "leaves")) col_parse(&g_settings.leaves, val);
         else if (!strcmp(key, "grass")) col_parse(&g_settings.grass, val), col_fix(&g_settings.grass, COL_SLOT_GRASS);
         else if (!strcmp(key, "sand")) col_parse(&g_settings.sand, val);
-        else if (!strcmp(key, "season")) g_settings.season_random = !strcmp(val, "random");
+        else if (!strcmp(key, "season")) g_settings.season_cycle = !strcmp(val, "cycle") || !strcmp(val, "random");  // (random: a test build's name)
         else if (!strcmp(key, "water")) col_parse(&g_settings.water, val);
         else if (!strcmp(key, "fences")) col_parse(&g_settings.fences, val);
         else if (!strcmp(key, "walls")) col_parse(&g_settings.walls, val), col_fix(&g_settings.walls, COL_SLOT_WALLS);
@@ -504,7 +504,7 @@ void settings_save(void) {
         col_format(cols[i].c, v, sizeof v);
         fprintf(f, "%s = %s\n", cols[i].key, v);
     }
-    fprintf(f, "season = %s\n", g_settings.season_random ? "random" : "colors");
+    fprintf(f, "season = %s\n", g_settings.season_cycle ? "cycle" : "colors");
     fprintf(f, "enemy_colours = %s\n", k_enemy_colour_keys[g_settings.enemy_colours]);
     fprintf(f, "screen_filter = %s\n", k_screen_filter_keys[g_settings.screen_filter]);
     fprintf(f, "weather = %s\n", k_weather_keys[g_settings.weather]);

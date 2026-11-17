@@ -110,7 +110,7 @@ typedef struct {
     CosColour skin;           // runtime/nvn/texpatch.c skin_apply
     CosColour leaves, grass;  // the overworld's foliage, runtime/nvn/recolour_seasons.c
     CosColour sand;           // the beaches, the desert, the sandy south (recolour_seasons.c)
-    bool season_random;       // Season: Random - the seasons go round as you play, over leaves / grass / sand
+    bool season_cycle;       // Season: Cycle - the seasons go round as you play, over leaves / grass / sand
                               // (runtime/nvn/season_cycle.c); the three rows keep their own colours for when it's off
     CosColour water;          // the sea, rivers, ponds, dungeon water (runtime/nvn/recolour_water.c)
     CosColour fences, walls, houses;  // the overworld's wooden fences, cliff walls, houses (recolour_buildings.c)
