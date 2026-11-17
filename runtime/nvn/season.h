@@ -7,9 +7,8 @@
 
 enum { SEASON_SPRING, SEASON_SUMMER, SEASON_AUTUMN, SEASON_WINTER, N_SEASONS };
 
-// The seasons' Leaves, Grass and Sand picks (palette: COL_DEFAULT, Orange 2, Gold 3, Brown 4, Pink 9, White 10): Spring
-// cherry blossom, Summer the game's own, Autumn orange / gold / gold, Winter bare brown leaves on white ground (the
-// snow cover whitens the tree tops while it snows: user 2026-11-17)
+// The seasons' Leaves, Grass and Sand picks (palette: COL_DEFAULT, Orange 2, Gold 3, Pink 9, White 10): Spring cherry
+// blossom, Summer the game's own, Autumn orange / gold / gold, Winter white
 extern const int g_season_preset[N_SEASONS][3];
 
 bool season_cycle_on(void);  // the seasons go round: Season: Cycle, the seed's weather cycle (or LARECOMP_SEASON=cycle)
