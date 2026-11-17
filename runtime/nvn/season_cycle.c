@@ -2,7 +2,9 @@
 // Winter -> Spring, LENGTH s each; a change fades the overworld's Leaves, Grass and Sand colours over FADE s
 // (recolour_seasons.c blends the two seasons' tints). The clock runs as the weather cycle's does (weather_cycle.c):
 // while the game is in play and draws its scene - indoors and in dungeons too, not on the file select or behind a
-// menu. Weather "On" follows the season (weather.c).
+// menu. Weather "On" follows the season (weather_cycle.c). The randomizer's seed option "weather-cycle" runs the
+// seasons too, whatever the Season row says; a seed with its own cosmetics keeps its colours (only the weather
+// follows the seasons).
 // Saved with each save slot: savedataN.bin -> savedataN.bin.season, written with the save and matched to it by the
 // save's body CRC like the weather cycle's file; a save without one (a new file, an older save) starts in Spring.
 // Tests: LARECOMP_SEASON=cycle on without the setting; LARECOMP_SEASON_SPEED=<x> the clock x times faster;
@@ -72,7 +74,12 @@ static int env_mode(void) {  // LARECOMP_SEASON=cycle (test): 1
     if (env < 0) env = getenv("LARECOMP_SEASON") && (!strcmp(getenv("LARECOMP_SEASON"), "cycle") || !strcmp(getenv("LARECOMP_SEASON"), "random"));
     return env;
 }
-bool season_cycle_on(void) { return env_mode() || g_settings.season_cycle; }
+// (the seed's option and its own cosmetics, as of the last tick: the renderer asks per draw, and these read files)
+static _Atomic bool g_seed_seasons, g_seed_look;
+bool season_cycle_on(void) { return env_mode() || g_settings.season_cycle || atomic_load(&g_seed_seasons); }
+static bool colours_on(void) {  // (a seed's own cosmetics keep their colours under the seed's seasons)
+    return env_mode() || g_settings.season_cycle || (atomic_load(&g_seed_seasons) && !atomic_load(&g_seed_look));
+}
 
 static void publish(void) {  // (g_lock held)
     int from = g_have && g_c.from >= 0 && g_c.fade < FADE ? g_c.from : g_c.kind;
@@ -116,6 +123,11 @@ static void adopt(uint32_t crc) {
 }
 
 void season_tick(void) {
+    extern bool weather_cycle_on(void);   // weather_cycle.c
+    extern bool cosmetics_seed_on(void);  // runtime/cosmetics_seed.c
+    bool seed = weather_cycle_on();
+    atomic_store(&g_seed_seasons, seed);
+    atomic_store(&g_seed_look, seed && cosmetics_seed_on());
     if (!season_cycle_on()) return;
     static double last;
     double now = host_now(), dt = now - last;
@@ -145,18 +157,19 @@ void season_tick(void) {
     pthread_mutex_unlock(&g_lock);
 }
 
-bool season_blend(int *from, int *to, float *t) {
-    if (!season_cycle_on()) return false;
+static bool season_clock(int *from, int *to, float *t) {
     uint32_t v = atomic_load(&g_show);
     if (!v) v = 0x80000000u | SEASON_SPRING | SEASON_SPRING << 4 | 65535u << 8;  // (no save in play yet)
     *from = (int)(v & 15), *to = (int)(v >> 4 & 15), *t = (v >> 8 & 65535) / 65535.0f;
     return true;
 }
 
+bool season_blend(int *from, int *to, float *t) { return colours_on() && season_clock(from, to, t); }
+
 int season_current(void) {
     int from, to;
     float t;
-    if (season_blend(&from, &to, &t)) return t < 0.5f ? from : to;
+    if (season_cycle_on() && season_clock(&from, &to, &t)) return t < 0.5f ? from : to;
     for (int i = 0; i < N_SEASONS; i++)
         if (g_settings.leaves.pick == g_season_preset[i][0] && g_settings.grass.pick == g_season_preset[i][1] &&
             g_settings.sand.pick == g_season_preset[i][2])

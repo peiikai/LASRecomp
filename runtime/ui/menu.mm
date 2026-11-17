@@ -937,10 +937,16 @@ static void tab_cosmetics(void) {
                     g_settings.sand.pick == g_season_preset[i][2])
                     cur = i;
         int v = cur;
-        // (Mixed is never chosen: it's there only while the colours match no season; Right stops at Cycle)
-        if (opt_choice("Season", &v, names, cur == 5 ? 6 : 5, 1,
-                       "Sets the leaves, grass and sand colors below. Cycle goes through the seasons as you play.") &&
-            v != cur) {
+        // (the seed's weather cycle runs the seasons: "Seed" - locked; Mixed is never chosen: it's there only while
+        // the colours match no season; Right stops at Cycle)
+        const char *shown[6];
+        for (int i = 0; i < 6; i++) shown[i] = names[i];
+        bool seed = weather_cycle_on();
+        if (seed) shown[0] = LN("Seed"), v = 0, opt_disable_next();
+        if (opt_choice("Season", &v, shown, cur == 5 ? 6 : 5, 1,
+                       seed ? "This seed changes the seasons as you play."
+                            : "Sets the leaves, grass and sand colors below. Cycle goes through the seasons as you play.") &&
+            !seed && v != cur) {
             g_settings.season_cycle = v == 4;
             if (v < N_SEASONS) {
                 g_settings.leaves.pick = g_season_preset[v][0];
@@ -949,7 +955,7 @@ static void tab_cosmetics(void) {
             }
         }
     }
-    {   // Weather, under Season (user 2026-11-16): Off, On (the season's: weather.c), Random, then the fixed ones; the
+    {   // Weather, under Season (user 2026-11-16): Off, On (the season's: weather_cycle.c), Random, then the fixed ones; the
         // seed's weather cycle: "Seed", the seed's weather - locked. Metal and Vulkan both draw it: weather_vk.c
         static const int order[N_WEATHERS] = {WEATHER_OFF, WEATHER_ON, WEATHER_RANDOM, WEATHER_RAIN, WEATHER_STORM,
                                               WEATHER_SNOW, WEATHER_BLIZZARD};
@@ -967,11 +973,13 @@ static void tab_cosmetics(void) {
             !cycle)
             g_settings.weather = order[v];
     }
-    if (g_settings.season_cycle) opt_disable_next();
+    // (the season's colours over them: Cycle, or the seed's seasons unless the seed has its own cosmetics)
+    bool seasons = g_settings.season_cycle || (weather_cycle_on() && !cosmetics_seed_on());
+    if (seasons) opt_disable_next();
     opt_colour("Leaves color", &g_settings.leaves, COL_SLOT_LEAVES, "The overworld's tree leaves and bushes.");
-    if (g_settings.season_cycle) opt_disable_next();
+    if (seasons) opt_disable_next();
     opt_colour("Grass color", &g_settings.grass, COL_SLOT_GRASS, "The overworld's grass.");
-    if (g_settings.season_cycle) opt_disable_next();
+    if (seasons) opt_disable_next();
     opt_colour("Sand color", &g_settings.sand, COL_SLOT_SAND, "The beaches, the desert and other sandy ground.");
     opt_colour("Water color", &g_settings.water, COL_SLOT_WATER, "The sea, rivers, ponds, waterfalls and dungeon water.");
     opt_colour("Fence color", &g_settings.fences, COL_SLOT_FENCES, "The wooden fences.");

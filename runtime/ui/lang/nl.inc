@@ -667,6 +667,7 @@
 {"Seed", "Seed"},
 {"Weather", "Weer"},
 {"This seed picked the weather. Commit to it!", "Deze seed heeft het weer gekozen. Hou je eraan!"},
+{"This seed changes the seasons as you play.", "Deze seed laat de seizoenen wisselen terwijl je speelt."},
 {"Rain, snow, a storm or a blizzard on the overworld.", "Regen, sneeuw, onweer of een sneeuwstorm in de buitenwereld."},
 {"Rain, snow, a storm or a blizzard on the overworld. On follows the season.", "Regen, sneeuw, onweer of een sneeuwstorm in de buitenwereld. Aan volgt het seizoen."},
 {"Volume", "Volume"},

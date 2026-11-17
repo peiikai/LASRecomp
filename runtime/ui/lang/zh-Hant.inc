@@ -667,6 +667,7 @@
 {"Seed", "種子"},
 {"Weather", "天氣"},
 {"This seed picked the weather. Commit to it!", "這個種子已經決定了天氣。就這樣吧！"},
+{"This seed changes the seasons as you play.", "此種子會在遊玩時輪換季節。"},
 {"Rain, snow, a storm or a blizzard on the overworld.", "在野外下雨、下雪、暴風雨或暴風雪。"},
 {"Rain, snow, a storm or a blizzard on the overworld. On follows the season.", "在野外下雨、下雪、暴風雨或暴風雪。開則跟隨季節。"},
 {"Volume", "音量"},

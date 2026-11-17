@@ -667,6 +667,7 @@
 {"Seed", "Сид"},
 {"Weather", "Погода"},
 {"This seed picked the weather. Commit to it!", "Этот сид выбрал погоду. Смиритесь!"},
+{"This seed changes the seasons as you play.", "В этом сиде сезоны меняются во время игры."},
 {"Rain, snow, a storm or a blizzard on the overworld.", "Дождь, снег, гроза или метель на поверхности."},
 {"Rain, snow, a storm or a blizzard on the overworld. On follows the season.", "Дождь, снег, гроза или метель на поверхности. Вкл. — погода по сезону."},
 {"Volume", "Громкость"},

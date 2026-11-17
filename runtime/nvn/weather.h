@@ -58,7 +58,9 @@ int weather_current(void);
 
 // ---- the randomizer's weather cycle (seed option "weather-cycle"; runtime/nvn/weather_cycle.c): the weather
 // changes on its own, saved with each save slot; the Cosmetics tab's Weather row is locked while it's on
-bool weather_cycle_on(void);
+bool weather_cycle_on(void);       // the seed's option
+bool weather_cycle_running(void);  // the cycle runs: the seed's option, or Weather On
+int weather_setting(void);         // the Weather row (or LARECOMP_WEATHER)
 int weather_cycle_kind(float *level);  // the weather showing now and how strongly (0..1: a change fading)
 void weather_cycle_tick(void);         // game thread, every frame
 void weather_cycle_scene(void);        // the renderer: a scene composite was drawn (the cycle's clock runs)

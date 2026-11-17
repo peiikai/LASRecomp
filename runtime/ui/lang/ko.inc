@@ -667,6 +667,7 @@
 {"Seed", "시드"},
 {"Weather", "날씨"},
 {"This seed picked the weather. Commit to it!", "이 시드가 날씨를 정했습니다. 받아들이세요!"},
+{"This seed changes the seasons as you play.", "이 시드는 플레이하는 동안 계절이 바뀝니다."},
 {"Rain, snow, a storm or a blizzard on the overworld.", "필드에 비, 눈, 폭풍우, 눈보라가 내립니다."},
 {"Rain, snow, a storm or a blizzard on the overworld. On follows the season.", "필드에 비, 눈, 폭풍우, 눈보라가 내립니다. 켜기는 계절을 따릅니다."},
 {"Volume", "음량"},

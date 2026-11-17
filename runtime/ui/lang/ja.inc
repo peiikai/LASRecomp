@@ -667,6 +667,7 @@
 {"Seed", "シード"},
 {"Weather", "天気"},
 {"This seed picked the weather. Commit to it!", "天気はこのシードが決めました。これで行きましょう！"},
+{"This seed changes the seasons as you play.", "このシードでは遊んでいるうちに季節がめぐります。"},
 {"Rain, snow, a storm or a blizzard on the overworld.", "フィールドに雨、雪、嵐、吹雪を降らせます。"},
 {"Rain, snow, a storm or a blizzard on the overworld. On follows the season.", "フィールドに雨、雪、嵐、吹雪を降らせます。オンでは季節に合わせた天気になります。"},
 {"Volume", "音量"},
