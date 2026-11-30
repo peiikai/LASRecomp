@@ -1401,8 +1401,14 @@ void vk_exec_init(void) {
         bool frag = (sgp.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) && (sgp.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);
         const char *qe = getenv("LARECOMP_VK_QUAD_DERIV");
         maxwell_glsl_quad_deriv = qe ? atoi(qe) != 0 : !frag;
+        // Where the driver has quad operations in fragment shaders they are quad swaps, and other fragment shuffles the
+        // lane's own value (ReTri #147: subgroup shuffles left the helper invocations out on RADV / RDNA4). Tested on
+        // RADV, Mesa 26.3.1, RX 9070 XT (in EoW). LARECOMP_VK_QUAD_OPS=0: subgroup shuffles as before.
+        const char *qo = getenv("LARECOMP_VK_QUAD_OPS");
+        maxwell_glsl_quad_ops = !maxwell_glsl_quad_deriv && (qo ? atoi(qo) != 0 : frag && (sgp.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT));
         LOG("[vk] fragment quad shuffles %s (%s; subgroup stages %#x, operations %#x)\n",
-            maxwell_glsl_quad_deriv ? "through derivatives" : "as subgroup shuffles", qe ? "LARECOMP_VK_QUAD_DERIV" :
+            maxwell_glsl_quad_deriv ? "through derivatives" : maxwell_glsl_quad_ops ? "as quad swaps, others the lane's own value" : "as subgroup shuffles",
+            qe ? "LARECOMP_VK_QUAD_DERIV" : qo ? "LARECOMP_VK_QUAD_OPS" :
             frag ? "the driver has them in fragment shaders" : "the driver has no subgroups in fragment shaders",
             sgp.supportedStages, sgp.supportedOperations);
     }
