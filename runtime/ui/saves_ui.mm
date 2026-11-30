@@ -401,7 +401,8 @@ void saves_popups(float s) {
         for (int i = 0; i < g_loose.n; i++)
             name_w = SDL_max(name_w, ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(g_loose.f[i].name).x);
         for (int i = 0; i < g_dest.n; i++) game_w = SDL_max(game_w, ImGui::CalcTextSize(game_name(g_dest.g[i])).x);
-        name_w = SDL_min(name_w, 560 * sc), game_w = SDL_min(game_w, 360 * sc);
+        // (a long path in a zip: as much of it as the screen has room for)
+        name_w = SDL_min(name_w, SDL_max(560 * sc, ds.x * 0.42f)), game_w = SDL_min(game_w, 360 * sc);
         float game_col = game_w + 2 * arrow + st.ItemInnerSpacing.x * 2, slot_col = slot_w + 2 * arrow + st.ItemInnerSpacing.x * 2;
         for (int i = 0; i < g_loose.n; i++)  // (a problem takes the game and slot columns' place)
             if (g_loose.f[i].problem) game_col = SDL_max(game_col, ImGui::CalcTextSize(L(g_loose.f[i].problem)).x - slot_col - st.CellPadding.x * 2);
