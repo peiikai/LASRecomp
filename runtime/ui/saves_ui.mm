@@ -404,8 +404,8 @@ void saves_popups(float s) {
         // (a long path in a zip: as much of it as the screen has room for)
         name_w = SDL_min(name_w, SDL_max(560 * sc, ds.x * 0.42f)), game_w = SDL_min(game_w, 360 * sc);
         float game_col = game_w + 2 * arrow + st.ItemInnerSpacing.x * 2, slot_col = slot_w + 2 * arrow + st.ItemInnerSpacing.x * 2;
-        for (int i = 0; i < g_loose.n; i++)  // (a problem takes the game and slot columns' place)
-            if (g_loose.f[i].problem) game_col = SDL_max(game_col, ImGui::CalcTextSize(L(g_loose.f[i].problem)).x - slot_col - st.CellPadding.x * 2);
+        for (int i = 0; i < g_loose.n; i++)  // (a problem is shown in the game column: a cell clips to its own column)
+            if (g_loose.f[i].problem) game_col = SDL_max(game_col, ImGui::CalcTextSize(L(g_loose.f[i].problem)).x);
         float row_h = ImGui::GetFrameHeight() + st.CellPadding.y * 2;
         float list_h = SDL_min(g_loose.n * row_h, 420 * sc) + 1;
         float list_w = name_w + game_col + slot_col + st.CellPadding.x * 6 + st.ScrollbarSize;
@@ -455,9 +455,10 @@ void saves_popups(float s) {
         if (ImGui::Button(L("Cancel"), bw) || esc) next = S_NONE, drop_picked();
     } else if (g_state == S_EXPORT_ASK) {
         title(L("Export saves"));
-        if (ImGui::RadioButton(L("All saves"), !g_export_one)) g_export_one = false;
-        ImGui::SameLine(0, 30 * sc);
-        if (ImGui::RadioButton(L("One save"), g_export_one)) g_export_one = true;
+        static const char *const what[2] = {LN("All saves"), LN("One save")};
+        int one = g_export_one;
+        float what_w = SDL_max(ImGui::CalcTextSize(L(what[0])).x, ImGui::CalcTextSize(L(what[1])).x);
+        if (arrows("what", &one, 2, [](int k) { return std::string(L(what[k])); }, what_w)) g_export_one = one;
         if (g_export_one) {
             float game_w = 0;
             for (int i = 0; i < g_here.n; i++) game_w = SDL_max(game_w, ImGui::CalcTextSize(game_name(g_here.g[i])).x);
