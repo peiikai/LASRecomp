@@ -455,7 +455,7 @@ public class LASRecompActivity extends SDLActivity {
 
     // ---- saves (Settings > Storage: runtime/saves.c, runtime/ui/launcher.mm). The system's pickers give content://
     // links: a picked saves file is copied to the cache folder first, and an export written to the link chosen.
-    static native void nativeSavesPicked(String path);  // "" cancelled, null: no picker
+    static native void nativeSavesPicked(String[] paths);  // empty: cancelled, null: no picker or no copy
     static native void nativeSavesExported(int result);  // 1 written, 0 cancelled, -1 failed
     private static final int PICK_SAVES = 0x4c53, EXPORT_SAVES = 0x4c45;
     private String exportFrom;
@@ -464,7 +464,8 @@ public class LASRecompActivity extends SDLActivity {
         runOnUiThread(() -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");  // (a .zip a cloud app or a PC put there may carry any type)
+            i.setType("*/*");  // (a .zip a cloud app or a PC put there may carry any type; savedataN.bin has none)
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
             try {
                 startActivityForResult(i, PICK_SAVES);
             } catch (Exception e) {
@@ -472,6 +473,34 @@ public class LASRecompActivity extends SDLActivity {
                 nativeSavesPicked(null);
             }
         });
+    }
+
+    // Each picked file into its own folder (picked-saves/<n>/<its name>: two savedata0.bin from different places); the
+    // name shown in the import window is the file's own. null when one can't be copied.
+    private String[] copySaves(List<Uri> picks) {
+        File dir = new File(getCacheDir(), "picked-saves");
+        deleteTree(dir);
+        List<String> out = new ArrayList<>();
+        for (int n = 0; n < picks.size(); n++) {
+            Uri f = picks.get(n);
+            String name = null;
+            try (Cursor c = getContentResolver().query(f, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
+            } catch (Exception ignored) {
+            }
+            if (name == null || name.isEmpty() || name.contains("/") || name.equals(".") || name.equals("..")) name = "picked";
+            File sub = new File(dir, Integer.toString(n)), dst = new File(sub, name);
+            sub.mkdirs();
+            try (InputStream in = getContentResolver().openInputStream(f); OutputStream o = new FileOutputStream(dst)) {
+                if (!copyStream(in, o)) throw new IOException("no stream");
+                out.add(dst.getPath());
+            } catch (Exception e) {
+                Log.e(TAG, "picked saves: " + e);
+                deleteTree(dir);
+                return null;
+            }
+        }
+        return out.toArray(new String[0]);
     }
 
     public void exportSaves(String from, String name) {
@@ -549,19 +578,14 @@ public class LASRecompActivity extends SDLActivity {
             return;
         }
         if (requestCode == PICK_SAVES) {
-            Uri f = resultCode == RESULT_OK && data != null ? data.getData() : null;
-            if (f == null) { nativeSavesPicked(""); return; }
-            new Thread(() -> {
-                File dst = new File(getCacheDir(), "picked-saves.zip");
-                try (InputStream in = getContentResolver().openInputStream(f); OutputStream o = new FileOutputStream(dst)) {
-                    if (!copyStream(in, o)) throw new IOException("no stream");
-                    nativeSavesPicked(dst.getPath());
-                } catch (Exception e) {
-                    Log.e(TAG, "picked saves: " + e);
-                    dst.delete();
-                    nativeSavesPicked(null);
-                }
-            }, "copy-saves").start();
+            List<Uri> picks = new ArrayList<>();
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null)
+                    for (int k = 0; k < data.getClipData().getItemCount(); k++) picks.add(data.getClipData().getItemAt(k).getUri());
+                else if (data.getData() != null) picks.add(data.getData());
+            }
+            if (picks.isEmpty()) { nativeSavesPicked(new String[0]); return; }
+            new Thread(() -> nativeSavesPicked(copySaves(picks)), "copy-saves").start();
             return;
         }
         if (requestCode == EXPORT_SAVES) {

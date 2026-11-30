@@ -292,6 +292,44 @@ bool saves_any(void) {
     return any;
 }
 
+static SavesGame *info_game(SavesInfo *info, const char *seed);
+static int game_order(const void *a, const void *b) {
+    return SDL_strcasecmp(((const SavesGame *)a)->seed, ((const SavesGame *)b)->seed);
+}
+static bool here_add(SavesInfo *info, const char *seed, bool all) {
+    long long mt[SAVES_SLOTS];
+    local_slots(seed, mt);
+    if (!all && !(mt[0] || mt[1] || mt[2] || mt[3])) return true;
+    SavesGame *g = info_game(info, seed);
+    if (!g) return false;
+    for (int s = 0; s < SAVES_SLOTS; s++)
+        if (mt[s]) g->slots |= 1u << s, g->mtime[s] = mt[s];
+    g->seed_files = *seed && has_seed_record(seed);
+    return true;
+}
+bool saves_here(SavesInfo *info, bool all) {
+    saves_info_free(info);
+    memset(info, 0, sizeof *info);
+    bool ok = here_add(info, "", all);
+    DIR *d = opendir("rando");
+    struct dirent *e;
+    while (ok && d && (e = readdir(d))) {
+        char p[400];
+        size_t k = strlen(e->d_name);
+        if (!seed_name_ok(e->d_name, k)) continue;
+#ifdef _WIN32
+        if (all && device_name(e->d_name, k)) continue;  // (its saves can't be written here: see inspect)
+#endif
+        snprintf(p, sizeof p, "rando/%s", e->d_name);
+        if (is_dir(p)) ok = here_add(info, e->d_name, all);
+    }
+    if (d) closedir(d);
+    if (!ok) { saves_info_free(info); return false; }
+    int v = info->n && !*info->g[0].seed;  // (vanilla first, then the seeds by name)
+    if (info->n > v) qsort(info->g + v, (size_t)(info->n - v), sizeof *info->g, game_order);
+    return true;
+}
+
 // ---- reading a bundle
 // NULL: out of memory
 static SavesGame *info_game(SavesInfo *info, const char *seed) {
@@ -500,7 +538,8 @@ static bool add_local_seed_files(ZipWriter *w, const char *seed) {
 
 static const char *game_version_shown(void);
 
-static bool build(const char *out, const char *app, char *err, size_t n) {
+// only_seed NULL: every save; else only slot only_slot of that game
+static bool build(const char *out, const char *app, const char *only_seed, int only_slot, char *err, size_t n) {
     Local lg, *l = &lg;
     if (!local_scan(l)) { say(err, n, LN("Couldn't write the saves file.")); return false; }
     char why[200];
@@ -516,12 +555,14 @@ static bool build(const char *out, const char *app, char *err, size_t n) {
     bool ok = man != NULL;
     if (ok) used = (size_t)snprintf(man, cap, "LAS Recomp saves %d\napp %s\ngame %s\n", FORMAT, app ? app : "",
                                     game_version_shown());
+    bool any_save = false;
     for (int i = 0; i < l->n && ok; i++) {
         const char *seed = l->g[i].seed;
+        if (only_seed && strcmp(seed, only_seed)) continue;
         bool any = false;
         for (int s = 0; s < SAVES_SLOTS && ok; s++) {
             long long lt = l->g[i].mtime[s];
-            if (!lt) continue;
+            if (!lt || (only_seed && s != only_slot)) continue;
             // a save that doesn't check out stays out
             char p[500];
             char d[400];
@@ -535,7 +576,7 @@ static bool build(const char *out, const char *app, char *err, size_t n) {
             free(buf);
             if (bad) { LOG("[saves] %s left out: %s\n", p, bad); continue; }
             ok = add_local_slot(w, seed, s);
-            any = true;
+            any = any_save = true;
             if (ok && used + 300 < cap)
                 used += (size_t)snprintf(man + used, cap - used, "slot %s %d %lld\n", *seed ? seed : "-", s, lt);
         }
@@ -544,9 +585,9 @@ static bool build(const char *out, const char *app, char *err, size_t n) {
     if (ok) ok = zip_add_mem(w, MANIFEST, man, used);
     free(man);
     local_free(l);
-    if (!zip_finish(w) || !ok) {
+    if (!zip_finish(w) || !ok || !any_save) {
         remove(out);
-        say(err, n, LN("Couldn't write the saves file."));
+        say(err, n, ok && !any_save ? LN("There are no saves to export.") : LN("Couldn't write the saves file."));
         return false;
     }
     return true;
@@ -554,11 +595,10 @@ static bool build(const char *out, const char *app, char *err, size_t n) {
 
 static const char *g_app_version = "";
 void saves_app_version(const char *v) { g_app_version = v ? v : ""; }
-bool saves_export(const char *zip, const char *app, char *err, size_t n) {
-    if (app) g_app_version = app;
+static bool export_to(const char *zip, const char *only_seed, int only_slot, char *err, size_t n) {
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.part", zip);
-    if (!build(tmp, g_app_version, err, n)) return false;
+    if (!build(tmp, g_app_version, only_seed, only_slot, err, n)) return false;
     if (!replace_file(tmp, zip)) {
         remove(tmp);
         say(err, n, LN("Couldn't write the saves file."));
@@ -567,6 +607,13 @@ bool saves_export(const char *zip, const char *app, char *err, size_t n) {
     sync_dir_of(zip);
     LOG("[saves] exported to %s\n", zip);
     return true;
+}
+bool saves_export(const char *zip, const char *app, char *err, size_t n) {
+    if (app) g_app_version = app;
+    return export_to(zip, NULL, 0, err, n);
+}
+bool saves_export_one(const char *zip, const char *seed, int slot, char *err, size_t n) {
+    return export_to(zip, seed ? seed : "", slot, err, n);
 }
 
 // ---- import
@@ -889,6 +936,241 @@ bool saves_import(const char *zip, const SavesInfo *info, const unsigned *take, 
     free(t);
     saves_info_free(now);
     zip_close(z);
+    return ok;
+}
+
+// ---- loose saves
+static const char *base_name(const char *p) {
+    const char *a = strrchr(p, '/');
+#ifdef _WIN32
+    const char *b = strrchr(p, '\\');
+    if (b && (!a || b > a)) a = b;
+#endif
+    return a ? a + 1 : p;
+}
+static int loose_slot_of(const char *name) {  // savedataN.bin: N
+    return !strncmp(name, "savedata", 8) && name[8] >= '0' && name[8] < '0' + SAVES_SLOTS && !strcmp(name + 9, ".bin")
+               ? name[8] - '0'
+               : -1;
+}
+static const char *loose_problem(const unsigned char *b, size_t n) {
+    const char *why = b ? saves_check(b, n) : "can't be read";
+    return !why ? NULL : !strncmp(why, "damaged", 7) ? LN("This save is damaged.") : LN("Not a save of this game.");
+}
+static unsigned char *read_disk(const char *p, size_t *sz) {  // NULL: can't be read, or too big for a save
+    enum { CAP = 1 << 20 };
+    FILE *f = fopen(p, "rb");
+    if (!f) return NULL;
+    unsigned char *b = malloc(CAP + 1);
+    size_t k = b ? fread(b, 1, CAP + 1, f) : 0;
+    fclose(f);
+    if (!b || k > CAP) { free(b); return NULL; }
+    *sz = k;
+    return b;
+}
+static SavesLoose *loose_add(SavesLooseList *l, const char *path) {
+    SavesLoose *f = realloc(l->f, (size_t)(l->n + 1) * sizeof *f);
+    if (!f) return NULL;
+    l->f = f;
+    f = &f[l->n++];
+    memset(f, 0, sizeof *f);
+    snprintf(f->path, sizeof f->path, "%s", path);
+    return f;
+}
+void saves_loose_free(SavesLooseList *l) { free(l->f), l->f = NULL, l->n = 0; }
+
+bool saves_is_bundle(const char *path) {
+    char why[200];
+    ZipReader *z = zip_open(path, why, sizeof why);
+    bool yes = z && zip_find(z, MANIFEST) >= 0;
+    if (z) zip_close(z);
+    return yes;
+}
+
+bool saves_loose_inspect(const char *const *paths, int n, SavesLooseList *list) {
+    saves_loose_free(list);
+    for (int i = 0; i < n; i++) {
+        const char *p = paths[i], *bn = base_name(p);
+        char why[200];
+        ZipReader *z = zip_open(p, why, sizeof why);
+        SavesLoose *f;
+        if (z) {  // every savedataN.bin in it, in any folder (an emulator's save folder, zipped)
+            int found = 0;
+            for (int k = 0, m = zip_count(z); k < m; k++) {
+                ZipEntry ze;
+                if (!zip_entry_at(z, k, &ze) || ze.is_dir || ze.is_symlink) continue;
+                int slot = loose_slot_of(base_name(ze.name));
+                if (slot < 0 || strlen(ze.name) >= sizeof f->entry) continue;
+                if (!(f = loose_add(list, p))) { zip_close(z); goto no_memory; }
+                snprintf(f->name, sizeof f->name, "%s: %s", bn, ze.name);
+                snprintf(f->entry, sizeof f->entry, "%s", ze.name);
+                f->mtime = (long long)ze.mtime, f->to_slot = slot;
+                size_t sz = 0;
+                unsigned char *b = ze.size <= MAX_ENTRY ? read_entry(z, k, &sz) : NULL;
+                f->problem = loose_problem(b, sz);
+                free(b);
+                f->take = !f->problem;
+                found++;
+            }
+            zip_close(z);
+            if (!found) {
+                if (!(f = loose_add(list, p))) goto no_memory;
+                snprintf(f->name, sizeof f->name, "%s", bn);
+                f->problem = LN("There are no saves in that file.");
+            }
+            continue;
+        }
+        if (!(f = loose_add(list, p))) goto no_memory;
+        snprintf(f->name, sizeof f->name, "%s", bn);
+        f->mtime = file_mtime(p);
+        f->to_slot = SDL_max(loose_slot_of(bn), 0);
+        size_t sz = 0;
+        unsigned char *b = read_disk(p, &sz);
+        f->problem = loose_problem(b, sz);
+        free(b);
+        f->take = !f->problem;
+    }
+    return true;
+no_memory:
+    saves_loose_free(list);
+    return false;
+}
+
+static unsigned char *loose_read(const SavesLoose *f, size_t *sz) {
+    if (!*f->entry) return read_disk(f->path, sz);
+    char why[200];
+    ZipReader *z = zip_open(f->path, why, sizeof why);
+    int i = z ? zip_find(z, f->entry) : -1;
+    unsigned char *b = i >= 0 ? read_entry(z, i, sz) : NULL;
+    if (z) zip_close(z);
+    return b;
+}
+// A file that goes with a loose save named savedataN.bin: its sidecars (savedataN.bin.<x>) and screenshotN.bin, in its
+// folder (of the zip, or on the disk). The name it gets in slot to; "" when it isn't one.
+static void loose_companion(const char *name, int from, int to, char *out, size_t n) {
+    out[0] = 0;
+    char want[32];
+    snprintf(want, sizeof want, "savedata%d.bin.", from);
+    if (!strncmp(name, want, strlen(want)) || (!strncmp(name, "screenshot", 10) && name[10] == '0' + from &&
+                                               !strcmp(name + 11, ".bin"))) {
+        snprintf(out, n, "%s", name);
+        out[name[0] == 's' && name[1] == 'a' ? 8 : 10] = (char)('0' + to);
+        if (slot_of_file(out) != to) out[0] = 0;
+    }
+}
+static bool loose_add_companions(ZipWriter *w, const SavesLoose *f, const char *dst_dir) {
+    int from = loose_slot_of(base_name(*f->entry ? f->entry : f->path));
+    if (from < 0) return true;
+    char to[NAME_MAX_SAVES], name[700];
+    bool ok = true;
+    if (*f->entry) {
+        size_t dir = (size_t)(base_name(f->entry) - f->entry);
+        char why[200];
+        ZipReader *z = zip_open(f->path, why, sizeof why);
+        for (int i = 0, m = z ? zip_count(z) : 0; i < m && ok; i++) {
+            ZipEntry ze;
+            if (!zip_entry_at(z, i, &ze) || ze.is_dir || ze.is_symlink || strncmp(ze.name, f->entry, dir) ||
+                strchr(ze.name + dir, '/'))
+                continue;
+            loose_companion(ze.name + dir, from, f->to_slot, to, sizeof to);
+            if (!*to) continue;
+            size_t sz = 0;
+            void *b = read_entry(z, i, &sz);
+            snprintf(name, sizeof name, "%s/%s", dst_dir, to);
+            if (b) ok = zip_add_mem(w, name, b, sz);
+            free(b);
+        }
+        if (z) zip_close(z);
+        return ok;
+    }
+    char d[1100];
+    snprintf(d, sizeof d, "%.*s", (int)(base_name(f->path) - f->path), f->path);
+    if (!*d) snprintf(d, sizeof d, ".");
+    DIR *dir = opendir(d);
+    struct dirent *e;
+    while (ok && dir && (e = readdir(dir))) {
+        loose_companion(e->d_name, from, f->to_slot, to, sizeof to);
+        if (!*to) continue;
+        char p[1400];
+        snprintf(p, sizeof p, "%s/%s", d, e->d_name);
+        if (!file_mtime(p)) continue;
+        snprintf(name, sizeof name, "%s/%s", dst_dir, to);
+        ok = zip_add_file(w, name, p, true);
+    }
+    if (dir) closedir(dir);
+    return ok;
+}
+
+bool saves_loose_import(const SavesLooseList *list, char *err, size_t n) {
+    int taken = 0;
+    for (int i = 0; i < list->n; i++) {
+        const SavesLoose *f = &list->f[i];
+        if (!f->take) continue;
+        char p[400];
+        snprintf(p, sizeof p, "rando/%s", f->to_seed);
+        if (f->problem || f->to_slot < 0 || f->to_slot >= SAVES_SLOTS ||
+            (*f->to_seed && (!seed_name_ok(f->to_seed, strlen(f->to_seed)) || !is_dir(p)))) {
+            say(err, n, LN("That file changed. Pick it again."));
+            return false;
+        }
+        for (int j = 0; j < i; j++)
+            if (list->f[j].take && list->f[j].to_slot == f->to_slot && !strcmp(list->f[j].to_seed, f->to_seed)) {
+                say(err, n, LN("Two saves go to the same slot."));
+                return false;
+            }
+        taken++;
+    }
+    if (!taken) { say(err, n, LN("There are no saves in that file.")); return false; }
+    // a bundle of them, as Export saves makes one: imported as any other
+    mkdir("cache", 0755);
+    const char *tmp = "cache/saves-loose.zip";
+    char why[200];
+    ZipWriter *w = zip_create(tmp, why, sizeof why);
+    if (!w) { LOG("[saves] %s: %s\n", tmp, why); say(err, n, LN("Couldn't write a save. Nothing was changed.")); return false; }
+    size_t cap = 4096 + (size_t)taken * 200, used = 0;
+    char *man = malloc(cap);
+    bool ok = man != NULL, changed = false;
+    if (ok) used = (size_t)snprintf(man, cap, "LAS Recomp saves %d\napp %s\ngame %s\n", FORMAT, g_app_version,
+                                    game_version_shown());
+    for (int i = 0; ok && i < list->n; i++) {
+        const SavesLoose *f = &list->f[i];
+        if (!f->take) continue;
+        size_t sz = 0;
+        unsigned char *b = loose_read(f, &sz);
+        if (loose_problem(b, sz)) { free(b); ok = false, changed = true; break; }
+        char d[400], name[500];
+        save_dir(f->to_seed, d, sizeof d);
+        snprintf(name, sizeof name, "%s/savedata%d.bin", d, f->to_slot);
+        ok = zip_add_mem(w, name, b, sz) && loose_add_companions(w, f, d);
+        free(b);
+        if (ok && used + 300 < cap)
+            used += (size_t)snprintf(man + used, cap - used, "slot %s %d %lld\n", *f->to_seed ? f->to_seed : "-",
+                                     f->to_slot, f->mtime);
+        bool first = true;  // (a seed's id along, once: inspect matches it with the seed here)
+        for (int j = 0; j < i; j++) first &= !(list->f[j].take && !strcmp(list->f[j].to_seed, f->to_seed));
+        char idp[300];
+        snprintf(idp, sizeof idp, "rando/%s/seed_id.txt", f->to_seed);
+        if (ok && *f->to_seed && first && file_mtime(idp)) ok = zip_add_file(w, idp, idp, true);
+    }
+    ok = ok && zip_add_mem(w, MANIFEST, man, used);
+    free(man);
+    if (!zip_finish(w) || !ok) {
+        remove(tmp);
+        say(err, n, changed ? LN("That file changed. Pick it again.") : LN("Couldn't write a save. Nothing was changed."));
+        return false;
+    }
+    SavesInfo info = {0};
+    ok = saves_inspect(tmp, &info, err, n);
+    unsigned *take = ok ? calloc((size_t)info.n, sizeof *take) : NULL;
+    ok = ok && take;
+    for (int i = 0; ok && i < info.n; i++) {
+        if (info.g[i].problem) { say(err, n, info.g[i].problem); ok = false; }
+        else take[i] = info.g[i].slots;
+    }
+    ok = ok && saves_import(tmp, &info, take, err, n);
+    free(take);
+    saves_info_free(&info);
+    remove(tmp);
     return ok;
 }
 

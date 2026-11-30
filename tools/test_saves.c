@@ -320,6 +320,93 @@ int main(void) {
     CHECK(!strcmp(fl, "NEW") && !exists("save/save_0/savedata3.bin.flagsx.pending"));
     saves_info_free(&info);
 
+    // ---- one save out of A: only that slot (with its sidecar) and its seed; a slot with no save is refused
+    chdir(A);
+    char one[300];
+    snprintf(one, sizeof one, "%s/one.zip", root);
+    CHECK(saves_export_one(one, "Zora1", 0, err, sizeof err));
+    z = zip_open(one, err, sizeof err);
+    CHECK(z != NULL);
+    if (z) {
+        CHECK(zip_find(z, "rando/Zora1/save/save_0/savedata0.bin") >= 0);
+        CHECK(zip_find(z, "rando/Zora1/save/save_0/savedata0.bin.flagsx") >= 0);
+        CHECK(zip_find(z, "rando/Zora1/save/save_0/savedata1.bin") < 0 && zip_find(z, "save/save_0/savedata0.bin") < 0);
+        CHECK(zip_find(z, "rando/Zora1/seed.json") >= 0);
+        zip_close(z);
+    }
+    CHECK(saves_is_bundle(one));
+    CHECK(!saves_export_one(one, "", 1, err, sizeof err) && strstr(err, "no saves"));
+    // the games here: with saves only, vanilla first and the seeds by name; all: every seed folder
+    CHECK(saves_here(&info, false));
+    CHECK(info.n == 3 && !*info.g[0].seed && !strcmp(info.g[1].seed, "Old2") && !strcmp(info.g[2].seed, "Zora1"));
+    CHECK(info.g[2].slots == 0x3 && info.g[0].slots == 0x9);
+    CHECK(saves_here(&info, true) && info.n == 4 && game(&info, "NoSaves") && !game(&info, "NoSaves")->slots);
+    saves_info_free(&info);
+
+    // ---- loose saves into data folder L: an emulator's files, one with sidecars next to it, a zip of a save folder
+    char L[300], E[300];
+    snprintf(L, sizeof L, "%s/L", root), snprintf(E, sizeof E, "%s/E", root);
+    mkdirs(L), mkdirs(E);
+    chdir(E);
+    write_save("emu/savedata0.bin", 90, t0);
+    uint8_t dmg[0x5EE0];
+    make_save(dmg, 91);
+    dmg[0x1000] ^= 0xFF;
+    write_bytes("emu/savedata1.bin", dmg, sizeof dmg, t0);
+    write_save("other/savedata2.bin", 92, t0);
+    write_bytes("other/savedata2.bin.flagsx", "EMUFLAGS", 8, t0);
+    write_bytes("other/screenshot2.bin", "SHOT2", 5, t0);
+    write_bytes("other/savedata0.bin.flagsx", "NOTMINE", 7, t0);  // (another slot's: stays behind)
+    write_bytes("notes.txt", "hello", 5, t0);
+    uint8_t sv[0x5EE0];
+    make_save(sv, 93);
+    w = zip_create("loose.zip", err, sizeof err);
+    zip_add_mem(w, "0100/0/savedata3.bin", sv, sizeof sv);
+    zip_add_mem(w, "0100/0/savedata3.bin.dpad", "DPAD", 4);
+    zip_add_mem(w, "0100/savedata3.bin.dpad", "WRONGDIR", 8);
+    CHECK(zip_finish(w));
+    w = zip_create("empty.zip", err, sizeof err);
+    zip_add_mem(w, "readme.txt", "x", 1);
+    CHECK(zip_finish(w));
+    CHECK(!saves_is_bundle("loose.zip"));
+    char lp[6][400];
+    const char *names[6] = {"emu/savedata0.bin", "emu/savedata1.bin", "other/savedata2.bin", "loose.zip", "notes.txt",
+                            "empty.zip"};
+    const char *paths[6];
+    for (int i = 0; i < 6; i++) snprintf(lp[i], sizeof lp[i], "%s/%s", E, names[i]), paths[i] = lp[i];
+    chdir(L);
+    write_save("save/save_0/savedata0.bin", 50, t0);
+    write_bytes("rando/Seed9/seed_id.txt", "SEED9\n", 6, 0);
+    write_bytes("rando/Seed9/seed.json", "{}", 2, 0);
+    SavesLooseList ll = {0};
+    CHECK(saves_loose_inspect(paths, 6, &ll) && ll.n == 6);
+    if (ll.n == 6) {
+        CHECK(!ll.f[0].problem && ll.f[0].take && ll.f[0].to_slot == 0 && !strcmp(ll.f[0].name, "savedata0.bin"));
+        CHECK(ll.f[1].problem && strstr(ll.f[1].problem, "damaged") && !ll.f[1].take);
+        CHECK(!ll.f[2].problem && ll.f[2].to_slot == 2);
+        CHECK(!ll.f[3].problem && ll.f[3].to_slot == 3 && !strcmp(ll.f[3].name, "loose.zip: 0100/0/savedata3.bin"));
+        CHECK(ll.f[4].problem && strstr(ll.f[4].problem, "Not a save"));
+        CHECK(ll.f[5].problem && strstr(ll.f[5].problem, "no saves"));
+        // two going to one slot: refused, nothing written
+        ll.f[3].to_slot = 0;
+        CHECK(!saves_loose_import(&ll, err, sizeof err) && strstr(err, "same slot"));
+        CHECK(tag_of("save/save_0/savedata0.bin") == 50 && !exists("backups"));
+        ll.f[3].to_slot = 1;
+        snprintf(ll.f[2].to_seed, sizeof ll.f[2].to_seed, "Seed9"), ll.f[2].to_slot = 1;
+        CHECK(saves_loose_import(&ll, err, sizeof err));
+        CHECK(tag_of("save/save_0/savedata0.bin") == 90 && count_files("backups") == 1);
+        CHECK(tag_of("save/save_0/savedata1.bin") == 93 && exists("save/save_0/savedata1.bin.dpad"));
+        CHECK(!exists("save/save_0/savedata3.bin.dpad") && !exists("save/save_0/savedata1.bin.flagsx"));
+        CHECK(tag_of("rando/Seed9/save/save_0/savedata1.bin") == 92);
+        CHECK(exists("rando/Seed9/save/save_0/savedata1.bin.flagsx") && exists("rando/Seed9/save/save_0/screenshot1.bin"));
+        CHECK(!exists("rando/Seed9/save/save_0/savedata0.bin.flagsx") && !exists("rando/Seed9/save/save_0/savedata2.bin"));
+        CHECK(mtime_of("save/save_0/savedata0.bin") == t0 && !exists("cache/saves-loose.zip"));
+        // a seed that isn't here any more: refused
+        snprintf(ll.f[2].to_seed, sizeof ll.f[2].to_seed, "Gone");
+        CHECK(!saves_loose_import(&ll, err, sizeof err));
+    }
+    saves_loose_free(&ll);
+
     char cmd[400];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
     system(cmd);
