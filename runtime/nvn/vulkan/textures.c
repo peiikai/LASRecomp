@@ -795,6 +795,68 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
     }
 }
 
+// Test build (#812, debug frame only): the bytes upload_texture would copy into level lv / layer `layer` of t's image
+// now, from the game's memory, in the same buffer layout (*out malloc'd; *row_len / *img_h / *w / *h / *d as its
+// VkBufferImageCopy), so exec.c can compare them with what the GPU holds. *changed: the game's memory no longer hashes
+// to what was last uploaded. false: nothing comparable (GPU-written, packed depth / stencil, an unsupported format).
+bool vk_tex_expected(NvnTexture *t, TexBackend *b, uint32_t lv, uint32_t layer, uint8_t **out, uint64_t *size, uint32_t *row_len,
+                     uint32_t *img_h, uint32_t *w, uint32_t *h, uint32_t *d, bool *changed) {
+    *out = NULL;
+    if (!t->addr || t->target == 10 || b->gpu_owned || !b->uploaded) return false;
+    if (b->aspect == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) return false;
+    const FormatInfo *fi = t->layout.fmt;
+    VkFmt mf = fmt_of(t->format);
+    if (!fi || !fi->bpb || (b->format != mf.vf && !b->astc_bw && !b->cpu_bc)) return false;
+    uint64_t total = tegra_total_size(&t->layout);
+    const uint8_t *mem = (const uint8_t *)(uintptr_t)t->addr;
+    *changed = (tex_fast_hash() ? tex_hash_full(mem, total) : hash_full(mem, total)) != b->data_hash;
+    uint32_t layers = t->layout.layers ? t->layout.layers : 1;
+    if (layers > b->layers && b->depth == 1) layers = b->layers;
+    uint32_t levels = t->layout.levels < b->levels ? t->layout.levels : b->levels;
+    if (layer >= layers || lv >= levels) return false;
+    LevelLayout l = tegra_level(&t->layout, lv);
+    const uint8_t *src = mem + layer * tegra_layer_size(&t->layout) + l.offset;
+    bool linear = (t->flags & 0x10) != 0;
+    if (b->astc_bw || b->cpu_bc) {
+        uint32_t bpb = fi->bpb, brow = l.wb * bpb;
+        uint8_t *blocks = malloc((uint64_t)brow * l.hb);
+        if (linear) for (uint32_t y = 0; y < l.hb; y++) memcpy(blocks + (uint64_t)y * brow, src + (uint64_t)y * t->stride, brow);
+        else tegra_deswizzle(src, blocks, l.wb, l.hb, 1, bpb, l.block_height_log2, l.block_depth_log2);
+        if (b->tp > 0 && layer == 0) texpatch_apply(b->tp - 1, lv, blocks, l.w, l.h, brow);
+        *size = (uint64_t)l.w * l.h * (b->cpu_bc ? bc_texel_bytes(b->cpu_bc) : 4);
+        *out = malloc(*size);
+        if (b->cpu_bc) bc_decode(b->cpu_bc, blocks, l.w, l.h, *out);
+        else astc_decode_ldr(blocks, l.w, l.h, b->astc_bw, b->astc_bh, b->astc_srgb, *out);
+        free(blocks);
+        *row_len = l.w; *img_h = l.h; *d = 1;
+        *w = l.w < level_w(b, lv) ? l.w : level_w(b, lv);
+        *h = l.h < level_h(b, lv) ? l.h : level_h(b, lv);
+        return true;
+    }
+    uint32_t row = l.wb * fi->bpb;
+    uint64_t sz = (uint64_t)row * l.hb * l.d;
+    bool expand = mf.expand_rgb && fi->bpb == 3;
+    uint8_t *lin = malloc(sz);
+    if (linear) for (uint32_t y = 0; y < l.hb; y++) memcpy(lin + (uint64_t)y * row, src + (uint64_t)y * t->stride, row);
+    else tegra_deswizzle(src, lin, l.wb, l.hb, l.d, fi->bpb, l.block_height_log2, l.block_depth_log2);
+    if (b->tp > 0 && layer == 0) texpatch_apply(b->tp - 1, lv, lin, l.w, l.h, row);
+    if (expand) {
+        uint64_t n = (uint64_t)l.wb * l.hb * l.d;
+        uint8_t *o = malloc(n * 4);
+        for (uint64_t i = 0; i < n; i++) { o[i * 4] = lin[i * 3]; o[i * 4 + 1] = lin[i * 3 + 1]; o[i * 4 + 2] = lin[i * 3 + 2]; o[i * 4 + 3] = 255; }
+        free(lin);
+        lin = o;
+        sz = n * 4;
+    }
+    *out = lin;
+    *size = sz;
+    *row_len = l.wb * fi->bw; *img_h = l.hb * fi->bh;
+    *w = l.w < level_w(b, lv) ? l.w : level_w(b, lv);
+    *h = b->base_type == VK_IMAGE_VIEW_TYPE_1D || b->base_type == VK_IMAGE_VIEW_TYPE_1D_ARRAY ? 1 : (l.h < level_h(b, lv) ? l.h : level_h(b, lv));
+    *d = b->depth > 1 ? l.d : 1;
+    return true;
+}
+
 TexBackend *vk_tex(NvnTexture *t, bool for_render) {
     TexBackend *b = tex_backend(t);
     if (b->pending_rgba) upload_pending(b);
@@ -970,6 +1032,21 @@ static int vk_color_bytes(VkFormat f) {  // texel size of an ordinary colour for
     default:
         return 0;
     }
+}
+// Test build (#812): bytes per texel, or per block for a compressed format (*bw / *bh its block size); 0 unknown.
+int vk_format_bytes(VkFormat f, uint32_t *bw, uint32_t *bh) {
+    *bw = *bh = 1;
+    int n = vk_color_bytes(f);
+    if (n) return n;
+    if (f == VK_FORMAT_D32_SFLOAT || f == VK_FORMAT_D32_SFLOAT_S8_UINT || f == VK_FORMAT_X8_D24_UNORM_PACK32 ||
+        f == VK_FORMAT_D24_UNORM_S8_UINT)
+        return 4;  // (the depth aspect alone)
+    if (f == VK_FORMAT_D16_UNORM) return 2;
+    if (f >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && f <= VK_FORMAT_BC7_SRGB_BLOCK) {
+        *bw = *bh = 4;
+        return f <= VK_FORMAT_BC1_RGBA_SRGB_BLOCK || f == VK_FORMAT_BC4_UNORM_BLOCK || f == VK_FORMAT_BC4_SNORM_BLOCK ? 8 : 16;
+    }
+    return 0;
 }
 static int vk_block_class(VkFormat f) {  // compressed formats: one id per compatibility class, 0 = not compressed
     if (f >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && f <= VK_FORMAT_BC7_SRGB_BLOCK) return 1 + (f - VK_FORMAT_BC1_RGB_UNORM_BLOCK) / 2;

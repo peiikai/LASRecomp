@@ -1517,6 +1517,8 @@ static inline bool ss_need(uint32_t bit, bool same) {
 }
 
 static void vk_end_pass_at(int line);
+static int ntr_pend;  // (test build #812: textures the debug frame's draws sampled, read back at the pass's end)
+static void texread_flush(void);
 void vk_end_pass(void) { vk_end_pass_at(0); }
 #define vk_end_pass() vk_end_pass_at(__LINE__)
 static void vk_end_pass_at(int line) {
@@ -1534,6 +1536,7 @@ static void vk_end_pass_at(int line) {
         else snprintf(path, sizeof path, "build/pass_%03d.png", debug_pass_no++);
         renderer_save_texture_tex(st.rt.color[0]->backend, path);
     }
+    if (ntr_pend) texread_flush();
 }
 
 static uint32_t level_extent(uint32_t v, uint32_t lv) { v >>= lv; return v ? v : 1; }
@@ -7588,6 +7591,145 @@ static void draw_(CmdRec *r, bool indexed) {
     }
 }
 
+// ---- test build (#812): what the GPU holds of each texture the debug frame's draws sample
+// AMD's Vega 8 on Windows draws the field without most of its sunlight and the game's text not at all, with every
+// switch tried leaving it so. Each fragment texture a debug-frame draw samples (once per frame) is copied back from
+// its image at the end of the pass, every level and layer, and logged as "[texread]": per-byte-lane mean / min / max
+// and how many bytes are not zero; for a texture filled from the game's memory, whether the GPU's copy equals what
+// upload_texture would send now (vk_tex_expected) - "same", "DIFF" (count, first texel), or "game changed" when the
+// memory moved on since the upload. Level 0 of each layer is also written raw to build/tex_<texture>_s<layer>.bin.
+// LARECOMP_TEXREAD=0: off.
+bool vk_tex_expected(NvnTexture *t, TexBackend *b, uint32_t lv, uint32_t layer, uint8_t **out, uint64_t *size, uint32_t *row_len,
+                     uint32_t *img_h, uint32_t *w, uint32_t *h, uint32_t *d, bool *changed);
+int vk_format_bytes(VkFormat f, uint32_t *bw, uint32_t *bh);
+static struct { NvnTexture *t; TexBackend *b; } tr_pend[512];
+static TexBackend *tr_seen[4096];
+static int ntr_seen, tr_lines;
+static uint64_t tr_frame = ~0ull, tr_bin_bytes;
+static void texread_note(NvnTexture *t) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("LARECOMP_TEXREAD"); on = !e || atoi(e) != 0; }
+    TexBackend *b = t ? (TexBackend *)t->backend : NULL;
+    if (!on || !b || !b->image) return;
+    if (renderer_present_count() != tr_frame) { tr_frame = renderer_present_count(); ntr_seen = 0; }
+    for (int i = 0; i < ntr_seen; i++) if (tr_seen[i] == b) return;
+    for (int i = 0; i < ntr_pend; i++) if (tr_pend[i].b == b) return;
+    if (ntr_seen >= 4096 || ntr_pend >= 512) return;
+    tr_seen[ntr_seen++] = b;
+    tr_pend[ntr_pend].t = t, tr_pend[ntr_pend].b = b, ntr_pend++;
+}
+
+typedef struct { uint32_t lv, layer, w, h, d, row_len, img_h; uint64_t off, size; uint8_t *cpu; uint64_t cpu_size; bool changed; } TrSub;
+static void texread_one(NvnTexture *t, TexBackend *b) {
+    uint32_t bw, bh;
+    int bytes = vk_format_bytes(b->format, &bw, &bh);
+    if (b->samples > 1 || !bytes) {
+        LOG("[texread] %p vk %d nvn %#x %ux%u: not read (%s)\n", (void *)t, b->format, t->format, b->width, b->height,
+            b->samples > 1 ? "multisampled" : "format not handled");
+        return;
+    }
+    bool depth = (b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
+    uint32_t nlayer = b->depth > 1 ? 1 : b->layers;
+    static TrSub sub[256];
+    int nsub = 0;
+    uint64_t total = 0;
+    for (uint32_t layer = 0; layer < nlayer; layer++)
+        for (uint32_t lv = 0; lv < b->levels && nsub < 256; lv++) {
+            TrSub *s = &sub[nsub];
+            memset(s, 0, sizeof *s);
+            s->lv = lv, s->layer = layer;
+            if (!vk_tex_expected(t, b, lv, layer, &s->cpu, &s->cpu_size, &s->row_len, &s->img_h, &s->w, &s->h, &s->d, &s->changed)) {
+                s->w = level_extent(b->width, lv), s->h = level_extent(b->height, lv);
+                s->d = b->depth > 1 ? level_extent(b->depth, lv) : 1;
+                s->row_len = (s->w + bw - 1) / bw * bw, s->img_h = (s->h + bh - 1) / bh * bh;
+            }
+            s->off = total;
+            s->size = (uint64_t)(s->row_len / bw) * (s->img_h / bh) * s->d * bytes;
+            total += (s->size + 15) & ~15ull;
+            nsub++;
+        }
+    if (total > (96ull << 20)) {  // (only the first subresource)
+        for (int i = 1; i < nsub; i++) free(sub[i].cpu);
+        nsub = 1;
+        total = sub[0].size;
+    }
+    VkCommandBuffer cb = vk_cmd();
+    vk_full_barrier(cb);
+    VkSpan out = vk_readback(total);
+    for (int i = 0; i < nsub; i++) {
+        TrSub *s = &sub[i];
+        VkBufferImageCopy c = {.bufferOffset = out.off + s->off, .bufferRowLength = s->row_len, .bufferImageHeight = s->img_h,
+                               .imageSubresource = {depth ? VK_IMAGE_ASPECT_DEPTH_BIT : b->aspect, s->lv, s->layer, 1},
+                               .imageExtent = {s->w, s->h, s->d}};
+        rec_CmdCopyImageToBuffer(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, out.buf, 1, &c);
+    }
+    wait_why = "test build texture readback";
+    renderer_flush();
+    for (int i = 0; i < nsub; i++) {
+        TrSub *s = &sub[i];
+        const uint8_t *g = (const uint8_t *)out.ptr + s->off;
+        uint32_t lanes = bw == 1 && bytes <= 16 ? (uint32_t)bytes : 0;
+        uint64_t sum[16] = {0}, nz = 0;
+        uint8_t mn[16], mx[16];
+        memset(mn, 255, sizeof mn), memset(mx, 0, sizeof mx);
+        uint64_t rowb = (uint64_t)(s->row_len / bw) * bytes, used = (uint64_t)((s->w + bw - 1) / bw) * bytes;
+        uint32_t rows = (s->h + bh - 1) / bh, imgrows = s->img_h / bh;
+        uint64_t ndiff = 0, ncmp = 0;
+        int64_t first = -1;
+        for (uint32_t z = 0; z < s->d; z++)
+            for (uint32_t y = 0; y < rows; y++) {
+                uint64_t o = ((uint64_t)z * imgrows + y) * rowb;
+                for (uint64_t x = 0; x < used; x++) {
+                    uint8_t v = g[o + x];
+                    nz += v != 0;
+                    if (lanes) {
+                        uint32_t k = (uint32_t)(x % lanes);
+                        sum[k] += v;
+                        if (v < mn[k]) mn[k] = v;
+                        if (v > mx[k]) mx[k] = v;
+                    }
+                    if (s->cpu && o + x < s->cpu_size) {
+                        ncmp++;
+                        if (s->cpu[o + x] != v) { if (first < 0) first = (int64_t)(o + x); ndiff++; }
+                    }
+                }
+            }
+        uint64_t n = (uint64_t)used * rows * s->d;
+        char lane_txt[600] = "";
+        size_t lp = 0;
+        uint64_t texels = lanes ? n / lanes : 0;
+        for (uint32_t k = 0; k < lanes && texels && lp < sizeof lane_txt - 40; k++)
+            lp += (size_t)snprintf(lane_txt + lp, sizeof lane_txt - lp, " %.1f/%u/%u", (double)sum[k] / texels, mn[k], mx[k]);
+        char cmp[160];
+        if (!s->cpu) snprintf(cmp, sizeof cmp, "%s", b->gpu_owned ? "gpu-written" : "no cpu copy");
+        else if (!ndiff) snprintf(cmp, sizeof cmp, "same as the game's data (%llu bytes)%s", (unsigned long long)ncmp, s->changed ? ", game changed since" : "");
+        else {
+            uint64_t fo = (uint64_t)first;
+            uint32_t fz = (uint32_t)(fo / (rowb * imgrows)), fy = (uint32_t)(fo % (rowb * imgrows) / rowb), fx = (uint32_t)(fo % rowb / bytes);
+            snprintf(cmp, sizeof cmp, "DIFF %llu of %llu bytes, first texel %u,%u,%u gpu %02x cpu %02x%s", (unsigned long long)ndiff,
+                     (unsigned long long)ncmp, fx * bw, fy * bh, fz, g[fo], s->cpu[fo], s->changed ? ", game changed since" : "");
+        }
+        if (tr_lines++ < 20000)
+            LOG("[texread] %p lv %u layer %u %ux%ux%u vk %d nvn %#x type %d swz %u%u%u%u own %d | nonzero %.4f | lanes mean/min/max%s | %s\n",
+                (void *)t, s->lv, s->layer, s->w, s->h, s->d, b->format, t->format, b->base_type, t->swizzle[0], t->swizzle[1], t->swizzle[2],
+                t->swizzle[3], b->gpu_owned, n ? (double)nz / n : 0.0, lanes ? lane_txt : " (blocks)", cmp);
+        if (s->lv == 0 && s->size <= (2u << 20) && tr_bin_bytes + s->size <= (40ull << 20)) {  // (attachable: a zip under 25 MB)
+            char path[160];
+            snprintf(path, sizeof path, "build/tex_%p_s%u.bin", (void *)t, s->layer);
+            FILE *f = fopen(path, "wb");
+            if (f) { fwrite(g, 1, s->size, f); fclose(f); tr_bin_bytes += s->size; }
+        }
+        free(s->cpu);
+    }
+}
+static void texread_flush(void) {
+    int n = ntr_pend;
+    ntr_pend = 0;  // (renderer_flush may end the pass again)
+    static struct { NvnTexture *t; TexBackend *b; } work[512];
+    memcpy(work, tr_pend, sizeof work[0] * (size_t)n);
+    for (int i = 0; i < n; i++) texread_one(work[i].t, work[i].b);
+}
+
 static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
     LOG("[draw] %s inst %llu mode %llu count %llu prog vs=%llx fs=%llx | vs cb %#x fs cb %#x | rt %d", indexed ? "e" : "a",
         (unsigned long long)(indexed ? r->x[6] : r->x[4]), (unsigned long long)r->x[0], (unsigned long long)r->x[2],
@@ -7620,6 +7762,7 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
         if (!t) { LOG("[draw]   tex%d: none\n", i); continue; }
         LOG("[draw]   tex%d: %p %ux%u f%#x lv %u -> %ux%u scale %.4f %.4f%s\n", i, (void *)t, t->width, t->height, t->format,
             b ? b->levels : 0, b ? b->width : 0, b ? b->height : 0, b ? b->sx : 0, b ? b->sy : 0, b && b->scalable ? " scalable" : "");
+        texread_note(t);
     }
 }
 
