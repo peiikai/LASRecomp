@@ -348,16 +348,16 @@ static bool read_manifest(ZipReader *z, SavesInfo *info, char *err, size_t n) {
     int i = zip_find(z, MANIFEST);
     size_t sz = 0;
     char *t = i >= 0 ? zip_read(z, i, &sz) : NULL;
-    if (!t) { say(err, n, LN("That file isn't a LAS Recomp saves file.")); return false; }
+    if (!t) { say(err, n, LN("That file isn't a ReAwakening saves file.")); return false; }
     int fmt = 0;
     if (sscanf(t, "LAS Recomp saves %d", &fmt) != 1) {
         free(t);
-        say(err, n, LN("That file isn't a LAS Recomp saves file."));
+        say(err, n, LN("That file isn't a ReAwakening saves file."));
         return false;
     }
     if (fmt > FORMAT) {
         free(t);
-        say(err, n, LN("That saves file is from a newer LAS Recomp. Update LAS Recomp first."));
+        say(err, n, LN("That saves file is from a newer ReAwakening. Update ReAwakening first."));
         return false;
     }
     for (char *line = strtok(t, "\r\n"); line; line = strtok(NULL, "\r\n")) {
@@ -376,7 +376,7 @@ static bool read_manifest(ZipReader *z, SavesInfo *info, char *err, size_t n) {
             const char *seed = !strcmp(line + 5, "-") ? "" : line + 5;
             if (s < 0 || s >= SAVES_SLOTS || (*seed && !seed_name_ok(seed, strlen(seed)))) continue;
             SavesGame *g = info_game(info, seed);
-            if (!g) { free(t); say(err, n, LN("That file isn't a LAS Recomp saves file.")); return false; }
+            if (!g) { free(t); say(err, n, LN("That file isn't a ReAwakening saves file.")); return false; }
             g->mtime[s] = mt;
         }
     }
@@ -470,7 +470,7 @@ static bool inspect(ZipReader *z, SavesInfo *info, char *err, size_t n) {
     return true;
 no_memory:
     saves_info_free(info);
-    say(err, n, LN("That file isn't a LAS Recomp saves file."));
+    say(err, n, LN("That file isn't a ReAwakening saves file."));
     return false;
 }
 
@@ -485,7 +485,7 @@ bool saves_inspect(const char *zip, SavesInfo *info, char *err, size_t n) {
     ZipReader *z = zip_open(zip, why, sizeof why);
     if (!z) {
         LOG("[saves] %s: %s\n", zip, why);
-        say(err, n, LN("That file isn't a LAS Recomp saves file."));
+        say(err, n, LN("That file isn't a ReAwakening saves file."));
         return false;
     }
     bool ok = inspect(z, info, err, n);
@@ -890,7 +890,7 @@ static bool import_slot(ZipReader *z, const char *seed, int slot, long long mtim
 bool saves_import(const char *zip, const SavesInfo *info, const unsigned *take, char *err, size_t n) {
     char why[200];
     ZipReader *z = zip_open(zip, why, sizeof why);
-    if (!z) { say(err, n, LN("That file isn't a LAS Recomp saves file.")); return false; }
+    if (!z) { say(err, n, LN("That file isn't a ReAwakening saves file.")); return false; }
     // checked again, as it is now (the file may have changed since it was inspected)
     SavesInfo nowi = {0}, *now = &nowi;
     bool ok = inspect(z, now, err, n);

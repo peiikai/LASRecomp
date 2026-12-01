@@ -33,6 +33,7 @@ bool maxwell_glsl_push;  // c1 inlined + push constants by default (exec.c: Mali
 bool maxwell_glsl_push_cb = true;  // the push constants part of it (exec.c: not on Qualcomm's own driver)
 bool maxwell_glsl_tint_branch;  // the recolour code behind a specialization constant (exec.c: Adreno, Mali)
 bool maxwell_glsl_quad_deriv;  // fragment quad xor shuffles through derivatives (exec.c: no subgroups in fragment shaders)
+bool maxwell_glsl_quad_ops;  // fragment quad xor shuffles as quad swaps (exec.c: quad operations in fragment shaders)
 bool maxwell_glsl_late_depth;  // fragment shaders that discard write gl_FragDepth (exec.c: Turnip on Adreno 7xx and later)
 const uint8_t *maxwell_const_data;
 uint32_t maxwell_const_size;
@@ -129,6 +130,7 @@ typedef struct {
     // GLSL (fields kept last: the MSL path's layout, including its out-of-range reg_used writes, is unchanged)
     bool glsl;               // emit Vulkan GLSL: dialect-specific constructs here, the rest via glsl_rewrite()
     bool quad_used;          // (GLSL) a quad swap through derivatives was emitted: the qswap helpers go in the prelude
+    bool quad_ops_used;      // (GLSL) a subgroup quad swap was emitted: GL_KHR_shader_subgroup_quad
     bool uses_gmem_store;    // STG present: the gmem buffer is not readonly
     uint32_t cbuf_need[18];  // highest constant vec4 index + 1 per cbuf (array size of the GLSL block)
     // GLSL, LARECOMP_VK_STATIC_STACKS: every SYNC / BRK / CONT's target resolved at translation time
@@ -1828,7 +1830,28 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
             set_reg(c, d, t);
         } else if (c->glsl && maxwell_glsl_quad_deriv && c->stage == STAGE_FRAGMENT) {
             set_reg(c, d, R(a));  // (no subgroups in fragment shaders here) any other shuffle: the lane's own value
+        } else if (c->glsl && maxwell_glsl_quad_ops && c->stage == STAGE_FRAGMENT && mode == 3 && bits(w, 28, 1) &&
+                   bits(w, 20, 5) >= 1 && bits(w, 20, 5) <= 3) {
+            // A quad xor in a fragment shader as a quad swap, like Metal's quad_shuffle_xor: Vulkan has the helper
+            // invocations beside a triangle's edge pixels take part in quad operations, but not in subgroupShuffleXor
+            // (RADV on an RX 9070 XT left them out: white dots along edges in EoW, ReTri #147). LAS's lit passes take
+            // quad derivatives this way (SHFL.BFLY 1 / 2 beside FSWZADD). The partner is the same lane as before
+            // (quad index = gl_SubgroupInvocationID & 3, which fswzadd reads too), so the quad's layout doesn't change.
+            static const char *const qs[] = {"", "subgroupQuadSwapHorizontal", "subgroupQuadSwapVertical", "subgroupQuadSwapDiagonal"};
+            sprintf(t, "%s(%s)", qs[bits(w, 20, 5)], R(a));
+            c->quad_ops_used = true;
+            set_reg(c, d, t);
         } else if (c->glsl) {  // a quad xor (lane mask < 4) is the subgroup xor within the quad
+            if (maxwell_glsl_quad_ops && c->stage == STAGE_FRAGMENT) {
+                // A fragment shuffle beyond the quad stays a subgroup shuffle, which Vulkan doesn't promise to run in
+                // the helper invocations (EoW's warp-wide light masks read garbage there, ReTri #147; ReTri takes the
+                // lane's own value instead). No LAS fragment shader checked has one: say so once if one turns up.
+                static bool said;
+                if (!said) {
+                    said = true;
+                    fprintf(stderr, "[shader] a fragment shuffle beyond the quad (SHFL mode %d, lane %s): helper invocations may read garbage\n", mode, bv);
+                }
+            }
             static const char *const fn[] = {"subgroupShuffle", "subgroupShuffleUp", "subgroupShuffleDown", "subgroupShuffleXor"};
             sprintf(t, "%s(%s, uint(%s))", fn[mode], R(a), bv);
             set_reg(c, d, t);
@@ -2195,6 +2218,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     Str s = {0};
     sp(&s, "#version 460\n");  // (the prelude's first line; an extension directive has to follow it)
     if (info->uses_gmem && maxwell_gmem_chunk_shift && maxwell_gmem_lazy) sp(&s, "#extension GL_EXT_buffer_reference : require\n");
+    if (c->quad_ops_used) sp(&s, "#extension GL_KHR_shader_subgroup_quad : require\n");
     sp(&s, "%s", glsl_prelude + sizeof "#version 460\n" - 1);
     static int exact = -1;
     if (exact < 0) exact = getenv("LARECOMP_VK_EXACT_H2F") && atoi(getenv("LARECOMP_VK_EXACT_H2F")) != 0;
@@ -2464,10 +2488,12 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     return info;
 }
 
-// BRX (indirect branch, Vulkan / GLSL only): label just the targets its jump table can name. A BRX used to make every
+// BRX (indirect branch): label just the targets its jump table can name. A BRX used to make every
 // instruction a case of the dispatcher switch (any one may be a target): hundreds of cases falling into each other
 // inside the dispatcher loop. Suspected of what AMD's Windows driver never finishes building (issue #237: the dialogue
 // body text's vertex shader stayed "building", its draws skipped - Tarin's name showed, the message stayed blank).
+// Metal as well: with every instruction a case, Apple's compiler is slow on big BRX shaders (ReTri's cold start took
+// over 18 min on an M3 Max); LAS's BRX vertex shaders compile about 2x faster with the table's targets only.
 // The compiler puts the table in the program's own constants (cb1, after the code: blob + const_offset), loaded into
 // the BRX register by an LDC c[0x1][Rx + table] shortly before: BRX Ra, imm goes to pc + 8 + table[k] + imm. Entries
 // are read until one isn't an instruction of this shader (the end of the table; a word past it that still looks like
@@ -3216,7 +3242,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         }
         if ((w & 0xfff0000000000000ull) == 0xe250000000000000ull) {  // BRX: its jump table's targets, else any instruction
             any_branch = true;
-            if (!c->glsl || !brx_table_labels(c, code, i, end, blob, max_size, label)) memset(label, 1, end);
+            if (!brx_table_labels(c, code, i, end, blob, max_size, label)) memset(label, 1, end);
         }
         if ((w & 0xfff8000000000000ull) == 0xf0f8000000000000ull || (w & 0xfff0000000000000ull) == 0xe340000000000000ull ||
             (w & 0xfff0000000000000ull) == 0xe350000000000000ull)

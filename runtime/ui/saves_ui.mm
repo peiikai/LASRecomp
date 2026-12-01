@@ -89,9 +89,9 @@ static std::string export_name(void) {
 #endif
     char b[300];
     if (g_export_one)
-        snprintf(b, sizeof b, "LAS Recomp %s %s %04d-%02d-%02d.zip", g_export_seed.empty() ? L("Vanilla") : g_export_seed.c_str(),
+        snprintf(b, sizeof b, "ReAwakening %s %s %04d-%02d-%02d.zip", g_export_seed.empty() ? L("Vanilla") : g_export_seed.c_str(),
                  L(saves_slot_name(g_export_slot)), tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
-    else snprintf(b, sizeof b, "LAS Recomp saves %04d-%02d-%02d.zip", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    else snprintf(b, sizeof b, "ReAwakening saves %04d-%02d-%02d.zip", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
     return b;
 }
 static bool export_now(const char *to, char *err, size_t n) {
