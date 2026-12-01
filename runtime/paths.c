@@ -20,6 +20,7 @@
 #include "gamelib.h"
 #include "paths.h"
 #include "platform.h"
+#include "romfs_build.h"
 
 static char g_root[1024], g_start[1024], g_exe_dir[1024];
 
@@ -97,7 +98,7 @@ static bool writable(const char *dir) {
 
 static void fail(const char *msg) {
     fprintf(stderr, "%s\n", msg);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "LAS Recomp", msg, NULL);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ReAwakening", msg, NULL);
     exit(1);
 }
 
@@ -123,6 +124,32 @@ static void exe_dir(char *out, size_t n) {
     if (s) *s = 0;
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+// An unpacked AppImage's folder with portable.txt in it: the tarball (tools/linux/tarball.sh), or an AppImage a
+// launcher unpacked (RecompLauncher's Flatpak: no FUSE there; it starts AppRun with APPDIR set, APPIMAGE not).
+// <folder>/usr/bin/lasrecomp, <folder>/portable.txt. "" if not.
+static void tarball_dir(char *out, size_t n) {
+    out[0] = 0;
+    char e[1024], t[1100];
+    const char *ai = getenv("APPIMAGE");
+    if (ai && *ai) return;  // (a mounted AppImage: read-only)
+    exe_dir(e, sizeof e);
+    size_t k = strlen(e);
+    if (k < 8 || strcmp(e + k - 8, "/usr/bin")) return;
+    e[k - 8] = 0;
+    snprintf(t, sizeof t, "%s/portable.txt", e);
+    if (exists(t)) snprintf(out, n, "%s", e);
+}
+static bool linux_portable(char *root, size_t n) {
+    const char *ai = getenv("APPIMAGE");
+    char p[1100];
+    if (ai && *ai == '/' && (size_t)snprintf(p, sizeof p, "%s.home", ai) < sizeof p && is_dir(p))
+        return (size_t)snprintf(root, n, "%s/.local/share/lasrecomp", p) < n;
+    tarball_dir(p, sizeof p);
+    return p[0] && (size_t)snprintf(root, n, "%s", p) < n;
+}
+#endif
+
 // The platform's data folder. LARECOMP_DATA_HOME (tests) stands in for it.
 static void default_home(char *root, size_t n) {
     const char *t = getenv("LARECOMP_DATA_HOME");
@@ -134,6 +161,11 @@ static void default_home(char *root, size_t n) {
     const char *ext = SDL_GetAndroidExternalStoragePath();
     snprintf(root, n, "%s", ext ? ext : SDL_GetAndroidInternalStoragePath());
 #elif defined(__linux__)
+    // Single folder: an AppImage with a "<file>.AppImage.home" folder next to it (the AppImage runtime's portable
+    // mode, made with --appimage-portable-home; the runtime points $HOME there but leaves $XDG_DATA_HOME alone), or
+    // an unpacked AppImage with portable.txt (the tarball, or a launcher's unpacked copy: data next to the program,
+    // like the Windows zip)
+    if (linux_portable(root, n)) return;
     // (the AppImage is read-only): $XDG_DATA_HOME/lasrecomp, ~/.local/share/lasrecomp by default
     const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
     if (xdg && *xdg == '/') snprintf(root, n, "%s/lasrecomp", xdg);
@@ -223,8 +255,8 @@ static bool in_app(const char *p) {
     c[4] = 0;
     return resolve(e, app, sizeof app) && within(r, app);
 #elif defined(__linux__)
-    const char *d = getenv("APPDIR");
-    return d && *d && resolve(d, app, sizeof app) && within(r, app);
+    const char *d = getenv("APPDIR"), *ai = getenv("APPIMAGE");  // (only a mounted AppImage: an unpacked one is a
+    return ai && *ai && d && *d && resolve(d, app, sizeof app) && within(r, app);  //  folder like the tarball's)
 #else
     (void)app;
     return false;
@@ -253,13 +285,25 @@ static bool pointer_root(const char *home, char *out, size_t n) {
     return true;
 }
 
+static bool has_entries(const char *dir);
+
+// --new-data-dir <folder> / LARECOMP_NEW_DATA_DIR (a launcher's own folder for a new install): used when it holds
+// LAS Recomp's data already, or when the usual data folder (the rules below) has none yet. Existing data wins: a player
+// who played before keeps their folder. NULL: not set.
+static const char *new_data_dir(void) {
+    const char *e = getenv("LARECOMP_NEW_DATA_DIR");
+    return e && *e ? e : NULL;
+}
+
 bool rt_data_root_early(char *out, size_t n) {
-    const char *env = getenv("LARECOMP_DATA_ROOT");
+    const char *env = getenv("LARECOMP_DATA_ROOT"), *nd = new_data_dir();
     if (env && *env) return (size_t)snprintf(out, n, "%s", env) < n;
+    if (nd && has_entries(nd)) return (size_t)snprintf(out, n, "%s", nd) < n;
     if (is_dir("extracted")) return false;  // (dev mode)
     char home[1024];
     default_home(home, sizeof home);
     if (!pointer_root(home, out, n) || !is_dir(out)) snprintf(out, n, "%s", home);
+    if (nd && !has_entries(out)) snprintf(out, n, "%s", nd);
     return true;
 }
 
@@ -334,8 +378,10 @@ void rt_paths_init(void) {
     exe_dir(g_exe_dir, sizeof g_exe_dir);
     default_home(g_home, sizeof g_home);
     char root[1024];
-    const char *env = getenv("LARECOMP_DATA_ROOT");
+    const char *env = getenv("LARECOMP_DATA_ROOT"), *nd = new_data_dir();
+    bool use_new = false;
     if (env && *env) snprintf(root, sizeof root, "%s", env);
+    else if (nd && has_entries(nd)) snprintf(root, sizeof root, "%s", nd), use_new = true;  // (set up there before)
 #if !PLAT_IOS
     else if (is_dir("extracted")) snprintf(root, sizeof root, "%s", g_start), g_dev = true;  // dev / portable: as before
 #endif
@@ -345,14 +391,14 @@ void rt_paths_init(void) {
         while (pointer_root(g_home, ptr, sizeof ptr)) {  // another folder chosen on the start screen
             if (ptr[0] && is_dir(ptr) && writable(ptr)) { snprintf(root, sizeof root, "%s", ptr); break; }
             char msg[1400];
-            if (!ptr[0]) snprintf(msg, sizeof msg, "LAS Recomp's data folder isn't available any more.\n\nIf it's on a "
+            if (!ptr[0]) snprintf(msg, sizeof msg, "ReAwakening's data folder isn't available any more.\n\nIf it's on a "
                                   "drive that isn't connected, connect it and try again.");  // (iOS: no path to show)
-            else snprintf(msg, sizeof msg, "LAS Recomp's data folder isn't available:\n%s\n\nIf it's on a drive that isn't "
+            else snprintf(msg, sizeof msg, "ReAwakening's data folder isn't available:\n%s\n\nIf it's on a drive that isn't "
                           "connected, connect it and try again.", ptr);
             const SDL_MessageBoxButtonData b[] = {{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Try again"},
                                                   {0, 1, "Use the default folder"},
                                                   {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 2, "Quit"}};
-            const SDL_MessageBoxData box = {SDL_MESSAGEBOX_WARNING, NULL, "LAS Recomp", msg, 3, b, NULL};
+            const SDL_MessageBoxData box = {SDL_MESSAGEBOX_WARNING, NULL, "ReAwakening", msg, 3, b, NULL};
             int k = 2;
             if (!SDL_ShowMessageBox(&box, &k)) fprintf(stderr, "%s\n", msg);
             if (k == 2) exit(1);
@@ -363,15 +409,27 @@ void rt_paths_init(void) {
             }
         }
     }
+    if (nd && !(env && *env) && !use_new) {
+        if (has_entries(root)) fprintf(stderr, "[paths] --new-data-dir: LAS Recomp's data is already in %s: kept there\n", root);
+        else snprintf(root, sizeof root, "%s", nd), g_dev = false;
+    }
     mkdirs(root);
     char msg[1400];
     if (!is_dir(root) || !writable(root) || chdir(root) != 0) {
 #ifdef _WIN32
-        snprintf(msg, sizeof msg, "LAS Recomp can't write to its folder:\n%s\n\nIt keeps game files, saves and seeds "
+        snprintf(msg, sizeof msg, "ReAwakening can't write to its folder:\n%s\n\nIt keeps game files, saves and seeds "
                  "next to the program. Move the \"LAS Recomp\" folder somewhere you can write to (e.g. Documents or "
                  "Desktop, not Program Files) and start it again.", root);
 #else
-        snprintf(msg, sizeof msg, "LAS Recomp can't write to its data folder:\n%s", root);
+        char tb[1024] = "";
+#if defined(__linux__) && !defined(__ANDROID__)
+        tarball_dir(tb, sizeof tb);
+#endif
+        if (tb[0] && same_dir(tb, root))
+            snprintf(msg, sizeof msg, "ReAwakening can't write to its folder:\n%s\n\nIt keeps game files, saves and seeds "
+                     "next to the program. Move the folder somewhere you can write to, or delete portable.txt in it to "
+                     "keep them in ~/.local/share/lasrecomp.", root);
+        else snprintf(msg, sizeof msg, "ReAwakening can't write to its data folder:\n%s", root);
 #endif
         fail(msg);
     }
@@ -613,7 +671,7 @@ void rt_data_target(const char *picked, RtDataTarget *t) {
     else if (within(t->path, root)) snprintf(t->refuse, sizeof t->refuse, LN("That folder is inside the data folder."));
     else if (within(root, t->path)) snprintf(t->refuse, sizeof t->refuse, LN("That folder holds the data folder."));
     else if (in_app(r)) snprintf(t->refuse, sizeof t->refuse, LN("That folder is inside the app."));
-    else if (!writable(r)) snprintf(t->refuse, sizeof t->refuse, LN("LAS Recomp can't write to that folder."));
+    else if (!writable(r)) snprintf(t->refuse, sizeof t->refuse, LN("ReAwakening can't write to that folder."));
     else if (!same_dir(t->path, g_home) && !usable_dir(t->path))
         snprintf(t->refuse, sizeof t->refuse, LN("Choose an empty folder."));
 }
@@ -670,7 +728,7 @@ static bool copy_file(Move *m, const char *s, const char *d, const struct stat *
 #else                                                                                       //  name, no copy)
     if (!*no_links && link(s, d) == 0) { moved(m, st->st_size); return true; }
 #endif
-    FILE *in = fopen(s, "rb"), *out = in ? fopen(d, "wb") : NULL;
+    FILE *in = fopen(s, "rb"), *out = in ? romfs_create_new(d) : NULL;  // (never into a file still there: a link)
     bool ok = in && out;
     errno = 0;
     while (ok) {
@@ -792,7 +850,7 @@ static bool prepare_target(const char *to, char *err, size_t n) {
     char p[1100];
     mkdirs(to);
     if (!is_dir(to) || !writable(to)) {
-        snprintf(err, n, LN("LAS Recomp can't write to %s."), to);
+        snprintf(err, n, LN("ReAwakening can't write to %s."), to);
         return false;
     }
     join(p, sizeof p, to, MARK_PARTIAL);
@@ -824,7 +882,7 @@ bool rt_data_move(const char *to, void (*progress)(int step, double frac), char 
     }
     if (has_entries(abs_to)) {  // (never merged into what's there: another program's cache/ either)
         bool ours = same_dir(abs_to, g_home) || has_own_data(abs_to);
-        snprintf(err, n, "%s", ours ? LN("That folder already has LAS Recomp data.") : LN("Choose an empty folder."));
+        snprintf(err, n, "%s", ours ? LN("That folder already has ReAwakening data.") : LN("Choose an empty folder."));
         return false;
     }
     SDL_SetAtomicInt(&g_move_cancel, 0);
