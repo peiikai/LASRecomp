@@ -26,9 +26,9 @@ Popups are off by default (vanilla). Players turn them on with **Show achievemen
 or with the checkbox on the first-start aspect ratio question. With popups off, unlocks are still recorded and
 listed in the menu. A popup lasts about four seconds in the menu's theme colors: the badge circle fades in,
 widens into a banner, holds for reading, then narrows and fades. Whole letters disappear from right to left as
-the inner edge reaches them. Popups queue and wait while the LAS menu or keyboard is open.
+the inner edge reaches them. Popups queue and wait while the ReAwakening menu or keyboard is open.
 
-Nothing is awarded while the LAS menu is open, since it holds the save editor. Tracking takes a new baseline
+Nothing is awarded while the ReAwakening menu is open, since it holds the save editor. Tracking takes a new baseline
 when the menu closes, so save-editor changes do not unlock anything. The Cheats page only refills health,
 ammo and rupees, which no achievement uses.
 The menu and popup share original badges for each achievement category. Locked badges use muted colors,
@@ -46,7 +46,7 @@ Stable IDs LA-001 through LA-080 are in `runtime/achievement_rules.inc`:
 - Four trading-item acquisitions (current item, not proof of completing a particular quest event).
 - Three capacity upgrades and owning 1, 2 and 3 bottles.
 
-Open **Achievements** from the LAS menu to see the total unlocked. Tabs at the top (All, Unlocked, Locked; L / R
+Open **Achievements** from the ReAwakening menu to see the total unlocked. Tabs at the top (All, Unlocked, Locked; L / R
 or Q / E switch them) filter the list. Each achievement is a card the controller cursor can move through.
 When a vanilla save is loaded, collection goals show current progress in that save. The final story achievement
 stays hidden until earned. Randomizer sessions
