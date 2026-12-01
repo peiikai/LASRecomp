@@ -274,18 +274,24 @@ static void pcore_init(void) {
     int ncpu = CPU_COUNT(&allowed);
     char how[96];
 #if defined(__aarch64__) || defined(__arm__)
-    // arm64: each core's capacity from the device tree; big = every class above the lowest
-    long cap[CPU_SETSIZE], lo = -1, hi = -1;
-    for (int c = 0; c < CPU_SETSIZE; c++) {
-        cap[c] = CPU_ISSET(c, &allowed) ? cpu_sysfs_long(c, "cpu_capacity") : -1;
+    // arm64: each core's capacity from the device tree; big = every class above the lowest, the lowest found among all
+    // the CPU's cores, then the big ones the affinity allows. (Lowest within the affinity alone: Android keeps an app in
+    // front on the "top-app" cpuset, which on a Retroid Pocket Duo is cores 3-7, without its three little cores - its
+    // four mid cores became "little" and every game thread ran on core 7 alone, 30 fps at 960x540 with each frame's
+    // work ~9 ms; cores 3-7: 60.)
+    long cap[CPU_SETSIZE], lo = -1, hi = -1, nconf = sysconf(_SC_NPROCESSORS_CONF);
+    int ncap = nconf > 0 && nconf < CPU_SETSIZE ? (int)nconf : CPU_SETSIZE;
+    for (int c = 0; c < ncap; c++) {
+        cap[c] = cpu_sysfs_long(c, "cpu_capacity");
         if (cap[c] <= 0) continue;
         if (lo < 0 || cap[c] < lo) lo = cap[c];
         if (cap[c] > hi) hi = cap[c];
     }
     if (lo > 0 && hi > lo) {
         CPU_ZERO(&pcore_set);
-        for (int c = 0; c < CPU_SETSIZE; c++)
-            if (cap[c] > lo) { CPU_SET(c, &pcore_set); pcore_n++; }
+        for (int c = 0; c < ncap; c++)
+            if (CPU_ISSET(c, &allowed) && cap[c] > lo) { CPU_SET(c, &pcore_set); pcore_n++; }
+        if (!pcore_n) { fprintf(stderr, "[pcore] the affinity allows only little cores: default scheduling\n"); return; }
         snprintf(how, sizeof how, "cpu_capacity %ld..%ld", lo, hi);
         pcore_log_set(how, ncpu);
         return;
