@@ -27,7 +27,7 @@
 
 #define MAX_TEX 16384.0
 
-// The game's own dynamic resolution (tools/patches.py GAME_DYNRES_SITE) is off: the resolution is the one chosen here,
+// The game's own dynamic resolution (runtime/gen/patches.cpp GAME_DYNRES_SITE) is off: the resolution is the one chosen here,
 // and only our Dynamic changes it. LARECOMP_GAME_DYNRES=1 (test): the game lowers its main pass under GPU load again.
 int rt_game_dynres(void) {
     static int on = -1;
@@ -1139,6 +1139,18 @@ float output_scale_shadow_slope(void) {
     static int raw = -1;
     if (raw < 0) raw = getenv("LARECOMP_SHADOW_BIAS_RAW") != NULL;
     return raw ? 1 : output_scale_shadow();
+}
+
+// Draws into the shadow map clamp depth to the light's range (Metal depth clip mode clamp, Vulkan depthClampEnable)
+// instead of being clipped at its near plane. The game fits the light's near plane to the camera's view, and a tall
+// caster above it lost its top: Eagle Tower's upper floors were cut off, the map held the inside of an open tube, and
+// its shadow on the ground had lit gaps (issue #905, seen walking left past the owl statue in front of the tower).
+// Clamped, the cut part lands at the near plane, still in front of every receiver: the tower's shadow is whole, as on
+// the Switch. LARECOMP_SHADOW_CLIP=1 (A/B tests): clipped as before.
+bool output_scale_shadow_clamp(void) {
+    static int clip = -1;
+    if (clip < 0) clip = getenv("LARECOMP_SHADOW_CLIP") != NULL;
+    return !clip;
 }
 
 // Shadows Off: the draws into the shadow map are skipped (renderer.m / vulkan/exec.c draw). The game still clears it to

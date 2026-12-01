@@ -15,6 +15,7 @@
 #include <dirent.h>
 #include <limits.h>
 #include <pthread.h>
+#include <signal.h>
 #include <set>
 #include <string>
 #include <sys/stat.h>
@@ -53,6 +54,7 @@ extern "C" {
 #endif
 #include "paths.h"
 #include "gamebuild.h"
+#include "rando.h"
 #include "build_cache.h"
 #include "game_addresses.h"
 #include "gamelib.h"
@@ -117,8 +119,8 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 // test build (a pre-release for a few players to try a fix) is test-<name>: the start screen says "Test build <name>",
 // and it previews LARECOMP_TEST_OF - the update check offers that release (or a later one) as soon as it's out, so its
 // players move to it.
-#define LARECOMP_VERSION "v0.6.0"
-#define LARECOMP_TEST_OF "v0.6.0"
+#define LARECOMP_VERSION "v0.6.1"
+#define LARECOMP_TEST_OF "v0.6.1"
 // Experimental builds (the retired experimental.yml set these; Experimental moved to nightly): the build's time (YYYYMMDDHHMM, UTC; 0: not an
 // experimental build). They only look for a newer experimental build of their own platform, never a normal release.
 #define LARECOMP_EXPERIMENTAL_STAMP 0LL
@@ -150,6 +152,15 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 #else
 #define LARECOMP_PLATFORM "linux-x86_64"
 #endif
+// This platform in release and nightly file names (LAS.Recomp-<version>-<this>.<ext>). The same as LARECOMP_PLATFORM,
+// which names the update manifest (update-<platform>.txt: builds out there fetch it by that name, so it never changes),
+// except Windows x64, whose files say windows-x64 since the nightly of 2026-11 (launchers pick a file by system and
+// processor). Nightlies of that time also carry the zip as -windows.zip, for the builds before that (nightly.yml).
+#if defined(_WIN32) && !defined(_M_ARM64)
+#define LARECOMP_FILE_PLATFORM "windows-x64"
+#else
+#define LARECOMP_FILE_PLATFORM LARECOMP_PLATFORM
+#endif
 extern "C" const char *larecomp_version(void) { return LARECOMP_VERSION; }  // (the shader caches' tag)
 
 // ------------------------------------------------------------------ update check
@@ -165,6 +176,7 @@ extern "C" const char *larecomp_version(void) { return LARECOMP_VERSION; }  // (
 #include "update_notes.h"  // tag_rank, tag_label; the update dialog's changelog
 #include "update.h"
 #include "sparkle.h"
+#include "old_app.h"
 
 static std::string g_update_tag;   // a newer release's tag (g_update_lock)
 static std::string g_update_json;  // the releases list it came from (the dialog's changelog)
@@ -248,7 +260,7 @@ static void *update_thread(void *) {
     }
     if (LARECOMP_EXPERIMENTAL_STAMP && best.empty() && newest_experimental(body, LARECOMP_PLATFORM) > LARECOMP_EXPERIMENTAL_STAMP)
         best = "experimental";
-    if (LARECOMP_NIGHTLY_STAMP && newest_nightly(body, LARECOMP_PLATFORM) > LARECOMP_NIGHTLY_STAMP) best = "nightly";
+    if (LARECOMP_NIGHTLY_STAMP && newest_nightly(body, LARECOMP_FILE_PLATFORM) > LARECOMP_NIGHTLY_STAMP) best = "nightly";
     if (!best.empty()) fprintf(stderr, "[launcher] update available: %s (this build %s)\n", best.c_str(), LARECOMP_VERSION);
     pthread_mutex_lock(&g_update_lock);
     g_update_tag = best;
@@ -359,8 +371,8 @@ static std::string refused_main(const std::string &exefs) {
     return k == GAME_MAIN_NSO ? std::string(hex, 16) : std::string();
 }
 // (with the build ID's first 16 hex digits; without one, the line alone)
-static const char *const VERSION_HINT = LN("LAS Recomp needs version 1.0.0, 1.0.1 or 1.1.0 of the game.");
-static const char *const VERSION_ID_HINT = LN("LAS Recomp needs version 1.0.0, 1.0.1 or 1.1.0 of the game. These game "
+static const char *const VERSION_HINT = LN("ReAwakening needs version 1.0.0, 1.0.1 or 1.1.0 of the game.");
+static const char *const VERSION_ID_HINT = LN("ReAwakening needs version 1.0.0, 1.0.1 or 1.1.0 of the game. These game "
                                               "files have build ID %s.");
 // (English, as the setup lines: shown() puts it in the menus' language)
 static std::string version_hint(const std::string &exefs) {
@@ -499,7 +511,7 @@ static void set_failure(int k, int have = -1, const char *reason = NULL) {
     static const char *const hint[] = {
         "",
         PICK_FOLDER_HINT,
-        LN("LAS Recomp needs the extracted exefs and romfs folders, not .xci, .nsp or .nca files."),
+        LN("ReAwakening needs the extracted exefs and romfs folders, not .xci, .nsp or .nca files."),
         LN("Make sure there's about 12 GB free and try again."),
         VERSION_HINT,
         LN("Some of the game's files are missing, usually from a copy or unzip that stopped partway. Copy them again "
@@ -729,7 +741,7 @@ static std::string picker_hint(const char *what) {
     fprintf(stderr, "[launcher] %s window: %s\n", what, err.c_str());
 #if defined(__linux__) && !defined(__ANDROID__)
     char b[256];  // (what: "folder" / "file")
-    snprintf(b, sizeof b, LN("LAS Recomp needs xdg-desktop-portal or zenity to open the %s window. Install one and try "
+    snprintf(b, sizeof b, LN("ReAwakening needs xdg-desktop-portal or zenity to open the %s window. Install one and try "
                              "again."), what);
     return b;
 #else
@@ -782,19 +794,19 @@ static PlatCloudState g_cloud_state = PLAT_CLOUD_INCOMPLETE;  // the data root's
 #if PLAT_IOS
 static const char *const KEEP_DOWNLOADED = LN("In the Files app, touch and hold the data folder and choose Keep "
                                               "Downloaded, so its files stay on this iPhone.");
-static const char *const NOT_HERE = LN("Some of LAS Recomp's files are only in %s, not on this iPhone. They "
+static const char *const NOT_HERE = LN("Some of ReAwakening's files are only in %s, not on this iPhone. They "
                                        "download as the game reads them, so it may be very slow or close.");
 static const char *const CLOUD_OWN = "iCloud Drive";  // (the platform's own drive: the test notice names it)
 #elif defined(__APPLE__)
 static const char *const KEEP_DOWNLOADED = LN("In Finder, Control-click the data folder and choose Keep Downloaded, "
                                               "so its files stay on this Mac.");
-static const char *const NOT_HERE = LN("Some of LAS Recomp's files are only in %s, not on this Mac. They "
+static const char *const NOT_HERE = LN("Some of ReAwakening's files are only in %s, not on this Mac. They "
                                        "download as the game reads them, so it may be very slow or close.");
 static const char *const CLOUD_OWN = "iCloud Drive";
 #else  // (OneDrive)
 static const char *const KEEP_DOWNLOADED = LN("In File Explorer, right-click the data folder and choose Always keep on "
                                               "this device, so its files stay on this PC.");
-static const char *const NOT_HERE = LN("Some of LAS Recomp's files are only in %s, not on this PC. They "
+static const char *const NOT_HERE = LN("Some of ReAwakening's files are only in %s, not on this PC. They "
                                        "download as the game reads them, so it may be very slow or close.");
 static const char *const CLOUD_OWN = "OneDrive";
 #endif
@@ -870,6 +882,41 @@ static void cloud_keep(void) {
     g_settings.cloud_kept = true;
     settings_save();
     fprintf(stderr, "[launcher] %s warning: kept here\n", g_cloud_name);
+}
+
+// ------------------------------------------------------------------ macOS: the app's old copy (runtime/ui/old_app.h)
+// A LAS Recomp.app left in Applications after the rename (the new DMG doesn't replace it): Move to Trash or Keep it,
+// asked once (settings.old_app_asked). Both use the same data folder, so nothing is lost. Same corner as the
+// cloud drive warning. LARECOMP_OLD_APP_DIR=<folder> (test): look there.
+static std::string g_notice;  // (notice_popup, below)
+static std::string g_old_app;
+static int g_old_app_state = -1;  // -1: not checked yet, 0: nothing to ask, 1: asking
+static void old_app_card(float s, float w) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.03f, 0.04f, 0.05f, 0.86f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14 * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24 * s, 18 * s));
+    ImGui::BeginChild("##oldapp", ImVec2(w, 0), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY,
+                      ImGuiWindowFlags_NavFlattened);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "!  %s", L("The old LAS Recomp app is still in Applications"));
+    ImGui::TextColored(ImVec4(0.86f, 0.85f, 0.80f, 1), "%s",
+                       L("ReAwakening replaces it. Your saves and settings are shared, so nothing is lost."));
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 4 * s));
+    int r = 0;
+    if (ImGui::Button(L("Move to Trash"))) r = 1;
+    ImGui::SameLine();
+    if (ImGui::Button(L("Keep it"))) r = 2;
+    ImGui::EndChild();
+    if (!r) return;
+    if (r == 1 && !old_app_trash(g_old_app))
+        g_notice = L("The old app couldn't be moved to the Trash. You can drag it there from Applications.");
+    if (r == 2) fprintf(stderr, "[launcher] old app %s: kept\n", g_old_app.c_str());
+    g_settings.old_app_asked = true;
+    settings_save();
+    g_old_app_state = 0;
 }
 
 
@@ -1019,8 +1066,7 @@ static std::vector<std::string> list_seeds() {
     if (DIR *d = opendir("rando")) {
         while (struct dirent *e = readdir(d)) {
             if (e->d_name[0] == '.') continue;
-            std::string dir = std::string("rando/") + e->d_name;
-            if (file_exists(dir + "/settings.json") && file_exists(dir + "/romfs")) out.push_back(e->d_name);
+            if (rando_seed_there(e->d_name)) out.push_back(e->d_name);  // (seed.json or an older settings.json, + romfs)
         }
         closedir(d);
     }
@@ -1064,7 +1110,6 @@ static float g_menu_gap = 0.35f;  // space under each item, in line heights
 static bool g_tip_test;  // (LARECOMP_LAUNCHER_SHOT=<frame>:tip)
 // Something the player should know before playing (iPhone: the data folder offloaded to iCloud), in the menus' look
 // with an OK - it was a system alert (user 2026-11-11). Main thread.
-static std::string g_notice;
 static void notice_popup(float s) {
     float sc = s * 720.0f / 1080.0f;
     if (!g_notice.empty() && !ImGui::IsPopupOpen("##notice")) ImGui::OpenPopup("##notice");
@@ -1175,7 +1220,11 @@ static void update_dialog(float s) {
     ImGui::PopFont();
     ImGui::TextColored(plastic_col(th.text_dim), "%s", g_update_title.c_str());  // (the release's name stays English)
     ImGui::Spacing();
+    ImVec4 inset = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
+    inset.w *= 0.6f;  // (only this box: partly see-through, so it blends with the dialog)
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, inset);
     ImGui::BeginChild("##notes", ImVec2(0, fminf(ds.y * 0.55f, 900 * sc)), ImGuiChildFlags_FrameStyle);
+    ImGui::PopStyleColor();
     update_notes_draw(sc);
     ImGui::EndChild();
     ImGui::Spacing();
@@ -1277,7 +1326,7 @@ static bool menu_tip(float s) {
         static const char *const home[] = {LN("Home button"), LN("Xbox button"), LN("PlayStation button")};  // (bind_label_family)
         static const char *const pad[] = {LN("Minus + Plus"), LN("View + Menu"), LN("Create + Options")};
         ImGui::PushTextWrapPos(0);
-        ImGui::TextUnformatted(L("LAS Recomp has its own menu for settings, the randomizer, cosmetics and more."));
+        ImGui::TextUnformatted(L("ReAwakening has its own menu for settings, the randomizer, cosmetics and more."));
         ImGui::Spacing();
         int fam = bind_label_family() % 3;
         ImGui::Text(L("Open it in game with F1 or Esc, or press the %s or %s together on a controller."), L(home[fam]),
@@ -1677,28 +1726,27 @@ static bool launcher_pad_event(const SDL_Event &e) {
     }
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
         float v = e.gaxis.value / 32767.0f;
-        // the left stick also works as the d-pad (ImGui moves between items with the d-pad only; the stick scrolls):
-        // pressed past half way, released under 0.3
-        if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
-            static bool held[4];  // left, right, up, down
-            bool x = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX;
-            int neg = x ? 0 : 2, pos = neg + 1;
-            const ImGuiKey keys[4] = {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp,
-                                      ImGuiKey_GamepadDpadDown};
-            for (int i : {neg, pos}) {
-                float m = i == neg ? -v : v;
-                bool now = held[i] ? m > 0.3f : m > 0.5f;
-                if (now != held[i]) { held[i] = now; io.AddKeyEvent(keys[i], now); }
-            }
+        {   // a LAS Menu action on a trigger (pad_nav.h)
+            ImGuiKey tk;
+            bool tdown;
+            if (ui_pad_trigger(e.gaxis.which, e.gaxis.axis, e.gaxis.value, &tk, &tdown)) io.AddKeyEvent(tk, tdown);
         }
-        // (pressed or not, no analog value: ImGui scrolls the window under the cursor by it - the column moved with the
-        // selection, user 2026-11-13; the right stick scrolls: option_rows.mm stick_scroll)
-        if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) {
-            io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickLeft, v < -0.3f, 0);
-            io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickRight, v > 0.3f, 0);
-        } else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
-            io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickUp, v < -0.3f, 0);
-            io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickDown, v > 0.3f, 0);
+        // the left stick also works as the d-pad (ImGui moves between items with the d-pad only; the stick scrolls),
+        // one direction at a time (pad_nav.h ui_stick_dir). Its own keys too, pressed or not, no analog value: ImGui
+        // scrolls the window under the cursor by it - the column moved with the selection, user 2026-11-13; the right
+        // stick scrolls: option_rows.mm stick_scroll
+        if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
+            static int held = -1;
+            int d = ui_stick_dir(e.gaxis.axis, v);
+            const ImGuiKey dpad[4] = {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp,
+                                      ImGuiKey_GamepadDpadDown};
+            const ImGuiKey stick[4] = {ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight, ImGuiKey_GamepadLStickUp,
+                                       ImGuiKey_GamepadLStickDown};
+            if (d != held) {
+                if (held >= 0) io.AddKeyEvent(dpad[held], false), io.AddKeyAnalogEvent(stick[held], false, 0);
+                if (d >= 0) io.AddKeyEvent(dpad[d], true), io.AddKeyAnalogEvent(stick[d], true, 0);
+                held = d;
+            }
         } else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTY) {  // (scrolls a right column of plain text: option_rows.mm)
             io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickUp, v < -0.1f, v < 0 ? -v : 0);
             io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickDown, v > 0.1f, v > 0 ? v : 0);
@@ -2005,7 +2053,7 @@ static void df_restart(void) {
     g_df = DF_RESTART;  // (no exec on iOS: the app ends on OK, the player opens it again)
 #else
     rt_paths_restart();
-    snprintf(g_df_err, sizeof g_df_err, "%s", LN("Couldn't restart LAS Recomp. Start it again to use the new folder."));
+    snprintf(g_df_err, sizeof g_df_err, "%s", LN("Couldn't restart ReAwakening. Start it again to use the new folder."));
     g_df = DF_FAILED;
 #endif
 }
@@ -2076,7 +2124,7 @@ static void data_folder_popup(float s) {
             ImGui::Spacing();
             close = ImGui::Button(L("OK"), bw) || esc;
         } else if (t.has_data) {
-            ImGui::TextUnformatted(L("This folder already has LAS Recomp data. Use it?"));
+            ImGui::TextUnformatted(L("This folder already has ReAwakening data. Use it?"));
             ImGui::Spacing();
             if (ImGui::Button(L("Use it"), bw) || g_df_auto_fresh) g_df_auto_fresh = false, use_it();
             ImGui::SameLine();
@@ -2125,7 +2173,7 @@ static void data_folder_popup(float s) {
         else if (r == -1) g_df = DF_FAILED;
         if (r != 0) g_df_cancelling = false;
     } else if (g_df == DF_RESTART) {
-        ImGui::TextUnformatted(L("LAS Recomp needs to restart to use the new folder. It closes now; open it again."));
+        ImGui::TextUnformatted(L("ReAwakening needs to restart to use the new folder. It closes now; open it again."));
         ImGui::Spacing();
         if (ImGui::Button(L("OK"), bw)) { fflush(stderr); exit(0); }
     } else {
@@ -2145,7 +2193,7 @@ static void data_folder_popup(float s) {
 // picked goes through the same question as on the desktop (move the data there, or start fresh).
 static void storage_rows(bool busy) {
     const char *fixed = rt_data_root_fixed() ? L(rt_data_root_fixed()) : NULL;
-    std::string d = std::string(L("Where LAS Recomp keeps game files, saves, seeds and settings.")) + "\n\n" +
+    std::string d = std::string(L("Where ReAwakening keeps game files, saves, seeds and settings.")) + "\n\n" +
                     data_root_shown() + (fixed ? std::string("\n\n") + fixed : "");
     opt_section("Storage");
 #ifdef __ANDROID__
@@ -2212,7 +2260,7 @@ static void driver_rows(void) {
     if (opt_action("Vulkan driver", used.empty() ? LN("Phone's own") : used.c_str(), d.c_str(), true))
         android_call("pickDriver");
     if (!want.empty() && opt_action("Use the phone's own driver", "", "Goes back to the phone's own Vulkan driver. "
-                                    "LAS Recomp restarts to use it.", true))
+                                    "ReAwakening restarts to use it.", true))
         android_call("useSystemDriver");
 }
 #endif
@@ -2239,12 +2287,12 @@ static void prelaunch_tab(float sc) {
 #else
     const char *show = LN("Show in Finder");
 #endif
-    if (opt_action(show, "", "Opens the folder with LAS Recomp's copy of the game files.")) reveal_folder(g_root);
+    if (opt_action(show, "", "Opens the folder with ReAwakening's copy of the game files.")) reveal_folder(g_root);
 #endif
     static bool shot_del = getenv("LARECOMP_LAUNCHER_SHOT") && strstr(getenv("LARECOMP_LAUNCHER_SHOT"), ":askdelete");
     if (shot_del) confirm_delete = true, shot_del = false;  // (test: :askdelete)
     if (!confirm_delete) {
-        if (opt_action("Delete game files", gbs, "Frees up the space LAS Recomp's copy of the game files uses. Your saves, "
+        if (opt_action("Delete game files", gbs, "Frees up the space ReAwakening's copy of the game files uses. Your saves, "
                        "seeds and settings stay.", true))
             confirm_delete = true;
     } else {
@@ -2261,7 +2309,7 @@ static void prelaunch_tab(float sc) {
             stop_background_prep();
             bool ok = rt_remove_game_files(g_root.c_str());  // (runtime/paths.c: only what the extraction made)
             game_files_changed();
-            set_job(ok ? LN("Game files deleted.") : LN("Couldn't delete the game files. They aren't in LAS Recomp's data folder."),
+            set_job(ok ? LN("Game files deleted.") : LN("Couldn't delete the game files. They aren't in ReAwakening's data folder."),
                     !ok);
             g_files_deleted = true, gb = -1, confirm_delete = false;
         }
@@ -2314,7 +2362,7 @@ static void load_fonts(void) {
     const char *fonts[] = {getenv("LARECOMP_LAUNCHER_FONT") ? getenv("LARECOMP_LAUNCHER_FONT") : "",  // (test)
                            own.c_str(), "fonts/nintendo_udsgr_std_003.ttf", "/System/Library/Fonts/Avenir Next.ttc",
                            "/System/Library/Fonts/Helvetica.ttc", "C:/Windows/Fonts/segoeui.ttf"};
-    // the menus' language's glyphs (i18n.h), and its script's font merged in; the title only says "LAS Recompiled"
+    // the menus' language's glyphs (i18n.h), and its script's font merged in; the title only says "ReAwakening"
     static const ImWchar title_ranges[] = {0x20, 0x7E, 0};
     for (const char *p : fonts) {
         if (g_font_menu || !*p || !file_exists(p)) continue;
@@ -2327,6 +2375,119 @@ static void load_fonts(void) {
         g_font_title = io.Fonts->AddFontFromFileTTF(p, 92 * (b2 ? 2.3f : 1), NULL, title_ranges);
     }
     if (!g_font_menu) g_font_small = g_font_menu = g_font_title = io.Fonts->AddFontDefault();
+    // the title in Hylia Serif (Omni Jacala, free, not for profit: third_party/fonts/HyliaSerif)
+    char hylia[1024];
+    if (rt_resource("HyliaSerifBeta-Regular.otf", "third_party/fonts/HyliaSerif/HyliaSerifBeta-Regular.otf", hylia, sizeof hylia))
+        if (ImFont *f = io.Fonts->AddFontFromFileTTF(hylia, 150, NULL, title_ranges)) g_font_title = f;
+}
+
+// --game-files <folder> (runtime/main.c, LARECOMP_GAME_FILES): the data folder's game files (root) are the same version
+// as the ones there, ready to play. Not: the start screen sets them up from that folder (launcher_run), then plays.
+static int same_game_files(const std::string &root, const char *src) {  // 1 same version copied, 0 not, -1 none there
+    std::string exefs, romfs;
+    bool unusable = false;
+    find_game(src, exefs, romfs, unusable);
+    if (exefs.empty() || romfs.empty()) return -1;
+    char a[32], b[32];
+    const char *x = game_release_label(exefs.c_str(), a, sizeof a), *y = game_release_label((root + "/exefs").c_str(), b, sizeof b);
+    return x && y && !strcmp(x, y) && check_copied_files(root).empty();
+}
+extern "C" bool launcher_game_files_ready(const char *root, const char *src) {
+    return same_game_files(root, src) == 1 && check_game_files(root).empty();
+}
+
+// ---- for launchers (runtime/main.c)
+// --play: the shader preparation the start screen runs on every start (quick once the system's shader caches are warm:
+// runtime/nvn/shader_prep.h), before the game boots. true: done within a moment; false: still running - launcher_run
+// then shows its bar (the start screen's PLAY waiting for it) and plays (launcher_autoplay); also when the game files
+// aren't ready (once they are).
+extern "C" bool launcher_play_prepare(const char *root) {
+    g_root = root;
+    // (not ready - no game files, or game code from an older version: the start screen, which rebuilds it, then PLAY)
+    if (!check_game_files(g_root).empty()) return false;
+    ui_window_init();
+    start_background_prep();
+    for (int ms = 0; g_bg_prep && ms < 1500; ms += 10) SDL_Delay(10);
+    if (g_bg_prep) fprintf(stderr, "[launcher] --play: the shader preparation takes a while: showing its bar\n");
+    return !g_bg_prep;
+}
+static bool g_autoplay, g_cli_play;  // (PLAY on the first start screen; PLAY once a setup there is done)
+extern "C" void launcher_autoplay(void) { g_autoplay = g_cli_play = true; }
+
+// --prepare [--game-files <folder>]: the setup without a window, for a launcher's own setup screen. The game files
+// copied from the folder (unless that version is set up already), the game code built if needed, the shaders
+// prepared (a hidden window: the GPU device). Lines "progress <0..1> <step>" on stdout as it goes; the result last.
+// 0: ready to play; 1: it failed (the line before says why, the log has the details); 3: cancelled.
+extern "C" void rt_cli_print(const char *s);  // runtime/main.c (stdout; Windows: the console or pipe)
+static std::atomic<bool> g_prep_cli_done{false};
+static void *prepare_cli_report(void *) {
+    std::string last_job;
+    int last_pct = -1;
+    while (!g_prep_cli_done) {
+        float f = g_prep_frac >= 0 ? 0.8f + 0.2f * g_prep_frac : 0.8f * extract_progress();
+        pthread_mutex_lock(&g_lock);
+        std::string job = g_prep_frac >= 0 ? std::string(LN("Preparing shaders")) : g_job;
+        pthread_mutex_unlock(&g_lock);
+        int pct = (int)(f * 200);  // (a line per half percent at most)
+        if (!job.empty() && (pct != last_pct || job != last_job)) {
+            char line[512];
+            snprintf(line, sizeof line, "progress %.3f %s\n", f, job.c_str());
+            rt_cli_print(line);
+            last_pct = pct, last_job = job;
+        }
+        SDL_Delay(250);
+    }
+    return NULL;
+}
+// SIGINT / SIGTERM (the launcher's Cancel): the build and the shader step stop at their next check; finished build
+// pieces are kept, so the next --prepare resumes. Exit 3.
+static volatile sig_atomic_t g_prep_cli_stop;
+static void prepare_cli_signal(int) { g_prep_cli_stop = 1, g_cancel_build = true, g_prep_skip = 1; }
+extern "C" int launcher_prepare_cli(const char *root, const char *src) {
+    g_root = root;
+    signal(SIGINT, prepare_cli_signal);
+    signal(SIGTERM, prepare_cli_signal);
+    setenv("LARECOMP_HIDDEN", "1", 1);  // (the window only holds the GPU device: never shown)
+    bool have = src && *src;
+    int same = have ? same_game_files(g_root, src) : check_copied_files(g_root).empty();
+    if (have && same < 0) {
+        rt_cli_print("error No game files found in that folder.\n");
+        fprintf(stderr, "[launcher] --prepare: no game files in %s\n", src);
+        return 1;
+    }
+    if (!have && !same) {
+        rt_cli_print("error No game files set up yet. Pass --game-files <folder>.\n");
+        return 1;
+    }
+    ui_window_init();
+    pthread_t rep;
+    pthread_create(&rep, NULL, prepare_cli_report, NULL);
+    if (same == 1 && check_game_files(g_root).empty()) {  // (set up already: the shaders only)
+        fprintf(stderr, "[launcher] --prepare: game files set up already\n");
+        prepare_shaders();
+    } else {
+        g_src = same == 1 ? "" : src;  // (the same version copied: only the game code to build)
+        g_busy = true;
+        extract_thread(NULL);
+    }
+    g_prep_cli_done = true;
+    pthread_join(rep, NULL);
+    if (g_prep_cli_stop) {
+        rt_cli_print("error Cancelled.\n");
+        fprintf(stderr, "[launcher] --prepare: cancelled\n");
+        return 3;
+    }
+    std::string why = check_game_files(g_root);
+    if (!why.empty()) {
+        std::string line = "error " + (g_job_failed && !g_job.empty() ? g_job : why);
+        if (!g_job_hint.empty()) line += (strchr(".!?", line.back()) ? " " : ". ") + g_job_hint;
+        rt_cli_print((line + "\n").c_str());
+        fprintf(stderr, "[launcher] --prepare: %s\n", line.c_str());
+        return 1;
+    }
+    rt_cli_print("progress 1.000 Ready to play\n");
+    fprintf(stderr, "[launcher] --prepare: ready\n");
+    return 0;
 }
 
 extern "C" void launcher_run(const char *root) {
@@ -2447,6 +2608,8 @@ extern "C" void launcher_run(const char *root) {
     static int runs;  // (test: =once - only the first time, so a "Title screen" reboot lands on the start screen)
     const char *ap = getenv("LARECOMP_LAUNCHER_AUTOPLAY");
     if (ap && status.empty() && !(runs && !strcmp(ap, "once"))) play = true;  // (test: PLAY at once)
+    if (g_autoplay && status.empty()) play = true, g_cli_play = false;  // (--play: the preparation's bar, then PLAY)
+    g_autoplay = false;
     if (getenv("LARECOMP_LAUNCHER_PREPARE") && status.empty() && !runs) {  // (test) the setup's shader preparation
         g_busy = true;                                                      // alone, then PLAY with AUTOPLAY
         page = SETUP, play = false;
@@ -2497,6 +2660,22 @@ extern "C" void launcher_run(const char *root) {
         pthread_create(&th, NULL, extract_thread, NULL);
         pthread_detach(th);
     }
+    static bool game_files_once;  // (--game-files: the first start screen only, not after a "Title screen" reboot)
+    if (const char *gf = getenv("LARECOMP_GAME_FILES"); gf && *gf && !game_files_once) {
+        game_files_once = true;
+        int same = same_game_files(g_root, gf);
+        if (same == 1 && status.empty()) play = true;
+        else if (same == 1) g_cli_play = true;  // (the game code is out of date: rebuilt above, then PLAY)
+        else if (!g_busy) {  // (no files there, or not usable: the setup says what's wrong, as for a picked folder)
+            fprintf(stderr, "[launcher] --game-files: setting up the game files from %s\n", gf);
+            g_src = gf;
+            g_busy = true, g_cli_play = true;
+            page = SETUP;
+            pthread_t th;
+            pthread_create(&th, NULL, extract_thread, NULL);
+            pthread_detach(th);
+        }
+    }
     if (getenv("LARECOMP_LAUNCHER_DELETE")) {  // (test) what DELETE GAME FILES does, logged; then the start screen
         double gb = rt_game_files_size(g_root.c_str()) / 1e9;
         stop_background_prep();
@@ -2505,6 +2684,11 @@ extern "C" void launcher_run(const char *root) {
         status = check_game_files(g_root);
         fprintf(stderr, "[launcher] delete %.1f GB: %s -> %s\n", gb, ok ? "ok" : "refused", status.c_str());
         if (!status.empty()) { g_bg = 0; page = SETUP; }
+    }
+    if (g_old_app_state < 0) {  // (once per launch, as the cloud drive check)
+        g_old_app = g_settings.old_app_asked ? "" : old_app_find();
+        g_old_app_state = !g_old_app.empty();
+        if (g_old_app_state) fprintf(stderr, "[launcher] old app found: %s\n", g_old_app.c_str());
     }
     static bool cloud_checked;
     if (!cloud_checked) {  // (once per launch: a "Title screen" reboot keeps it)
@@ -2656,6 +2840,8 @@ extern "C" void launcher_run(const char *root) {
             status = check_game_files(g_root);
             if (status.empty()) { if (!g_bg) load_background(dev); page = MAIN; }
             if (status.empty() && ap && getenv("LARECOMP_LAUNCHER_PREPARE")) play = true;
+            if (status.empty() && g_cli_play) play = true;
+            g_cli_play = false;
             g_auto_update = false;
         }
         was_busy = busy;
@@ -2702,7 +2888,8 @@ extern "C" void launcher_run(const char *root) {
             else io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
             ImGui_ImplSDL3_NewFrame();
             // (test) LARECOMP_LAUNCHER_KEYS=<frame>:<key>,...: that key pressed at that frame, let go 2 frames later.
-            // Keys: left right up down enter esc (keyboard), pl pr pu pd pa pb (controller d-pad, confirm, back)
+            // Keys: left right up down enter esc (keyboard), pl pr pu pd pa pb (controller d-pad, confirm, back), or
+            // b.<button> (larecomp.ini name: b.south, b.ltrigger...): a real controller button event, through LAS Menu
             if (static const char *keys = getenv("LARECOMP_LAUNCHER_KEYS"); keys) {
                 io.BackendFlags |= ImGuiBackendFlags_HasGamepad;  // (no controller needed for its presses)
                 static long kf;
@@ -2717,6 +2904,23 @@ extern "C" void launcher_run(const char *root) {
                         {"pl", ImGuiKey_GamepadDpadLeft}, {"pr", ImGuiKey_GamepadDpadRight}, {"pu", ImGuiKey_GamepadDpadUp},
                         {"pd", ImGuiKey_GamepadDpadDown}, {"pa", ImGuiKey_GamepadFaceDown}, {"pb", ImGuiKey_GamepadFaceRight}};
                     size_t len = strcspn(name + 1, ",");
+                    if (!strncmp(name + 1, "b.", 2)) {
+                        char bn[24];
+                        snprintf(bn, sizeof bn, "%.*s", (int)(len - 2 < sizeof bn ? len - 2 : sizeof bn - 1), name + 3);
+                        int h = bind_pad_from_name(bn);
+                        SDL_Event pe;
+                        SDL_zero(pe);
+                        if (h == PADB_LTRIGGER || h == PADB_RTRIGGER) {
+                            pe.type = SDL_EVENT_GAMEPAD_AXIS_MOTION, pe.gaxis.which = 0x7E57;
+                            pe.gaxis.axis = h == PADB_LTRIGGER ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+                            pe.gaxis.value = kf == at ? 32767 : 0;
+                        } else if (h >= 0) {
+                            pe.type = kf == at ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+                            pe.gbutton.which = 0x7E57, pe.gbutton.button = (Uint8)h, pe.gbutton.down = kf == at;
+                        }
+                        if (pe.type) SDL_PushEvent(&pe);
+                        continue;
+                    }
                     for (auto &m : map)
                         if (strlen(m.n) == len && !strncmp(name + 1, m.n, len)) io.AddKeyEvent(m.k, kf == at);
                 }
@@ -2728,7 +2932,12 @@ extern "C" void launcher_run(const char *root) {
             // a drag / flick (touch_ui.h): this frame's scroll, onto the page under the finger
             float touch_px = g_touch.frame(io.DeltaTime, [&](float x, float y) { io.AddMousePosEvent(x, y); },
                                            [&](bool down) { io.AddMouseButtonEvent(0, down); });
+            ui_nav_repeat(io, ui_text_busy());
+            // B / Esc on the start screen: nothing to go back to, so ImGui mustn't drop the selected row (its nav
+            // update, in NewFrame, clears it at a root window otherwise)
+            io.ConfigNavEscapeClearFocusItem = page != MAIN;
             ImGui::NewFrame();
+            io.ConfigNavEscapeClearFocusItem = true;  // (the default again for everything else)
             g_touch.scroll_apply(touch_px);
             const Page frame_page = page;  // (menu_sfx_frame: B on the main page does nothing)
 
@@ -2780,7 +2989,7 @@ extern "C" void launcher_run(const char *root) {
             ImGui::SetCursorPos(ImVec2(x0, 120 * s));
             ImGui::PushFont(g_font_title);
             if (page == MAIN) {  // gold to orange, shadowed (not behind the Settings / System windows)
-                const char *t = "LAS Recompiled";
+                const char *t = "ReAwakening";
                 ImVec2 p = ImGui::GetCursorScreenPos();
                 text_fx(ImGui::GetWindowDrawList(), ImGui::GetFont(), ImGui::GetFontSize(), p, IM_COL32(255, 232, 120, 255),
                         IM_COL32(255, 138, 48, 255), t, 3 * s);
@@ -3080,11 +3289,11 @@ extern "C" void launcher_run(const char *root) {
                 };
                 // (the descriptions put together here in the menus' language: the row finds no English for them)
                 std::string src_d = L("Pick the folder with your extracted exefs and romfs from The Legend of Zelda: Link's "
-                                      "Awakening for Switch. LAS Recomp doesn't include the game.");
+                                      "Awakening for Switch. ReAwakening doesn't include the game.");
                 if (!src.empty()) src_d += std::string("\n\n") + L("Chosen:") + " " + folder_shown(src.c_str());
                 // the step that's running / its result, under the rows and in the Set up row's explanation
                 const std::string &job_line = job;
-                std::string ex_d = L("Copies the files LAS Recomp needs and recompiles the game from them. You only do this "
+                std::string ex_d = L("Copies the files ReAwakening needs and recompiles the game from them. You only do this "
                                      "once, and it takes a while.");
                 if (!job.empty()) ex_d += "\n\n" + shown(job) + (job_hint.empty() ? "" : ".\n" + shown(job_hint));
 
@@ -3132,7 +3341,7 @@ extern "C" void launcher_run(const char *root) {
                     snprintf(gb, sizeof gb, "%.1f GB", files_gb);
                     opt_section("Game files");
                     if (!g_confirm_delete) {
-                        if (opt_action("Delete game files", gb, "Frees up the space LAS Recomp's copy of the game files "
+                        if (opt_action("Delete game files", gb, "Frees up the space ReAwakening's copy of the game files "
                                        "uses. Your saves, seeds and settings stay.", true))
                             g_confirm_delete = true;
                         first_row();
@@ -3143,7 +3352,7 @@ extern "C" void launcher_run(const char *root) {
                             game_files_changed();
                             status = check_game_files(g_root);
                             if (ok) set_job(LN("Game files deleted."));
-                            else set_job(LN("Couldn't delete the game files. They aren't in LAS Recomp's data folder."), true);
+                            else set_job(LN("Couldn't delete the game files. They aren't in ReAwakening's data folder."), true);
                             if (!status.empty()) g_bg = 0;
                             g_confirm_delete = false, files_gb = -1;
                         }
@@ -3283,6 +3492,10 @@ extern "C" void launcher_run(const char *root) {
                 int r = cloud_notice(s, w, status.empty());
                 if (r == 1) cloud_keep();
                 else if (r == 2) choose_data_folder();
+            } else if (g_old_app_state > 0) {
+                float w = fminf(ds.x * 0.42f, 560 * s);
+                ImGui::SetCursorPos(ImVec2(ds.x - w - fmaxf(60 * s, safe_r + 30 * s), 60 * s + safe_t));
+                old_app_card(s, w);
             }
             if (const char *f = getenv("LARECOMP_LAUNCHER_FONT")) {  // (test) which typeface this window shows
                 const char *b = strrchr(f, '/');

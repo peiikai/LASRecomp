@@ -210,6 +210,22 @@ static void create_instance(void) {
     }
 }
 
+// A Mesa Vulkan driver: driverInfo "Mesa ..." (every Mesa driver's), or a Mesa driver ID (for a build that says
+// something else there). 26 and 28 by number: older headers (Ubuntu 24.04's 1.3.275) name 26 VK_DRIVER_ID_MESA_AGXV
+// and lack 28.
+static bool mesa_driver(const VkPhysicalDeviceDriverProperties *d) {
+    if (!strncmp(d->driverInfo, "Mesa ", 5)) return true;
+    switch ((int)d->driverID) {
+    case VK_DRIVER_ID_MESA_RADV: case VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA: case VK_DRIVER_ID_MESA_LLVMPIPE:
+    case VK_DRIVER_ID_MESA_TURNIP: case VK_DRIVER_ID_MESA_V3DV: case VK_DRIVER_ID_MESA_PANVK: case VK_DRIVER_ID_MESA_VENUS:
+    case VK_DRIVER_ID_MESA_DOZEN: case VK_DRIVER_ID_MESA_NVK: case VK_DRIVER_ID_IMAGINATION_OPEN_SOURCE_MESA:
+    case 26:  // VK_DRIVER_ID_MESA_HONEYKRISP
+    case 28:  // VK_DRIVER_ID_MESA_KOSMICKRISP
+        return true;
+    default: return false;
+    }
+}
+
 static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name) {
     for (uint32_t i = 0; i < n; i++) if (!strcmp(e[i].extensionName, name)) return true;
     return false;
@@ -729,6 +745,25 @@ static void create_device(void) {
         // issue #483: an 81-minute run without faults, the Field 15 -> 21 fps, ~85% fewer uploads). PanVK's device name
         // is the GPU's ("Mali-G610 MC4"), hence the driver ID.
         g_vk.heap_dmabuf_default = strstr(g_vk.props.deviceName, "RADV") != NULL || drv.driverID == VK_DRIVER_ID_MESA_PANVK;
+        // varyings renumbered from 0 for each vertex + fragment pair (exec.c compile_program, spirv_varyings.c) by default
+        // on every Mesa driver. PanVK before Mesa 26.1 needs it: on Valhall v9 / v10 (Mali-G57 / G610 / G710) it reads
+        // the varyings of a fragment shader with at most 16 inputs at byte offset 16 x Location in an 8-bit field, so
+        // Locations 16 and up (the translated shaders keep the guest's attribute numbers; Field shaders read 24-27)
+        // overflow into the source format bits: white triangles over the Field (Mali-G610, panthor, Mesa 25.2.7 /
+        // 25.3.6 / 26.0.3; fixed in 26.1, 0f0a3225a599). Elsewhere it is harmless (the same image and speed on PanVK
+        // 26.2.4 and Turnip), and it keeps every Mesa build on one path instead of trusting version strings.
+        {
+            const char *cv = getenv("LARECOMP_VK_COMPACT_VARYINGS");
+            bool mesa = mesa_driver(&drv);
+            g_vk.compact_varyings = cv && *cv ? atoi(cv) != 0 : mesa;
+            if (cv && *cv) LOG("[vk] varyings renumbered per vertex + fragment pair: %s (LARECOMP_VK_COMPACT_VARYINGS)\n",
+                               g_vk.compact_varyings ? "on" : "off");
+            else if (mesa)
+                LOG("[vk] varyings renumbered per vertex + fragment pair: on, a Mesa driver (%s; Mesa PanVK before 26.1 "
+                    "misreads fragment inputs at Location 16 and up, harmless elsewhere)\n", drv.driverName);
+            else
+                LOG("[vk] varyings renumbered per vertex + fragment pair: off, not a Mesa driver (%s)\n", drv.driverName);
+        }
         // command buffers released before each begin (record.c begin_cb_run) by default on Arm's own driver: the implicit
         // reset of vkBeginCommandBuffer keeps the memory vkCmdBeginRendering allocates (64 KB blocks of host memory), so
         // the process grew by ~490 MB an hour, until it ran out of memory (libmali g29p1 on RK3588; PanVK and Turnip don't).
@@ -898,6 +933,7 @@ static void create_device(void) {
     b->shaderInt64 = h->shaderInt64;
     b->depthBiasClamp = h->depthBiasClamp;
     b->depthClamp = h->depthClamp;
+    g_vk.depth_clamp = h->depthClamp != VK_FALSE;
     b->largePoints = h->largePoints;
     b->wideLines = h->wideLines;
     b->imageCubeArray = h->imageCubeArray;
@@ -1246,7 +1282,10 @@ bool vk_frame_begin(const float clear[4]) {
     if (rq_stopping()) return false;  // quitting: no window image after the window closed (#40)
     int w, h;
     SDL_GetWindowSizeInPixels(window, &w, &h);
-    if (!w || !h) return false;  // minimised
+    // minimised: Windows still reports the restored size then while the surface has none, so the size alone missed it
+    // and every frame's acquire failed out of date, the swapchain was remade (recorder drained, vkDeviceWaitIdle) and
+    // "acquire failed" was logged (thousands of lines in Windows NVIDIA logs). Check from the Kirby port (MIT).
+    if (!w || !h || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) return false;
     // The last present (the recorder's, record.c) must be done before the swapchain is used again - acquire and present
     // on the same swapchain are not allowed at the same time - and it may have asked for a new swapchain
     WAITING(rec_wait_presents(rec_presents_queued()));
@@ -1276,7 +1315,11 @@ bool vk_frame_begin(const float clear[4]) {
         WAITING_AT(1, r = vkAcquireNextImageKHR(g_vk.dev, g_vk.swapchain, UINT64_MAX, acquire_sem[slot], VK_NULL_HANDLE,
                                           &cur_frame.image));
     }
-    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { LOG("[vk] acquire failed: %d\n", r); return false; }
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
+        static int nfail;  // (once per frame while it lasts: the first ones only)
+        if (nfail++ < 20) LOG("[vk] acquire failed: %d\n", r);
+        return false;
+    }
     cur_frame.acquired = acquire_sem[slot];
     cur_frame.id++;
     cur_frame.secondary = false;
@@ -2095,7 +2138,7 @@ void ui_window_init(void) {
                                             getenv("LARECOMP_HOST_INPUT") || getenv("LARECOMP_BIND_TEST"));
         if (scripted) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
     }
-    window = SDL_CreateWindow("LAS Recomp", win_w, win_h, wflags);
+    window = SDL_CreateWindow("ReAwakening", win_w, win_h, wflags);
 #ifdef __ANDROID__
     // opened with the screen locked / off: no surface to make the window on yet; it comes once the activity shows.
     // SDL_PumpEvents sleeps while the app is paused, so the 5 s count only time in the foreground, and a window that
@@ -2104,7 +2147,7 @@ void ui_window_init(void) {
         if (tries == 0) LOG("[vk] waiting for the Android window (%s)\n", SDL_GetError());
         SDL_PumpEvents();
         SDL_Delay(50);
-        window = SDL_CreateWindow("LAS Recomp", win_w, win_h, wflags);
+        window = SDL_CreateWindow("ReAwakening", win_w, win_h, wflags);
     }
 #endif
     if (!window) FATAL("SDL_CreateWindow: %s\n", SDL_GetError());
