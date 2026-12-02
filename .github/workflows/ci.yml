@@ -74,7 +74,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Packages (docs/linux.md)
         run: |
-          sudo apt-get update
+          # (no translation files: a half-synced Translation-en on the Ubuntu ARM mirror failed every job on 2026-12-02; retry the rest)
+          sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends clang lld make pkg-config cmake ninja-build \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libvulkan-dev libshaderc-dev \
             libvulkan-memory-allocator-dev \
@@ -227,7 +228,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Packages (docs/linux.md)
         run: |
-          sudo apt-get update
+          # (no translation files: a half-synced Translation-en on the Ubuntu ARM mirror failed every job on 2026-12-02; retry the rest)
+          sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends clang lld make pkg-config cmake ninja-build \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libvulkan-dev libshaderc-dev \
             libvulkan-memory-allocator-dev \
@@ -611,6 +613,8 @@ jobs:
           build/test-lazy-commit.exe
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
+        env:
+          LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
       - name: SIMD rounding and host-state regression
         run: |
           clang -std=gnu11 -O1 -mfma -pthread tools/test_simd_rounding.c -o build/test-simd-rounding.exe
@@ -728,6 +732,8 @@ jobs:
           build/test-lazy-commit.exe
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
+        env:
+          LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
       - name: Vulkan synchronization failure regression
         run: python tools/test_vulkan_sync_errors.py
       - name: iOS game-code build from this desktop
