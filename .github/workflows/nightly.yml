@@ -268,9 +268,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.plan.outputs.sha }}
+      # MSYS2 on C: (NTFS): on the runner's ReFS D: clang.exe (a hard link of clang++.exe) builds .c files as C++
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
+          location: C:\ci-msys2
           update: true
           install: make git curl tar xz diffutils zip unzip
           pacboy: clang:p lld:p binutils:p sdl3:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
@@ -341,9 +343,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.plan.outputs.sha }}
+      # MSYS2 on C: (NTFS): on the runner's ReFS D: clang.exe (a hard link of clang++.exe) builds .c files as C++
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANGARM64
+          location: C:\ci-msys2
           update: true
           install: make git curl tar xz diffutils zip unzip
           pacboy: clang:p lld:p sdl3:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p vulkan-memory-allocator:p

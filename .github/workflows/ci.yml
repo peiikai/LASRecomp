@@ -540,9 +540,12 @@ jobs:
           exit $bad
       # MSYS2 UCRT64 with the packages tools/setup_windows.ps1 installs (minus the debugger / validation layers),
       # binutils for windres (the exe's icon), git for tools/test_translate.sh
+      # MSYS2 on C: (NTFS). The runner's D: is ReFS since 2026-11-30, where clang.exe (a hard link shared with clang++.exe)
+      # sees itself as clang++.exe and builds .c files as C++.
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
+          location: C:\ci-msys2
           update: true
           install: make git python curl tar xz unzip
           pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
@@ -654,9 +657,12 @@ jobs:
         shell: pwsh
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
+      # MSYS2 on C: (NTFS). The runner's D: is ReFS since 2026-11-30, where clang.exe (a hard link shared with clang++.exe)
+      # sees itself as clang++.exe and builds .c files as C++.
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANGARM64
+          location: C:\ci-msys2
           update: true
           install: make git curl unzip
           pacboy: clang:p lld:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
