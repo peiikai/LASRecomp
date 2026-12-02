@@ -3806,6 +3806,7 @@ static NvnTexture *sc_shmap;  // the game's shadow map this frame and the light'
 static float sc_lvp[16], sc_lzn, sc_lzf;  // (its shadow pass: vertex constant slot 1, 1024 bytes, as the scene's camera)
 static bool sc_ldm1;
 static uint64_t sc_lframe = ~0ull;
+static float sc_green;  // this draw: a bonked winter tree's green (0..1: weather_tree_green)
 static int sc_tree;  // this draw: a tree shaken bare, its slot 1..6 (stencil bits 1-3), 7 a face tree (Crazy
                      // Tracy's, the Tabahl Wasteland: no wall for the alcoves' test), 0: none
 static int sc_mark;  // this draw: 0 as the game has it, 1 the level's model (stencil bit 7 clear), 2 anything else (set),
@@ -4070,7 +4071,7 @@ static void snow_cover_encode(void) {
 // Before each draw: while there is snow, the scene's opaque draws (depth pre-pass and colour pass) write stencil bit 7
 // (sc_mark); the cover goes on right before the colour pass's first blended draw (or the next pass, if none)
 static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
-    sc_mark = sc_tree = 0;
+    sc_mark = sc_tree = 0, sc_green = 0;
     uint64_t frame = renderer_exec_frame();
     if (sc_done == frame || !st.rt.depth) return;
     NvnTexture *sd = st.rt.depth;  // (the shadow pass: its light, for the cover's shadows - first draw of the frame)
@@ -4091,7 +4092,8 @@ static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
         snow_cover_encode();
         return;
     }
-    if (!weather_snow_on()) return;
+    bool cover = weather_snow_on();  // (no snow on the ground in Winter: only the trees, for a bonk - no marks)
+    if (!cover && !weather_trees_on()) return;
     uint64_t s4 = st.ubuf[0][4].addr ? st.ubuf[0][4].size : 0, inst = indexed ? r->x[6] : r->x[4];
     bool level = (s4 == 912 || s4 == 928) && inst <= 1 && st.ubuf[0][1].addr && st.ubuf[0][1].size == 1024;
     if (level && st.rt.ncolor) {  // (the water is part of the level's model: told by its maps, recolour_water.c -
@@ -4162,20 +4164,21 @@ static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
         // grass (a level draw), and only in the colour pass (the pre-pass has no maps)
         if (st.rt.ncolor && !level) {
             enum { FC = 1024 };
-            static struct { uint64_t key; bool fol, tree, rock, face; } fc[FC];
+            static struct { uint64_t key; bool fol, tree, rock, face, bonk; } fc[FC];
             uint64_t key = ((uint64_t)(uintptr_t)pr * 0x9E3779B97F4A7C15ull ^ st.vbuf[0].addr) | 1;
             uint32_t k = (uint32_t)(key ^ key >> 29) & (FC - 1);
             if (fc[k].key != key) {
                 extern int renderer_texpatch_of(NvnTexture *t);
-                bool fol = false, tree = false, rock = false, face = false;
+                bool fol = false, tree = false, rock = false, face = false, bonk = false;
                 for (int i = 0; i < pr->fi->ntex; i++) {
                     NvnTexture *t = shader_texture_object(1, &pr->fi->tex[i]);
                     int c = t ? recolour_class_of(renderer_texpatch_of(t)) : 0;
                     fol |= c == 18 || c == 23 || c == 24;  // (S_BUSH, S_LIME, S_LAWN)
-                    tree |= c == 16 || c == 17 || c == 22;  // (S_TREE, S_PALM, S_MYST: canopies)
+                    tree |= c == 16 || c == 17 || c == 22 || c == 28;  // (S_TREE, S_PALM, S_MYST, S_OBJTREE: canopies)
+                    bonk |= c == 28;  // (S_OBJTREE: the trees Link can bonk - only they shake, weather.c)
                     rock |= c == 27, face |= c == 26;  // (S_ROCK, S_FACE)
                 }
-                fc[k].key = key, fc[k].fol = fol, fc[k].tree = tree, fc[k].rock = rock, fc[k].face = face;
+                fc[k].key = key, fc[k].fol = fol, fc[k].tree = tree, fc[k].rock = rock, fc[k].face = face, fc[k].bonk = bonk;
             }
             // (and the scenery actors the rule above gives full snow unless they are trees: the village's big flower
             // plants and props carry no maps the recolours know - a dusting suits them better than a white blanket.
@@ -4188,10 +4191,11 @@ static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
                 // bonk that shakes its snow off, weather.c; a shaken one's slot goes to stencil bits 1-3)
                 const float *m = (const float *)(uintptr_t)st.ubuf[0][3].addr;
                 float pos[3] = {m[3], m[7], m[11]};
-                sc_tree = weather_snow_tree(pos);
+                if (fc[k].bonk) sc_tree = weather_snow_tree(pos), sc_green = weather_tree_green(pos);
             }
         }
     }
+    if (!cover) sc_mark = sc_tree = 0;
     if (!scene || !level || blended || !st.ds[0]) return;
     sc_color = st.rt.color[0], sc_depth = st.rt.depth, sc_frame = frame;
     memcpy(sc_vp, (const float *)(uintptr_t)st.ubuf[0][1].addr, sizeof sc_vp);
@@ -4804,6 +4808,7 @@ static void draw_one(CmdRec *r, bool indexed) {
     if (pr->fi->uses_tint) {  // per-draw highlight tint (golden unchecked pots, runtime/hle/pot_glow.c)
         float tint[RECOLOUR_TINT_FLOATS] = {0};
         recolour_tint_draw(draw_recolour, tint);  // (Cosmetics; the highlights below win)
+        if (sc_green > 0) recolour_tint_toward_none(tint, sc_green);  // (a bonked winter tree: weather.c)
         {   // LARECOMP_RECOLOUR_FLASH=<text> (test, Metal): draws sampling a recognised texture whose name has <text>
             // (LARECOMP_RECOLOUR_NAMES=1: any overworld map) turn magenta - which objects a texture is on
             static const char *fl;
@@ -4869,6 +4874,7 @@ static void draw_one(CmdRec *r, bool indexed) {
         extern void pot_gold_tint(float tint[8]);
         if (run_gold[ri]) pot_gold_tint(tint);
         else recolour_tint_draw(draw_recolour, tint);
+        if (!run_gold[ri] && sc_green > 0) recolour_tint_toward_none(tint, sc_green);
         E_bytes(1, tint, sizeof tint, 19);
     }
     // draw

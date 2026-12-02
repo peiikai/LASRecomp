@@ -504,20 +504,23 @@ bool opt_action(const char *label, const char *value, const char *desc, bool upp
     return row(label, value ? value : "", changed, desc, upper) == 2;
 }
 
-bool opt_colour(const char *label, CosColour *c, int slot, const char *desc) {
+bool opt_colour(const char *label, CosColour *c, int slot, const char *desc, bool *follow) {
     int prev = c->pick;
     col_fix(c, slot);
-    // (the palette less what this row doesn't offer: grass and walls have no Black)
-    const char *names[N_COL];
-    int idx[N_COL], n = 0, shown = 0;
+    // (the palette less what this row doesn't offer: grass and walls have no Black; "Follow cycle" first if offered)
+    const char *names[N_COL + 1];
+    int idx[N_COL + 1], n = 0, shown = 0;
+    if (follow) idx[n] = -1, names[n++] = LN("Follow cycle");
     for (int i = 0; i < N_COL; i++)
         if (col_offered(i, slot)) {
-            if (i == c->pick) shown = n;
+            if (i == c->pick && !(follow && *follow)) shown = n;
             idx[n] = i, names[n++] = g_col_names[i];
         }
-    bool changed = opt_choice(label, &shown, names, n, COL_DEFAULT, desc);
-    c->pick = idx[shown];
+    bool changed = opt_choice(label, &shown, names, n, follow ? 0 : COL_DEFAULT, desc);
+    if (follow) *follow = idx[shown] < 0;
+    if (idx[shown] >= 0) c->pick = idx[shown];
     if (g_collect) return false;
+    if (follow && *follow) return changed;
     if (changed && c->pick == COL_CUSTOM && prev != COL_CUSTOM)  // (Custom starts from the colour it was on)
         c->rgb = prev > COL_DEFAULT && prev < COL_RANDOM ? g_col_rgb[prev] : (c->rgb ? c->rgb : 0xF2F0EA);
     if (c->pick != COL_CUSTOM) return changed;

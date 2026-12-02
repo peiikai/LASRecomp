@@ -676,6 +676,7 @@ PatchSet build_patches(const std::string &version_key) {
     hook("DIG_HOLE_SITE", 0xf94007f6, {});                     // a hole was dug (digs.c)
     hook("HOLE_CAP_SITES_0", 0xf101451f, {});                  // dug-hole limit (digs.c)
     hook("HOLE_CAP_SITES_1", 0xf101411f, {});
+    hook("TREE_BONK_SITE", 0xaa0003f3, {});                    // mov x19, x0: a tree was bonked, x0 the tree (weather.c: its snow)
     hook("EMPTY_HANDLER_SITE", 0x9400005e, {"EMPTY_HANDLER_CATCH"});  // an empty event handler, as its catch (#41)
     hook("CHOICE_COUNT_SITE", 0xb91cc668, {});                 // a question's answer count (#183)
     hook("FRAME_JOB_KICKOFF_SITES_0", 0x910782d3, {});         // frame job kick-off, previous finish first (#19)
