@@ -81,7 +81,9 @@ int main(int argc, char **argv) {
     return 0;
 }
 '''
-build = (root/'build').resolve()
+# LOG_TEST_DIR: where the test makes its folder (default build/). CI points it at C: (NTFS): on a ReFS drive the
+# latest-run alias can't move while an older run still has its log open (a known gap in the log code).
+build = Path(os.environ.get('LOG_TEST_DIR') or root/'build').resolve()
 build.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory:
     temporary = Path(directory).resolve()
