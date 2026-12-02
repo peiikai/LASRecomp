@@ -5222,10 +5222,20 @@ static const char *wx_src =
     // Premultiplied: rgb added, the picture times 1 - a
     "struct SK { float4 at; float4 tm; float4 pts[40]; };\n"
     "struct KO { float4 pos [[position]]; float2 uv; float a; float3 g; };\n"
+    // (the scene's height at the target and at four points 1.2 around it, the lower middle one of those found: the
+    // target's own point alone is Link's top when he stands there - the mark was drawn on him then, not on the
+    // ground round him, #930)
     "static float3 sk_ground(constant WF &w, depth2d<float> dt, constant SK &k) {\n"
-    "  float3 s;\n"
-    "  if (wx_surface(w, dt, k.at.xyz, s) && abs(s.y - k.at.y) < 3.0) return float3(k.at.x, s.y, k.at.z);\n"
-    "  return k.at.xyz;\n"
+    "  float ys[5]; int n = 0;\n"
+    "  for (int i = 0; i < 5; i++) {\n"
+    "    float a = float(i) * 1.5708 + 0.7854, r = i == 4 ? 0.0 : 1.2;\n"
+    "    float3 s, p = k.at.xyz + float3(cos(a) * r, 0.0, sin(a) * r);\n"
+    "    if (!wx_surface(w, dt, p, s) || abs(s.y - k.at.y) >= 3.0) continue;\n"
+    "    int j = n++;\n"
+    "    for (; j > 0 && ys[j - 1] > s.y; j--) ys[j] = ys[j - 1];\n"
+    "    ys[j] = s.y;\n"
+    "  }\n"
+    "  return n > 0 ? float3(k.at.x, ys[(n - 1) / 2], k.at.z) : k.at.xyz;\n"
     "}\n"
     // the mark on the ground: a square around the target, each pixel the scene's own point there (by its depth)
     "vertex KO wx_mark_vs(uint vid [[vertex_id]], constant WF &w [[buffer(0)]], depth2d<float> dt [[texture(0)]],\n"
