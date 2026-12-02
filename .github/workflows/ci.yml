@@ -550,33 +550,6 @@ jobs:
           install: make git python curl tar xz unzip
           pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
             vulkan-memory-allocator:p
-      - name: Log test diagnostics (temporary)
-        continue-on-error: true
-        run: |
-          python - <<'PY'
-          p='runtime/platform/windows.c'; s=open(p).read()
-          D='#include <stdarg.h>\nstatic void diagf(const char *fmt, ...) { char dp[MAX_PATH]; if (!g_log_latest[0]) return; snprintf(dp, sizeof dp, "%s", g_log_latest); char *sl = strrchr(dp, 0x5c); if (!sl) return; strcpy(sl + 1, "diag.txt"); FILE *df = fopen(dp, "a"); if (!df) return; fprintf(df, "%lu ", (unsigned long)GetCurrentProcessId()); va_list ap; va_start(ap, fmt); vfprintf(df, fmt, ap); va_end(ap); fputc(10, df); fclose(df); }\n'
-          anchor='static bool lock_logs(void) {'
-          assert anchor in s; s=s.replace(anchor, D+anchor,1)
-          reps=[
-           ('CopyFileA(g_log_latest, path, TRUE);', '{ BOOL ok = CopyFileA(g_log_latest, path, TRUE); diagf("legacy %s ok %d err %lu", path, ok, ok ? 0 : GetLastError()); }'),
-           ('if (log_live_lock(f, true)) DeleteFileA(path);', 'if (log_live_lock(f, true)) { BOOL ok = DeleteFileA(path); diagf("prune %s ok %d", logs[i].name, ok); }'),
-           ('if (copy) CopyFileA(g_log_path, g_log_latest, FALSE);', 'if (copy) { BOOL ok = CopyFileA(g_log_path, g_log_latest, FALSE); diagf("publish copy ok %d err %lu", ok, ok ? 0 : GetLastError()); } else diagf("publish nocopy");'),
-           ('bool staged = CreateHardLinkA(next, g_log_path, NULL) != 0;', 'bool staged = CreateHardLinkA(next, g_log_path, NULL) != 0; diagf("start %s link %d err %lu", g_log_path, staged, staged ? 0 : GetLastError());'),
-           ('MoveFileExA(next, g_log_latest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);', '{ BOOL ok = MoveFileExA(next, g_log_latest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); diagf("move ok %d err %lu", ok, ok ? 0 : GetLastError()); }'),
-          ]
-          for a,b in reps:
-              assert s.count(a)==1, a
-              s=s.replace(a,b)
-          open(p,'w').write(s)
-          t=open('tools/test_windows_logs.py').read()
-          c="        assert b'rotation-7' in latest\n"
-          assert c in t
-          t=t.replace(c,"        if b'rotation-7' not in latest:\n            print('FAILCASE LATEST', latest[:200])\n            for q in sorted(temporary.iterdir()):\n                st=q.stat(); print('F', q.name, st.st_ctime_ns, st.st_ino, st.st_nlink, q.read_bytes()[:120] if q.suffix in ('.log','.tmp') else b'')\n            print((temporary/'diag.txt').read_text())\n"+c)
-          open('tools/test_windows_logs.py','w').write(t)
-          PY
-          fails=0; for i in $(seq 1 40); do python tools/test_windows_logs.py > out.txt 2>&1 || { fails=$((fails+1)); tail -80 out.txt; }; done; echo "log test failures: $fails / 40"
-          git checkout -- runtime/platform/windows.c tools/test_windows_logs.py
       - name: App builds
         run: make -j"$(nproc)" build/lasrecomp.exe
       - name: Build cache and resume tests
@@ -636,6 +609,33 @@ jobs:
           clang -std=gnu11 -O1 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
             tools/test_windows_lazy_commit.c -lwinmm -lole32 -lshell32 -o build/test-lazy-commit.exe
           build/test-lazy-commit.exe
+      - name: Log test diagnostics (temporary)
+        continue-on-error: true
+        run: |
+          python - <<'PY'
+          p='runtime/platform/windows.c'; s=open(p).read()
+          D='#include <stdarg.h>\nstatic void diagf(const char *fmt, ...) { char dp[MAX_PATH]; if (!g_log_latest[0]) return; snprintf(dp, sizeof dp, "%s", g_log_latest); char *sl = strrchr(dp, 0x5c); if (!sl) return; strcpy(sl + 1, "diag.txt"); FILE *df = fopen(dp, "a"); if (!df) return; fprintf(df, "%lu ", (unsigned long)GetCurrentProcessId()); va_list ap; va_start(ap, fmt); vfprintf(df, fmt, ap); va_end(ap); fputc(10, df); fclose(df); }\n'
+          anchor='static bool lock_logs(void) {'
+          assert anchor in s; s=s.replace(anchor, D+anchor,1)
+          reps=[
+           ('CopyFileA(g_log_latest, path, TRUE);', '{ BOOL ok = CopyFileA(g_log_latest, path, TRUE); diagf("legacy %s ok %d err %lu", path, ok, ok ? 0 : GetLastError()); }'),
+           ('if (log_live_lock(f, true)) DeleteFileA(path);', 'if (log_live_lock(f, true)) { BOOL ok = DeleteFileA(path); diagf("prune %s ok %d", logs[i].name, ok); }'),
+           ('if (copy) CopyFileA(g_log_path, g_log_latest, FALSE);', 'if (copy) { BOOL ok = CopyFileA(g_log_path, g_log_latest, FALSE); diagf("publish copy ok %d err %lu", ok, ok ? 0 : GetLastError()); } else diagf("publish nocopy");'),
+           ('bool staged = CreateHardLinkA(next, g_log_path, NULL) != 0;', 'bool staged = CreateHardLinkA(next, g_log_path, NULL) != 0; diagf("start %s link %d err %lu", g_log_path, staged, staged ? 0 : GetLastError());'),
+           ('MoveFileExA(next, g_log_latest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);', '{ BOOL ok = MoveFileExA(next, g_log_latest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); diagf("move ok %d err %lu", ok, ok ? 0 : GetLastError()); }'),
+          ]
+          for a,b in reps:
+              assert s.count(a)==1, a
+              s=s.replace(a,b)
+          open(p,'w').write(s)
+          t=open('tools/test_windows_logs.py').read()
+          c="        assert b'rotation-7' in latest\n"
+          assert c in t
+          t=t.replace(c,"        if b'rotation-7' not in latest:\n            print('FAILCASE LATEST', latest[:200])\n            for q in sorted(temporary.iterdir()):\n                st=q.stat(); print('F', q.name, st.st_ctime_ns, st.st_ino, st.st_nlink, q.read_bytes()[:120] if q.suffix in ('.log','.tmp') else b'')\n            print((temporary/'diag.txt').read_text())\n"+c)
+          open('tools/test_windows_logs.py','w').write(t)
+          PY
+          fails=0; for i in $(seq 1 40); do python tools/test_windows_logs.py > out.txt 2>&1 || { fails=$((fails+1)); tail -80 out.txt; }; done; echo "log test failures: $fails / 40"
+          git checkout -- runtime/platform/windows.c tools/test_windows_logs.py
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
       - name: SIMD rounding and host-state regression
