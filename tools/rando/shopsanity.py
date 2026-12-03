@@ -21,6 +21,8 @@ How it works in the game:
             'stealing' setting (ASM/Patches/shop.asm, the shopkeeper's sword check): never / normal (the sword) / always.
 Logic: every check = can-shop (LAS: can-farm-rupees | sword), whatever the price - as LAS does for its shop checks.
             Buying alone is enough for that (stealing is never needed), so it holds for every stealing setting.
+            The shop sells no bombs or arrows any more, so LAS's shop-refills (logic.yml: bombs, shoot-arrows) goes:
+            the Bow counted as usable with nothing to refill it (issue #950).
 Prices: 'vanilla' (the slot's vanilla price; the chamber stone's 1280 is over the wallet's 999 -> 999) or 'random'.
 """
 import os
@@ -83,6 +85,7 @@ def add_to_logic(logic_defs, item_defs, settings):
             else:
                 item_defs[filler]['quantity'] += 1
         d['condition-basic'] = 'can-shop'
+    logic_defs.pop('shop-refills', None)  # (no refills on sale: the name is never reached)
     settings['fast-stealing'] = False  # the shopkeeper remembers a thief, as in the vanilla game
     return {SHOP_DOOR: [(loc, 'can-shop') for loc, _, _, _ in CHECKS]}
 
