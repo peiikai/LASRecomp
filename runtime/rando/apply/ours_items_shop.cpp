@@ -45,6 +45,9 @@ const GStruct &row(const GSheet &sh, const std::string &symbol) {
 struct ShopCheck { const char *loc; int slot, price; };
 const ShopCheck SHOP[] = {{"shop-slot1", 0, 20}, {"shop-slot2", 1, 10}, {"shop-slot3-1st", 2, 200},
                           {"shop-slot4", 3, 10}, {"shop-slot5-1st", 4, 999}, {"shop-slot6", 5, 200}};
+// slot -> the vanilla good on sale once its check is gone, with its condition (the arrows' own is 'true')
+struct Refill { int slot; const char *item, *cond; };
+const Refill REFILLS[] = {{2, "Arrow", "ShopArrowCondition"}, {3, "Bomb", "ShopBombCondition"}};
 const int ITEM_ID_BASE = 230;
 const int RANDOM_PRICES[] = {10, 20, 30, 40, 50, 60, 80, 100, 120, 150, 180, 200, 250, 300, 350, 400, 500, 600, 750, 980};
 const std::vector<int64_t> RANDOM_WEIGHTS = {4, 6, 6, 6, 8, 6, 8, 9, 8, 8, 6, 7, 5, 5, 3, 3, 2, 2, 1, 1};
@@ -192,15 +195,24 @@ void shopsanity_apply(SeedBuild &b) {
     for (const Shop &c : checks) conds.values.push_back(create_condition(N("LARShopCond", c.n), {{1, N("!LARShop", c.n)}}));
     b.write_sheet("Conditions.gsheet", conds);
 
+    // each slot: its check until bought or stolen, then nothing (SOLD OUT plate) or its refill (the first good whose
+    // condition holds is the one on sale): LAS's logic counts the shop's bombs and arrows (can-shop), issue #950
     GSheet shop = b.read_sheet("ShopItem.gsheet");
     for (GStruct &s : shop.values) {
-        std::vector<GStruct> goods;
+        std::vector<GStruct> goods, refill;
+        for (const Refill &r : REFILLS) {
+            if (r.slot != at(s, "mIndex").i) continue;
+            for (const GStruct &g : at(s, "mGoods").structs)
+                if (at(g, "mItem").s == r.item) { refill.push_back(with(g, {{"mCondition", gs(r.cond)}})); break; }
+            if (refill.empty()) throw std::runtime_error(std::string("shopsanity: no ") + r.item + " good");  // (next())
+        }
         for (const Shop &c : checks)
             if (c.slot == at(s, "mIndex").i)
                 goods.push_back({{"mModelPath", gs("actor/" + c.it.model_path)}, {"mModelName", gs(c.it.model_name)},
                                  {"mCount", gi(1)}, {"mLabel", gs(N("System:LARPriceTag", c.n))},
                                  {"mCondition", gs(N("LARShopCond", c.n))}, {"mEntryPoint", gs(N("LARShop", c.n))},
                                  {"mItem", gs(N("LARShop", c.n))}, {"mIndex", gi(-1)}});
+        goods.insert(goods.end(), refill.begin(), refill.end());
         at(s, "mGoods") = gsa(goods);
     }
     b.write_sheet("ShopItem.gsheet", shop);
