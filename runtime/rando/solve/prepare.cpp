@@ -319,6 +319,9 @@ Prepared prepare(const Value &request, const GameFiles &game) {
             d.set("condition-basic", "can-shop");
             inside.list().push_back(Value(List{Value(loc), Value("can-shop")}));
         }
+        // the six goods are one-off checks and the shop sells nothing else: no bombs or arrows to buy again (bombs,
+        // shoot-arrows). The Bow counted as usable with nothing to refill it (issue #950)
+        logic_defs.dict().erase("shop-refills");
         settings.set("fast-stealing", false);
         st.sanity_inside.set(S.at("door").s(), inside);
     }
