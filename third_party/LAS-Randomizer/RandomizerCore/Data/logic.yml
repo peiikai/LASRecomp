@@ -2882,17 +2882,13 @@ bomb-arrows:
   condition-basic: bombs & shoot-arrows
 bombs:
   type: interaction
-  condition-basic: ((mabe & boots) | (shop-refills & (conch-horn | unlocked-bombs)) | (break-pot & (kanalet-inside | (D0-8C & ((can-farm-rupees & reduced-farming & powders) | (kill-goblin[heavy] & break-pot))) | key-cavern | D6-8D)) | (rapids & (feather | boomerang)) | (angler-tunnel & (sword | feather | boomerang))) & (bomb | !shuffle-bombs)
+  condition-basic: ((mabe & boots) | (can-shop & (conch-horn | unlocked-bombs)) | (break-pot & (kanalet-inside | (D0-8C & ((can-farm-rupees & reduced-farming & powders) | (kill-goblin[heavy] & break-pot))) | key-cavern | D6-8D)) | (rapids & (feather | boomerang)) | (angler-tunnel & (sword | feather | boomerang))) & (bomb | !shuffle-bombs)
 powders:
   type: interaction
   condition-basic: ((color-dungeon & (can-farm-rupees | break-pot)) | (D2-7D & feather & hit-crystal-switch) | (D8-8D & kill-vire & feather & break-pot) | (D8-4C & feather & hookshot) | (D8-8D & feather & key-D8:2) | (rapids & (feather | boomerang))) & (powder | !shuffle-powder)
 shoot-arrows:
   type: interaction
-  condition-basic: bow & (shop-refills | (armos-maze & break-pot) | (D5-7F & kill-helmasaur & feather) | (D6-8D & break-pot) | (D8-4C & (feather | break-pot)) | (D8-8D & feather & key-D8:2))  # (LAS Recomp: no arrow-capacity - placed unchecked)
-shop-refills:  # (LAS Recomp: the shop's bombs and arrows, bought again whenever they run out. Shopsanity takes this
-  # away: its six goods are one-off checks and the shop sells nothing else - tools/rando/shopsanity.py, issue #950)
-  type: interaction
-  condition-basic: can-shop
+  condition-basic: bow & (can-shop | (armos-maze & break-pot) | (D5-7F & kill-helmasaur & feather) | (D6-8D & break-pot) | (D8-4C & (feather | break-pot)) | (D8-8D & feather & key-D8:2))  # (LAS Recomp: no arrow-capacity - placed unchecked)
 can-shop:
   type: interaction
   condition-basic: can-farm-rupees | sword
