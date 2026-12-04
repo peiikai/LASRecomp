@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Shopsanity (LAS Recomp addition on top of LAS-Randomizer): the six goods of the Mabe Village Tool Shop are checks.
+"""Shopsanity (LAS Recomp addition on top of LAS-Randomizer): four of the six goods of the Mabe
+Village Tool Shop are checks.
 
 The shop's six slots (ShopItem.gsheet, left to right): shield, 3 hearts, deluxe shovel, bombs, chamber stone, piece
-of heart. One check per slot: once bought or stolen, the slot shows a SOLD OUT plate for good - except the shovel's
-and the bombs' slots, which then sell the vanilla arrows (once you have the Bow) and bombs (the vanilla condition,
-LAS's when bombs are shuffled or unlocked), restocking as in the vanilla shop. LAS's logic counts the shop as a
-source of both (logic.yml bombs, shoot-arrows: can-shop); without them the Bow counted as usable with nothing to
-refill it (issue #950).
-LAS's locations for the shovel (shop-slot3-1st), the first chamber stone (shop-slot5-1st) and the heart
-(shop-slot6) are used (no longer forced vanilla); shop-slot1 / 2 / 4 are new. LAS's other shop locations (the bow
-and six more chamber stones the vanilla shop sells later) are dropped: the bow goes into the pool, six chamber
-stones leave it.
+of heart. Four are checks, each shown until bought or stolen, then a SOLD OUT plate for good. The shovel's and the
+bombs' slots sell the vanilla arrows (once you have the Bow) and bombs (the vanilla condition, LAS's when bombs are
+shuffled or unlocked) from the start, restocking as in the vanilla shop: LAS's logic counts the shop as a source of
+both (logic.yml bombs, shoot-arrows: can-shop), and without them the Bow counted as usable with nothing to refill it
+(issue #950).
+LAS's locations for the first chamber stone (shop-slot5-1st) and the heart (shop-slot6) are used (no longer forced
+vanilla); shop-slot1 / 2 are new. LAS's other shop locations (the shovel, the bow and six more chamber stones the
+vanilla shop sells later) are dropped: the shovel and the bow go into the pool, six chamber stones leave it.
 
 How it works in the game:
   buying    each check good has its own entry point in ToolShopkeeper.bfevfl (price check, the item-get animation
@@ -35,13 +35,11 @@ import re
 CHECKS = [
     ('shop-slot1', 0, 20, 'rupee-20'),
     ('shop-slot2', 1, 10, 'rupee-20'),
-    ('shop-slot3-1st', 2, 200, None),
-    ('shop-slot4', 3, 10, 'rupee-50'),
     ('shop-slot5-1st', 4, 999, None),
     ('shop-slot6', 5, 200, None),
 ]
 REFILLS = {2: ('Arrow', 'ShopArrowCondition'), 3: ('Bomb', 'ShopBombCondition')}  # slot -> vanilla good, its condition
-DROPPED = ['shop-slot3-2nd'] + [f'shop-slot5-{n}' for n in ('2nd', '3rd', '4th', '5th', '6th', '7th')]
+DROPPED = ['shop-slot3-1st', 'shop-slot3-2nd'] + [f'shop-slot5-{n}' for n in ('2nd', '3rd', '4th', '5th', '6th', '7th')]
 SHOP_DOOR = 'town-tool-shop'  # tools/rando/entrance_data.yml (shuffled interiors)
 ITEM_ID_BASE = 230  # dummy item ids (one byte: the shop keeps the good's item id in a byte)
 RANDOM_PRICES = [10, 20, 30, 40, 50, 60, 80, 100, 120, 150, 180, 200, 250, 300, 350, 400, 500, 600, 750, 980]
@@ -70,7 +68,7 @@ def enabled(settings):
 
 
 def add_to_logic(logic_defs, item_defs, settings):
-    """The six goods as checks. Returns {entrance door: [(location, condition)]} for shuffled interiors."""
+    """The four goods as checks. Returns {entrance door: [(location, condition)]} for shuffled interiors."""
     spare = 0  # pool items freed by dropped locations: the new locations' filler
     for loc in DROPPED:
         d = logic_defs.pop(loc, None)
@@ -210,22 +208,19 @@ def apply(mods, out_dir, romfs, settings, event_tools, oead_tools, item_get, msb
         sheet['values'].append(oead_tools.createCondition(f'LARShopCond{c["n"]}', [(1, f'!LARShop{c["n"]}')]))
     oead_tools.writeSheet(out('datasheets/Conditions.gsheet'), sheet)
 
-    # each slot: its check until bought or stolen, then nothing (SOLD OUT plate) or its refill (the first good whose
-    # condition holds is the one on sale). The vanilla arrows' condition is 'true' (the Bow good before them hid them).
+    # a check's slot: the check until bought or stolen, then nothing (SOLD OUT plate). A refill's slot: the refill alone
+    # (the vanilla arrows' condition is 'true': the Shovel and Bow goods before them hid them)
     sheet = oead_tools.readSheet(path('datasheets/ShopItem.gsheet'))
     for s in sheet['values']:
-        new = []
         refill = REFILLS.get(s['mIndex'])
         if refill:
-            refill = next(dict(oead_tools.parseStruct(g), mCondition=refill[1]) for g in s['mGoods']
-                          if g['mItem'] == refill[0])
-        for c in checks:
-            if c['slot'] == s['mIndex']:
-                new.append({'mModelPath': f"actor/{c['model_path']}", 'mModelName': c['model_name'], 'mCount': 1,
-                            'mLabel': f"System:LARPriceTag{c['n']}", 'mCondition': f"LARShopCond{c['n']}",
-                            'mEntryPoint': f"LARShop{c['n']}", 'mItem': f"LARShop{c['n']}", 'mIndex': -1})
-        if refill:
-            new.append(refill)
+            new = [next(dict(oead_tools.parseStruct(g), mCondition=refill[1]) for g in s['mGoods']
+                        if g['mItem'] == refill[0])]
+        else:
+            new = [{'mModelPath': f"actor/{c['model_path']}", 'mModelName': c['model_name'], 'mCount': 1,
+                    'mLabel': f"System:LARPriceTag{c['n']}", 'mCondition': f"LARShopCond{c['n']}",
+                    'mEntryPoint': f"LARShop{c['n']}", 'mItem': f"LARShop{c['n']}", 'mIndex': -1}
+                   for c in checks if c['slot'] == s['mIndex']]
         s['mGoods'] = oead_tools.listToSheetArray('mGoods', new)
     oead_tools.writeSheet(out('datasheets/ShopItem.gsheet'), sheet)
 
