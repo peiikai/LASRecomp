@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Game Mode (Android 13+): the game says it handles the performance and battery modes itself, so the OS
+     doesn't lower its resolution or cap its frame rate (Game Mode downscaling, FPS override) or swap in ANGLE. The
+     frame pacer and Dynamic resolution keep deciding those (runtime/nvn/pace.c, output_scale.c). -->
+<game-mode-config xmlns:android="http://schemas.android.com/apk/res/android"
+    android:supportsPerformanceGameMode="true"
+    android:supportsBatteryGameMode="true"
+    android:allowGameDownscaling="false"
+    android:allowGameFpsOverride="false"
+    android:allowGameAngleDriver="false" />

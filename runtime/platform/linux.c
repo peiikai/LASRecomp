@@ -360,7 +360,100 @@ static void pcore_guest(void) {
     pthread_setaffinity_np(pthread_self(), sizeof (on ? pcore_set : pcore_all), on ? &pcore_set : &pcore_all);
 }
 
+#ifdef __ANDROID__
+// ---- ADPF (Android 13+, APerformanceHint): the frame's critical threads in one session, and each frame's work reported
+// against its target. Placing the threads on the big cores (above) doesn't set their clock: the governor guesses it
+// from recent load, and a game thread that idles for part of each frame gets clocked down until frames run late. With
+// the work and the target reported, the system raises the clock for a late frame. Looked up with dlsym: the app runs
+// from Android 11. LARECOMP_ADPF=0: off.
+typedef void *(*AdpfGetManager)(void);
+typedef void *(*AdpfCreate)(void *, const int32_t *, size_t, int64_t);
+typedef int (*AdpfReport)(void *, int64_t);
+typedef void (*AdpfClose)(void *);
+typedef int (*AdpfUpdateTarget)(void *, int64_t);
+static struct {
+    AdpfGetManager manager;
+    AdpfCreate create;
+    AdpfReport report;
+    AdpfClose close;
+    AdpfUpdateTarget update;
+    bool ok;
+} adpf;
+static pthread_once_t adpf_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t adpf_lock = PTHREAD_MUTEX_INITIALIZER;
+static int32_t adpf_tids[8];
+static int adpf_ntids;
+static bool adpf_dirty;   // a thread joined since the session was made
+static void *adpf_session;
+static uint64_t adpf_target;  // the session's target (ns)
+
+static void adpf_init(void) {
+    const char *e = getenv("LARECOMP_ADPF");
+    if (e && *e && atoi(e) == 0) { fprintf(stderr, "[adpf] off (LARECOMP_ADPF=0)\n"); return; }
+    void *lib = dlopen("libandroid.so", RTLD_NOW);
+    if (!lib) return;
+    adpf.manager = (AdpfGetManager)dlsym(lib, "APerformanceHint_getManager");
+    adpf.create = (AdpfCreate)dlsym(lib, "APerformanceHint_createSession");
+    adpf.report = (AdpfReport)dlsym(lib, "APerformanceHint_reportActualWorkDuration");
+    adpf.close = (AdpfClose)dlsym(lib, "APerformanceHint_closeSession");
+    adpf.update = (AdpfUpdateTarget)dlsym(lib, "APerformanceHint_updateTargetWorkDuration");
+    adpf.ok = adpf.manager && adpf.create && adpf.report && adpf.close;
+    if (!adpf.ok) fprintf(stderr, "[adpf] no performance hint API (Android 13+)\n");
+}
+
+// Threads that have ended leave the list (a reboot's new game thread replaces the old one, and a session refuses a
+// thread that is gone). Under adpf_lock.
+static void adpf_prune(void) {
+    int n = 0;
+    for (int k = 0; k < adpf_ntids; k++) {
+        char p[48];
+        snprintf(p, sizeof p, "/proc/self/task/%d", (int)adpf_tids[k]);
+        if (access(p, F_OK) == 0) adpf_tids[n++] = adpf_tids[k];
+    }
+    adpf_ntids = n;
+}
+
+// The calling thread joins the session (made at the next frame)
+static void adpf_join(void) {
+    pthread_once(&adpf_once, adpf_init);
+    if (!adpf.ok) return;
+    int32_t tid = (int32_t)gettid();
+    pthread_mutex_lock(&adpf_lock);
+    bool known = false;
+    for (int k = 0; k < adpf_ntids; k++) known |= adpf_tids[k] == tid;
+    if (!known && adpf_ntids == 8) adpf_prune();
+    if (!known && adpf_ntids < 8) adpf_tids[adpf_ntids++] = tid, adpf_dirty = true;
+    pthread_mutex_unlock(&adpf_lock);
+}
+
+void plat_perf_hint_frame(uint64_t work_ns, uint64_t target_ns) {
+    pthread_once(&adpf_once, adpf_init);
+    if (!adpf.ok || !work_ns || !target_ns) return;
+    pthread_mutex_lock(&adpf_lock);
+    if (adpf_dirty) {  // a new thread: a new session with all of them that still run
+        adpf_dirty = false;
+        adpf_prune();
+        int n = adpf_ntids;
+        if (adpf_session) adpf.close(adpf_session), adpf_session = NULL;
+        void *m = n ? adpf.manager() : NULL;
+        if (m) adpf_session = adpf.create(m, adpf_tids, (size_t)n, (int64_t)target_ns);
+        adpf_target = target_ns;
+        fprintf(stderr, "[adpf] %s for %d threads, target %.1f ms\n", adpf_session ? "session" : "no session", n,
+                target_ns / 1e6);
+    }
+    if (adpf_session && target_ns != adpf_target && adpf.update) {  // (FPS target "30 outdoors, 60 indoors")
+        adpf.update(adpf_session, (int64_t)target_ns);
+        adpf_target = target_ns;
+    }
+    if (adpf_session) adpf.report(adpf_session, (int64_t)work_ns);
+    pthread_mutex_unlock(&adpf_lock);
+}
+#endif
+
 void plat_thread_perf_core(int role) {
+#ifdef __ANDROID__
+    if (role == PLAT_PERF_GAME || role == PLAT_PERF_RENDER) adpf_join();  // (even where no cores are picked below)
+#endif
     pthread_once(&pcore_once, pcore_init);
     if (!pcore_n) return;
     bool ok = pthread_setaffinity_np(pthread_self(), sizeof pcore_set, &pcore_set) == 0;

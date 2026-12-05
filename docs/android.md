@@ -43,6 +43,10 @@ fails (or, worse, Gradle quietly keeps the old library).
   without a permission. The SD card's is named in `data_root.txt` as on the desktop, and the data moves with the
   desktop's move (`runtime/paths.c`); the activity starts the app again after it. The fonts and icon are copied from
   the APK to the app's internal storage at start, where `rt_resource` finds them.
+- The game and render threads share an ADPF performance hint session (Android 13+, `runtime/platform/linux.c`), and
+  each presented frame reports its work against 16.7 ms (33.3 ms with the FPS target at 30): the system raises the CPU
+  clocks for a frame that runs late instead of guessing from load. `LARECOMP_ADPF=0`: off. A Game Mode config
+  (`res/xml/game_mode_config.xml`) keeps the OS from downscaling the game or overriding its frame rate.
 - Every Vulkan function comes through volk: Android's loader exports only Vulkan 1.1 before API 33.
 - The swapchain is pre-rotated: phone and handheld panels are portrait underneath, so the images are made in the
   panel's orientation and everything drawn into them is turned (`present.vert`, the menus, the menu glass, the
