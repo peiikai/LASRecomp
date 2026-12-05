@@ -653,8 +653,33 @@ static void svc_entry(Cpu *c, uint32_t imm, uint64_t pc) {
         c->x[1], c->x[2], pc);
 }
 
+// Yield back-off. A guest thread that waits by yielding in a loop (SleepThread(0): the SDK's YieldThread) spins a host
+// core when nothing else is runnable: on the Switch it gives its core to the next thread of its priority, here
+// sched_yield() returns at once. Once a thread has done nothing but yield for 2 ms - no other SVC, and its callee-saved
+// registers (x19..x28) the same at each yield, so the loop isn't working through anything - each yield sleeps 250 us,
+// leaving the core to the threads with work. The first SVC of another kind, or changed registers, ends the run.
+// LARECOMP_YIELD_BACKOFF=0: off (a plain sched_yield, as before).
+// The idea is from fedebuonco's nxrt (runtime/kernel.c, runtime/yield_backoff.c; public domain, the Unlicense).
+static void yield_thread(const uint64_t *x) {
+    static int on = -1;
+    if (on < 0) { const char *e = ENV("LARECOMP_YIELD_BACKOFF"); on = !e || !*e || atoi(e) != 0; }
+    KThread *t = t_cur;
+    if (!on || !t) { sched_yield(); return; }
+    uint64_t now = plat_now_ns();
+    if (!t->yield_since || memcmp(t->yield_regs, &x[19], sizeof t->yield_regs) != 0) {  // a new run
+        t->yield_since = now;
+        memcpy(t->yield_regs, &x[19], sizeof t->yield_regs);
+        sched_yield();
+        return;
+    }
+    if (now - t->yield_since < 2000000) { sched_yield(); return; }
+    plat_sleep_until_ns(now + 250000);
+    g_blocked_ns += plat_now_ns() - now;
+}
+
 static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
     uint64_t *x = c->x;
+    if (imm != 0x0B && t_cur) t_cur->yield_since = 0;  // (any other SVC ends a run of yields: yield_thread)
     switch (imm) {
     case 0x01: {  // SetHeapSize
         uint64_t size = x[1];
@@ -701,7 +726,8 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
     case 0x0A: longjmp(t_cur->unwind, 1);  // ExitThread: back to thread_main, which signals the thread object
     case 0x0B: {  // SleepThread (in slices of at most 50 ms: a reboot doesn't wait out a long sleep)
         int64_t ns = (int64_t)x[0];
-        if (ns <= 0) { sched_yield(); break; }
+        if (ns <= 0) { yield_thread(x); break; }
+        if (t_cur) t_cur->yield_since = 0;
         for (uint64_t end = plat_now_ns() + (uint64_t)ns, now; !g_rt_unwind && (now = plat_now_ns()) < end;) {
             uint64_t d = end - now < 50000000 ? end - now : 50000000;
             struct timespec ts = {(time_t)(d / 1000000000), (long)(d % 1000000000)};
