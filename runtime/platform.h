@@ -126,6 +126,14 @@ void plat_thread_default_core(void);
 #else
 static inline void plat_thread_default_core(void) {}
 #endif
+// Android 13+: the game and render threads (plat_thread_perf_core) share an ADPF performance hint session, and each
+// presented frame reports its work against the frame time aimed for, so the system raises the CPU clocks for a late
+// frame instead of guessing from load. LARECOMP_ADPF=0: off. Elsewhere a no-op.
+#ifdef __ANDROID__
+void plat_perf_hint_frame(uint64_t work_ns, uint64_t target_ns);
+#else
+static inline void plat_perf_hint_frame(uint64_t work_ns, uint64_t target_ns) { (void)work_ns, (void)target_ns; }
+#endif
 
 // ---- process
 void plat_init(void);                                // first thing in main()

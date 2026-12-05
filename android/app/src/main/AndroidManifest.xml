@@ -25,6 +25,8 @@
 
         <!-- landscape only (SDL would allow any orientation for a resizable window) -->
         <meta-data android:name="SDL_ENV.SDL_ORIENTATIONS" android:value="LandscapeLeft LandscapeRight" />
+        <!-- Android Game Mode: no OS downscaling, FPS override or ANGLE (res/xml/game_mode_config.xml) -->
+        <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
 
         <activity
             android:name=".LASRecompActivity"

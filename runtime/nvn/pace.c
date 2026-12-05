@@ -408,6 +408,11 @@ void pace_frame(void) {
     // period can hold more or less than one frame of its work.)
     if (pace_slow && rc / 1e6 > cost && rc < 60000000ull) cost = rc / 1e6;
     avg = avg ? avg + (cost - avg) * 0.05 : cost;
+    // Android: the frame's work to the ADPF session (runtime/platform/linux.c). Aiming for 60, what the frame would cost
+    // at 60 (cost) against 16.7 ms: the clocks rise for a frame that wouldn't fit 60, rather than settling where the 30
+    // fps mode just fits and leaving no headroom to go back. FPS target 30: the whole frame against 33.3 ms.
+    if (pace_target_30()) plat_perf_hint_frame((uint64_t)(busy * 1e6), 33333333u);
+    else plat_perf_hint_frame((uint64_t)(cost * 1e6), 16666667u);
     if (gpu_ms >= 0) gpu_avg = gpu_avg >= 0 ? gpu_avg + ((gpu_ms < 100 ? gpu_ms : 100) - gpu_avg) * 0.05 : gpu_ms;
     if (!first) hud_note(p, tc, rc, rcpu != 0, gpu_ms);
     static int log = -1;  // LARECOMP_LOG_PACE=1: each frame's period, vsync wait and busy time
