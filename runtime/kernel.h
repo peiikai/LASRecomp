@@ -49,6 +49,9 @@ struct KThread {
     uint64_t wait_since;
     uint64_t sync_handles;
     int32_t sync_count;
+    // yield back-off (kernel.c, SleepThread(0)): when the current run of yields began (0: none) and x19..x28 then
+    uint64_t yield_since;
+    uint64_t yield_regs[10];
 };
 
 typedef struct KSharedMem {

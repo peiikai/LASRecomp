@@ -369,6 +369,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_INTERP_HZ` | Hz | Use this display refresh rate for frame generation instead of the one reported. |
 | `LARECOMP_PCORE` | 0 | Linux / Windows: no pinning to performance cores. |
 | `LARECOMP_PCORE_GUEST` | 0 | Linux: let game threads run on all cores. |
+| `LARECOMP_YIELD_BACKOFF` | 0 | No yield back-off: a guest thread yielding in a loop (`SleepThread(0)`) never sleeps. |
 | `LARECOMP_THREAD_QOS` | 0 | macOS: don't raise game threads' QoS class. |
 
 ## Game-code build
