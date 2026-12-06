@@ -22,7 +22,7 @@ reloads of the same playthrough. Tracking also rebases when leaving gameplay or 
 baseline rules stay suppressed for that session, even if an item disappears and is reacquired. Earned IDs
 persist across restarts and cannot award twice. Loading a new game allows previously unearned rules again.
 
-Popups are off by default (vanilla). Players turn them on with **Show achievement popups** in Settings > General,
+Popups are off by default (vanilla). Players turn them on with **Achievement Notifications** in Settings > Interface > Notifications,
 or on the first-start question that follows the aspect ratio pick. With popups off, unlocks are still recorded and
 listed in the menu. A popup lasts about four seconds in the menu's theme colors: the badge circle fades in,
 widens into a banner, holds for reading, then narrows and fades. Whole letters disappear from right to left as
