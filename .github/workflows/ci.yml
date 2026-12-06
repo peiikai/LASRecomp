@@ -175,6 +175,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_active_pad.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-active-pad
           build/test-active-pad
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_mouse_bind.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-mouse-bind
+          build/test-mouse-bind
       - name: Vulkan fence sequence regression
         run: python3 tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines
@@ -329,6 +333,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_active_pad.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-active-pad
           build/test-active-pad
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_mouse_bind.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-mouse-bind
+          build/test-mouse-bind
       - name: Vulkan fence sequence regression
         run: python3 tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines
@@ -426,6 +434,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 -I"$(brew --prefix sdl3)/include" -L"$(brew --prefix sdl3)/lib" tools/test_active_pad.c -lSDL3 -o build/test-active-pad
           build/test-active-pad
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 -I"$(brew --prefix sdl3)/include" -L"$(brew --prefix sdl3)/lib" tools/test_mouse_bind.c -lSDL3 -o build/test-mouse-bind
+          build/test-mouse-bind
       - name: Game address table tests
         run: python3 tools/test_game_addresses.py
       - name: Vulkan synchronization failure regression
@@ -594,6 +606,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_active_pad.c $(pkg-config --libs sdl3) -o build/test-active-pad.exe
           build/test-active-pad.exe
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_mouse_bind.c $(pkg-config --libs sdl3) -o build/test-mouse-bind.exe
+          build/test-mouse-bind.exe
       - name: Vulkan fence sequence regression
         run: python tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines
@@ -715,6 +731,10 @@ jobs:
         run: |
           clang -pthread -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_active_pad.c $(pkg-config --libs sdl3) -o build/test-active-pad.exe
           build/test-active-pad.exe
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -pthread -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_mouse_bind.c $(pkg-config --libs sdl3) -o build/test-mouse-bind.exe
+          build/test-mouse-bind.exe
       - name: Vulkan fence sequence regression
         run: python tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines

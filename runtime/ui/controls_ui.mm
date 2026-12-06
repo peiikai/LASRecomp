@@ -277,7 +277,7 @@ static void configure_inputs(float scale) {
             }
             bool waiting = cd == dev && cs == b.slot, las = b.slot >= BIND_UI_CONFIRM, menu = b.slot >= BIND_MENU_1 && !las;
             char val[64];
-            if (waiting) snprintf(val, sizeof val, g_dev_pad ? L("Press a button...  %d") : L("Press a key...  %d"), (ms + 999) / 1000);
+            if (waiting) snprintf(val, sizeof val, g_dev_pad ? L("Press a button...  %d") : L("Press a key or click...  %d"), (ms + 999) / 1000);
             else if (menu) menu_label(b.slot - BIND_MENU_1, fam, val, sizeof val);
             else if (las) snprintf(val, sizeof val, "%s", bind_pad_label(bind_ui_host(b.slot), fam));
             else snprintf(val, sizeof val, "%s", g_dev_pad ? bind_pad_label(bind_pad_host(b.slot), fam) : bind_key_label(g_bind_key[b.slot]));

@@ -11,6 +11,9 @@
 #include "../settings.h"
 
 _Static_assert(PADB_LTRIGGER == SDL_GAMEPAD_BUTTON_COUNT, "trigger pseudo-buttons follow SDL's buttons");
+_Static_assert(BIND_MOUSE > SDL_SCANCODE_COUNT && BIND_MOUSE + BIND_MOUSE_COUNT < INT16_MAX, "mouse buttons follow the scancodes");
+_Static_assert(SDL_BUTTON_LEFT == 1 && SDL_BUTTON_MIDDLE == 2 && SDL_BUTTON_RIGHT == 3 && SDL_BUTTON_X2 == BIND_MOUSE_COUNT,
+               "BIND_MOUSE + SDL's mouse button numbers");
 
 // Defaults: Nintendo layout by position (east = A, south = B, north = X, west = Y), triggers = ZL / ZR;
 // keyboard WASD left stick, arrows d-pad, K/J/L/I = A/B/X/Y, Q/E = L/R, 1/3 = ZL/ZR, Enter / Backspace = Plus /
@@ -90,7 +93,14 @@ const char *bind_pad_label(int host, int fam) {
     return fam == 1 ? xb[host] : fam == 2 ? ps[host] : nin[host];
 }
 
+// (larecomp.ini; the labels: bind_key_label)
+static const char *const k_mouse_ini[BIND_MOUSE_COUNT] = {"mouse_left", "mouse_middle", "mouse_right", "mouse_x1", "mouse_x2"};
+
 const char *bind_key_label(int sc) {
+    static const char *const mouse[BIND_MOUSE_COUNT] = {
+        LN("Left click"), LN("Middle click"), LN("Right click"), LN("Mouse button 4"), LN("Mouse button 5"),
+    };
+    if (bind_key_mouse(sc)) return mouse[bind_key_mouse(sc) - 1];
     if (sc <= 0 || sc >= SDL_SCANCODE_COUNT) return LN("(none)");
     const char *n = SDL_GetScancodeName((SDL_Scancode)sc);
     return n && *n ? n : LN("(unnamed key)");
@@ -249,6 +259,7 @@ static void ui_assign(int act, int host) {
 static _Atomic int cap_dev = -1, cap_slot = -1;
 static _Atomic int cap_first = -1;  // a menu shortcut's capture: the button held, waiting for a second (or its release)
 static _Atomic uint64_t cap_deadline;
+static _Atomic int cap_mouse_up;    // the mouse button just bound: its release is the capture's too (not a menu click)
 static _Atomic int res_kind, res_dev, res_slot, res_other, res_serial;
 
 static void result(int kind, int dev, int slot, int other) {
@@ -309,6 +320,11 @@ static void assign(int dev, int slot, int host) {
 }
 
 bool bind_capture_event(const SDL_Event *e) {
+    if (e->type == SDL_EVENT_MOUSE_BUTTON_UP && cap_mouse_up && e->button.button == cap_mouse_up &&
+        e->button.which != SDL_TOUCH_MOUSEID) {
+        cap_mouse_up = 0;
+        return true;
+    }
     int dev = cap_dev;
     if (dev < 0) return false;
     switch (e->type) {
@@ -322,6 +338,15 @@ bool bind_capture_event(const SDL_Event *e) {
         assign(dev, cap_slot, e->key.scancode);
         return true;
     case SDL_EVENT_KEY_UP: case SDL_EVENT_TEXT_INPUT:
+        return true;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        // a keyboard input takes a mouse button too (#955). A controller capture leaves the mouse to the menu, and a
+        // finger on a touch screen (SDL's mouse made from touches) is never a mouse button.
+        if (dev != BIND_DEV_KEY || e->button.which == SDL_TOUCH_MOUSEID || e->button.button < 1 ||
+            e->button.button > BIND_MOUSE_COUNT) return false;
+        cap_dev = -1;
+        cap_mouse_up = e->button.button;
+        assign(dev, cap_slot, BIND_MOUSE + e->button.button);
         return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         if (dev == BIND_DEV_PAD && cap_slot >= BIND_UI_CONFIRM) {  // LAS Menu: any button (Home: refused below)
@@ -409,6 +434,8 @@ bool bind_settings_load(const char *key, const char *val) {
             for (int h = 0; h < PADB_HOST_COUNT; h++)
                 if (!strcmp(val, k_pad_ini[h])) g_bind_pad[i] = (int16_t)h;
         } else {
+            for (int m = 0; m < BIND_MOUSE_COUNT; m++)
+                if (!strcmp(val, k_mouse_ini[m])) { g_bind_key[i] = (int16_t)(BIND_MOUSE + 1 + m); return true; }
             SDL_Scancode sc = strcmp(val, "none") ? SDL_GetScancodeFromName(val) : SDL_SCANCODE_UNKNOWN;
             if (sc != SDL_SCANCODE_UNKNOWN || !strcmp(val, "none")) g_bind_key[i] = (int16_t)sc;
         }
@@ -430,5 +457,6 @@ void bind_settings_save(FILE *f) {
         fprintf(f, "bind_ui_%s = %s\n", k_ui_ini[i], k_pad_ini[g_bind_ui[i]]);
     for (int i = 0; i < BIND_KEY_COUNT; i++)
         if (g_bind_key[i] != k_def_key[i])
-            fprintf(f, "bind_key_%s = %s\n", k_ini[i], g_bind_key[i] ? SDL_GetScancodeName((SDL_Scancode)g_bind_key[i]) : "none");
+            fprintf(f, "bind_key_%s = %s\n", k_ini[i], bind_key_mouse(g_bind_key[i]) ? k_mouse_ini[bind_key_mouse(g_bind_key[i]) - 1]
+                                                   : g_bind_key[i] ? SDL_GetScancodeName((SDL_Scancode)g_bind_key[i]) : "none");
 }

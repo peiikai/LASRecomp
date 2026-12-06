@@ -1,4 +1,4 @@
-// Controller input: SDL keyboard/gamepad -> nn::hid Npad state.
+// Controller input: SDL keyboard/mouse buttons/gamepad -> nn::hid Npad state.
 //
 // Both go through the player's bindings (runtime/hle/bindings.c, defaults there: keyboard WASD left stick, arrows
 // d-pad, K/J/L/I = A/B/X/Y, Q/E = L/R, 1/3 = ZL/ZR, Enter / Backspace = Plus / Minus, numpad 8/4/5/6 right stick;
@@ -29,6 +29,7 @@ _Static_assert(BTN_DOWN == BIND_DOWN && BTN_ZL == BIND_ZL, "bindings follow the 
 static _Atomic uint64_t key_buttons, pad_buttons;
 static _Atomic int32_t key_lx, key_ly, key_rx, key_ry, pad_lx, pad_ly, pad_rx, pad_ry;
 static uint8_t keys_down[SDL_SCANCODE_COUNT];
+static uint8_t mouse_down[BIND_MOUSE_COUNT + 1];  // (by SDL mouse button: bound on the keyboard's inputs, #955)
 static SDL_Gamepad *pad;
 static _Atomic int64_t sampling;
 static bool host_test;  // scripted runs must not vibrate the user's controller
@@ -190,7 +191,10 @@ static uint8_t test_keys[SDL_SCANCODE_COUNT];
 static _Atomic uint32_t test_pad;
 static _Atomic int32_t test_lx, test_ly;  // (a resting stick's drift: "lstick" in LARECOMP_HOST_INPUT)
 
-static int held_key(int sc) { return sc > 0 && sc < SDL_SCANCODE_COUNT && (keys_down[sc] || test_keys[sc]); }
+static int held_key(int sc) {
+    if (bind_key_mouse(sc)) return mouse_down[bind_key_mouse(sc)];
+    return sc > 0 && sc < SDL_SCANCODE_COUNT && (keys_down[sc] || test_keys[sc]);
+}
 
 // Through the bindings (runtime/hle/bindings.c: g_bind_key), read on every key event, so a rebind applies at once.
 static void recompute_keyboard(void) {
@@ -252,6 +256,7 @@ void input_reset(void) {
     press_unseen = 0, tap_buttons = 0;
     rumble_clear();
     memset(keys_down, 0, sizeof keys_down);
+    memset(mouse_down, 0, sizeof mouse_down);
     recompute_keyboard();
 }
 
@@ -304,6 +309,13 @@ bool input_user_blocked(const SDL_Event *e) {
     }
 }
 
+extern bool menu_input_captured(void);  // runtime/ui/menu.mm: overlay menu or name entry up (it has the keys / pad)
+static bool mouse_bound(int button) {   // a keyboard input is on this mouse button
+    for (int i = 0; i < BIND_KEY_COUNT; i++)
+        if (bind_key_mouse(g_bind_key[i]) == button) return true;
+    return false;
+}
+
 // The mouse cursor during play: hidden as soon as a controller (a button, a stick or trigger past a small deadzone) or
 // a key is used, shown again only when the mouse moves (a few points, so a bumped desk doesn't count), clicks or
 // scrolls. Every window mode and platform: SDL hides it over our window only. Main thread (the event loops: the
@@ -323,7 +335,10 @@ void input_cursor_event(const SDL_Event *e) {
         moved += fabsf(e->motion.xrel) + fabsf(e->motion.yrel);
         show = moved > 6;
         break;
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_WHEEL: show = true; break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:  // (a click bound to the game - the sword, #955 - is play, not pointing)
+        show = !(mouse_bound(e->button.button) && game_in_play() && !menu_input_captured());
+        break;
+    case SDL_EVENT_MOUSE_WHEEL: show = true; break;
     default: break;
     }
     if (hide && !cursor_hidden) {
@@ -486,6 +501,18 @@ void input_handle_event(const SDL_Event *e) {
         note_press(now & ~before, before & ~now);
         break;
     }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
+        // mouse buttons on the keyboard's inputs (#955), held as long as the button is. The overlay menu takes clicks
+        // before this (menu_handle_event) and input_reset forgets them when it opens or closes. Never a finger: a
+        // touch screen's taps also come as SDL's mouse (SDL_TOUCH_MOUSEID), and the touch controls have those.
+        if (e->button.which == SDL_TOUCH_MOUSEID || e->button.button < 1 || e->button.button > BIND_MOUSE_COUNT) break;
+        mouse_down[e->button.button] = e->button.down;
+        uint64_t before = key_buttons;
+        recompute_keyboard();
+        uint64_t now = key_buttons;
+        note_press(now & ~before, before & ~now);
+        break;
+    }
     case SDL_EVENT_GAMEPAD_ADDED:
         open_pad(e->gdevice.which);
         if (pad && SDL_GetGamepadID(pad) == e->gdevice.which) touch_pad_used();  // (the touch controls hide)
@@ -567,13 +594,15 @@ static _Atomic int32_t script_lx, script_ly, script_rx, script_ry;
 // "frame:sdlaxis:<axis>=<value>:frames" holds a controller axis (SDL name: righty, leftx...; raw units, -32768..32767,
 //   y down) as real events, back to 0 `frames` later.
 // "frame:mouse:<dx>/<dy>" moves the mouse by that many points, "frame:mouse:@<x>/<y>" to that point of the window
-//   (clicks then go there, not to the real mouse), "frame:mouse:click" clicks it (real events).
+//   (clicks then go there, not to the real mouse), "frame:mouse:click" clicks it (real events);
+//   "frame:mouse:left|middle|right|x1|x2:frames" holds that mouse button there (down at frame, up `frames` later).
 // "frame:shot:<name>" saves the window (game + menus) to build/<name>.png.
 // "frame:resize:<W>x<H>" resizes the window to W x H points (menu_apply_window_requests: the main thread).
 // LARECOMP_BIND_TEST="frame:pad|key:<input>:<host>,..." starts a rebind capture of <input> (bind_* name: a, zl,
 //   ls_up...) at that frame (the Controls tab shows it waiting) and presses <host> 90 frames later ("esc" cancels,
 //   "wait" lets it time out); "frame:reset:pad|key" resets to the defaults. The menu's shortcuts (menu1, menu2) take
-//   "back+start" (both down, then up) and "clear" (clears it instead of a capture).
+//   "back+start" (both down, then up) and "clear" (clears it instead of a capture). A keyboard input also takes
+//   mouse_left, mouse_right... (larecomp.ini's names: a click, then its release).
 static void push_key(SDL_Scancode sc, SDL_Keymod mod, bool down) {
     SDL_Event e;
     memset(&e, 0, sizeof e);
@@ -609,12 +638,19 @@ static void test_push(uint64_t frame, unsigned long start, unsigned long len, co
         return;
     }
     if (!strcmp(dev, "mouse")) {
-        if (frame != start) return;
+        static const char *const held[] = {"left", "middle", "right", "x1", "x2"};
+        int hb = 0;
+        for (int i = 0; i < 5; i++) if (!strcmp(arg, held[i])) hb = i + 1;
+        if (frame != start && !(hb && frame == start + len)) return;
         float mx, my, dx = 0, dy = 0;
         static float at_x = -1, at_y;  // (the last "@x/y": clicks go there, wherever the real mouse is)
         SDL_GetMouseState(&mx, &my);
         if (at_x >= 0) mx = at_x, my = at_y;
-        if (arg[0] == '@') {
+        if (hb) {
+            e.type = frame == start ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+            e.button.which = TEST_DEVICE, e.button.button = (Uint8)hb, e.button.down = frame == start, e.button.clicks = 1;
+            e.button.x = mx, e.button.y = my;
+        } else if (arg[0] == '@') {
             sscanf(arg + 1, "%f/%f", &at_x, &at_y);
             e.type = SDL_EVENT_MOUSE_MOTION;
             e.motion.which = TEST_DEVICE, e.motion.x = at_x, e.motion.y = at_y, e.motion.xrel = at_x - mx, e.motion.yrel = at_y - my;
@@ -739,7 +775,11 @@ static void host_test_frame(uint64_t frame) {
             if (frame == start + 90 && strcmp(host, "wait")) {
                 SDL_Event e;
                 memset(&e, 0, sizeof e);
-                if (!strcmp(host, "esc") || d == BIND_DEV_KEY) {
+                if (d == BIND_DEV_KEY && !strncmp(host, "mouse_", 6)) {  // (a click, then its release below)
+                    static const char *const mb[] = {"left", "middle", "right", "x1", "x2"};
+                    e.type = SDL_EVENT_MOUSE_BUTTON_DOWN, e.button.down = true;
+                    for (int i = 0; i < 5; i++) if (!strcmp(host + 6, mb[i])) e.button.button = (Uint8)(i + 1);
+                } else if (!strcmp(host, "esc") || d == BIND_DEV_KEY) {
                     e.type = SDL_EVENT_KEY_DOWN;
                     e.key.scancode = !strcmp(host, "esc") ? SDL_SCANCODE_ESCAPE : SDL_GetScancodeFromName(host);
                 } else {
@@ -757,6 +797,8 @@ static void host_test_frame(uint64_t frame) {
                 int h2 = plus ? bind_pad_from_name(plus + 1) : -1;
                 if (plus) *(char *)plus = 0, e.gbutton.button = (Uint8)bind_pad_from_name(host);
                 bind_capture_event(&e);
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+                    e.type = SDL_EVENT_MOUSE_BUTTON_UP, e.button.down = false, LOG("[input] test: release taken %d\n", bind_capture_event(&e));
                 if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {  // (a menu shortcut takes a pair, or a button let go)
                     int h1 = e.gbutton.button;
                     if (h2 >= 0) e.gbutton.button = (Uint8)h2, bind_capture_event(&e);
@@ -831,8 +873,6 @@ void input_frame(uint64_t frame) {
 }
 // (touch_controls.mm, LARECOMP_TOUCH_SHOW_INPUT: the scripted presses drawn on the on-screen controls)
 void input_script_state(uint64_t *buttons, int32_t *lx, int32_t *ly) { *buttons = script_buttons, *lx = script_lx, *ly = script_ly; }
-
-extern bool menu_input_captured(void);  // runtime/ui/menu.mm: overlay menu or name entry up (it has the keys / pad)
 
 // Buttons held right now (keyboard, gamepad, test script), independent of whether the game polls (movies).
 uint64_t input_buttons_now(void) { return (menu_input_captured() ? 0 : key_buttons | pad_buttons | touch_buttons()) | script_buttons; }
