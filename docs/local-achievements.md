@@ -1,6 +1,6 @@
 # Local achievements (development)
 
-This branch adds 77 local achievements for vanilla Link's Awakening.
+This branch adds 88 local achievements for vanilla Link's Awakening.
 The five-shell unlock and the eight activity rules have been smoke-tested in gameplay on macOS/Metal. No account or network service is involved.
 
 ## Behavior
@@ -36,7 +36,7 @@ and a lock badge keeps the hidden story achievement a surprise.
 
 ## Implemented rules
 
-Stable IDs from LA-001 to LA-095 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
+Stable IDs from LA-001 to LA-106 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
 
 - Heart Pieces: 1, 16 and all 32.
 - Maximum hearts: 10 and 20.
@@ -51,6 +51,17 @@ Stable IDs from LA-001 to LA-095 are in `runtime/achievement_rules.inc`. IDs tha
 - Koholint Cartographer (LA-094): every one of the island map's 23 regions visited (the map's own region flags).
 - Teleport Guru (LA-095): all 4 warp pedestals activated. The save keeps one bit per warp point at 0x5578, in
   `WarpPoint.gsheet` order: 0-3 are the pedestals, 4-9 the spots Manbo's Mambo and the rock-covered holes add.
+- Missable (LA-096 to LA-106): each dungeon boss and the Evil Orb beaten without taking damage, all Shadow
+  Nightmare forms without damage, and waking the Wind Fish without dying once.
+
+The no-damage boss rules are earned live, not from the save. Every frame the game thread notes the room Link is in
+(a 15 x 12 cell of his level, the rooms' own grid) and his health. When a boss's defeat flag (the first switch of
+its level actor, the one that opens the boss door; the second is the intro's DemoClear flag) turns on in that
+boss's level while Link has not lost health since he entered his room, the rule is earned. Leaving the room, a
+fall or a game over is a new try. Nothing is earned while the ReAwakening menu is open, in randomizer sessions,
+or from an imported save. A Dream Come True reads the death count (0x5384) with the Wind Fish awake.
+Checked in game: in Moldorm's room the defeat flag earned it while Link was unhurt and not after a hit, and a
+game over counted one death.
 
 Many titles come from the RetroAchievements set for Link's Awakening DX by Spaghety, SporyTike and others
 (https://retroachievements.org/game/5371). Achievements that match one of theirs use its title. The game's

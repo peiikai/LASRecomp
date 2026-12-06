@@ -100,7 +100,7 @@ body, update them too, then fix the header CRC.
 
 | Field | Off | Type | Notes | |
 |---|---|---|---|---|
-| Death count | 0x5384 | u16 | copied to header 0x36 | C |
+| Death count | 0x5384 | u16 | copied to header 0x36; counted when the game-over screen is left | V |
 | Player name | 0x5388 | UTF-16LE, 9 units including the null | | V |
 
 ## PlayerStatus (0x54C0-0x561F)

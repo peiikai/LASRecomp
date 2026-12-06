@@ -15,11 +15,14 @@
 #include <cstring>
 #include <deque>
 #include <initializer_list>
+#include <atomic>
 #include <mutex>
+#include <vector>
 extern "C" {
 #include "../hle.h"
 int game_in_play(void);
 const char *rando_seed_dir(void);
+uint64_t doorjump_player(uint64_t frame);  // runtime/hle/doorjump.c: PlayerCollision component, position at +0x80
 }
 
 static achievements::Tracker tracker;
@@ -29,6 +32,9 @@ static std::deque<std::array<uint8_t, achievements::SaveSize>> reads;
 static std::deque<size_t> pending;
 static double clock_prev, elapsed, next_sample;
 static std::string last_error;
+static std::mutex live_lock;
+static std::vector<size_t> live_met;          // Live rules met on the game thread, recorded on the render thread
+static std::atomic<bool> live_paused{true};   // our menu is open (it holds the save editor), or no play
 static double now_s() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -42,6 +48,49 @@ extern "C" void achievements_save_read(uint64_t addr, int64_t off, int64_t size)
     if (reads.size() == 16) reads.pop_front();
     reads.push_back(save);
 }
+// Live rules (boss fights without damage), on the game thread every frame: the room Link is in (a 15 x 12 cell of his
+// level, as the rooms' own grid) and his health. A boss's defeat flag turning on while he is in the boss's level and
+// unhurt since he came into the room he stands in earns it. A load, a reset or our menu starts over without earning.
+static struct { char level[32]; int c, r, hp; bool clean, flags_ready; std::vector<uint8_t> prev; } live;
+extern "C" void achievements_live_tick(uint64_t frame) {
+    const auto &rules = achievements::catalog();
+    if (live_paused.load() || !game_in_play() || rando_seed_dir()) { live.level[0] = 0, live.flags_ready = false; return; }
+    const uint8_t *save = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+    uint64_t ps = LD64(GA(PLAYER_STATUS_PTR));
+    const char *lv = ps ? (const char *)(uintptr_t)ps : "";
+    uint64_t pc = doorjump_player(frame);
+    int hp = (int16_t)(save[0x5544] | save[0x5545] << 8);
+    if (pc) {
+        const float *pos = (const float *)(uintptr_t)(pc + 0x80);
+        int c = (int)floorf(pos[0] / 15.0f), r = (int)floorf(pos[2] / 12.0f);
+        if (strncmp(live.level, lv, sizeof live.level - 1) || c != live.c || r != live.r) {
+            strlcpy(live.level, lv, sizeof live.level);
+            live.c = c, live.r = r, live.clean = true;
+            if (getenv("LARECOMP_ACH_LIVE_LOG")) LOG("[achievements] live: f%llu %s cell %d,%d hp %d\n", (unsigned long long)frame, lv, c, r, hp);
+        } else if (hp < live.hp) {
+            live.clean = false;
+            if (getenv("LARECOMP_ACH_LIVE_LOG")) LOG("[achievements] live: f%llu hurt (hp %d -> %d)\n", (unsigned long long)frame, live.hp, hp);
+        }
+        live.hp = hp;
+    }
+    if (getenv("LARECOMP_ACH_LIVE_LOG")) {  // (test: the file's death count, 0x5384)
+        static int deaths = -1;
+        int d = save[0x5384] | save[0x5385] << 8;
+        if (d != deaths) LOG("[achievements] live: f%llu deaths %d\n", (unsigned long long)frame, d), deaths = d;
+    }
+    live.prev.resize(rules.size());
+    for (size_t i = 0; i < rules.size(); ++i) {
+        if (rules[i].mode != achievements::Rule::Live) continue;
+        uint8_t on = (save[rules[i].offset] & rules[i].mask) != 0;
+        if (live.flags_ready && on && !live.prev[i] && pc && live.clean && rules[i].level && !strcmp(lv, rules[i].level)) {
+            std::lock_guard<std::mutex> lock(live_lock);
+            live_met.push_back(i);
+        }
+        live.prev[i] = on;
+    }
+    live.flags_ready = true;
+}
+
 RT_ON_RESET(achievements_reset) {
     tracker.hold_import(false);  // (a load follows: the import may run)
     tracker.baseline(); pending.clear(); elapsed = clock_prev = next_sample = 0;
@@ -65,6 +114,7 @@ extern "C" bool achievements_overlay_wanted(bool menu_open, bool kbd) {
     double now = now_s(), dt = clock_prev ? now - clock_prev : 0;
     clock_prev = now;
     // The first set describes the vanilla game's collection totals.
+    live_paused = menu_open || !game_in_play() || rando_seed_dir();
     if (rando_seed_dir()) {
         tracker.baseline(); pending.clear(); elapsed = 0;
         return false;
@@ -103,6 +153,16 @@ extern "C" bool achievements_overlay_wanted(bool menu_open, bool kbd) {
             pending.push_back(id);
             LOG("[achievements] unlocked %s\n", achievements::catalog()[id].id);
         }
+        std::vector<size_t> met;
+        {
+            std::lock_guard<std::mutex> lock(live_lock);
+            met.swap(live_met);
+        }
+        for (size_t id : met)
+            if (tracker.award(id)) {
+                pending.push_back(id);
+                LOG("[achievements] unlocked %s\n", achievements::catalog()[id].id);
+            }
         if (tracker.error() != last_error) {
             last_error = tracker.error();
             if (!last_error.empty()) LOG("[achievements] %s\n", last_error.c_str());
@@ -294,8 +354,8 @@ extern "C" void achievements_clear_all(void) {
     else LOG("[achievements] reset failed: %s\n", tracker.error().c_str());
 }
 
-// The page: tabs at the top (Recent, then the categories Story / Collection / Challenge / Misc; L / R or Q / E switch
-// them), the share unlocked, then one card per achievement. Recent lists the earned ones, newest first. Every card takes the controller's cursor, so Up / Down walk the list and the page scrolls with it.
+// The page: tabs at the top (Recent, then the categories Story / Collection / Challenge / Misc / Missable; L / R or
+// Q / E switch them), the share unlocked, then one card per achievement. Recent lists the earned ones, newest first. Every card takes the controller's cursor, so Up / Down walk the list and the page scrolls with it.
 extern "C" void achievements_menu_draw(void) {
     open_history();
     const auto &rules = achievements::catalog();
@@ -305,7 +365,7 @@ extern "C" void achievements_menu_draw(void) {
     for (size_t i = 0; i < rules.size(); ++i) earned += tracker.unlocked(i);
 
     constexpr int N_FILTERS = 1 + (int)achievements::Section::Count;  // (Recent, then the categories)
-    static const char *names[] = {LN("Recent"), LN("Story"), LN("Collection"), LN("Challenge"), LN("Misc")};
+    static const char *names[] = {LN("Recent"), LN("Story"), LN("Collection"), LN("Challenge"), LN("Misc"), LN("Missable")};
     static_assert(sizeof names / sizeof *names == N_FILTERS, "a name for every tab");
     static int filter = 0;
     static int drawn_frame = -10;

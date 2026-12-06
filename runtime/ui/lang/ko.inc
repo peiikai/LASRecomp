@@ -611,6 +611,7 @@
 {"Collection", "컬렉션"},
 {"Challenge", "도전"},
 {"Misc", "기타"},
+{"Missable", "놓칠 수 있음"},
 {"This clears all achievements.\nThe next save you load counts its progress again.", "모든 업적이 지워집니다.\n다음에 불러오는 저장 데이터의 진행 상황이 다시 반영됩니다."},
 {"Position", "위치"},
 {"Which corner the frame rate sits in.", "프레임 레이트를 표시할 구석입니다."},

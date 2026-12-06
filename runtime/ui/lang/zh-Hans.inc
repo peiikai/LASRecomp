@@ -611,6 +611,7 @@
 {"Collection", "收集"},
 {"Challenge", "挑战"},
 {"Misc", "其他"},
+{"Missable", "可错过"},
 {"This clears all achievements.\nThe next save you load counts its progress again.", "这将清除所有成就。\n下次载入的存档会重新计算其进度。"},
 {"Position", "位置"},
 {"Which corner the frame rate sits in.", "帧率显示在哪个角落。"},

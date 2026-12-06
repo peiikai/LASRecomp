@@ -611,6 +611,7 @@
 {"Collection", "Collectie"},
 {"Challenge", "Uitdaging"},
 {"Misc", "Overig"},
+{"Missable", "Te missen"},
 {"This clears all achievements.\nThe next save you load counts its progress again.", "Dit wist alle prestaties.\nDe volgende save die je laadt telt zijn voortgang opnieuw."},
 {"Position", "Positie"},
 {"Which corner the frame rate sits in.", "In welke hoek de framerate staat."},

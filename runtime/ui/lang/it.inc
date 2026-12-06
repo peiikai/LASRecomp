@@ -611,6 +611,7 @@
 {"Collection", "Collezione"},
 {"Challenge", "Sfida"},
 {"Misc", "Varie"},
+{"Missable", "Perdibili"},
 {"This clears all achievements.\nThe next save you load counts its progress again.", "Cancella tutti gli obiettivi.\nIl prossimo salvataggio caricato conterà di nuovo i suoi progressi."},
 {"Position", "Posizione"},
 {"Which corner the frame rate sits in.", "In quale angolo sta il frame rate."},

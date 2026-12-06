@@ -10,18 +10,23 @@ constexpr size_t SaveSize = 0x5ee0;
 enum class Badge { Heart, Shell, Figurine, Music, Sword, Shield, Trade, Upgrade, Bottle,
                    Dungeon, Fish, Prize, Rapids, Moon, Hidden };
 // The list's categories, in order (the menu's tabs)
-enum class Section { Story, Collection, Challenge, Misc, Count };
+enum class Section { Story, Collection, Challenge, Misc, Missable, Count };
 struct Rule {
     const char *id, *title, *description;
     unsigned offset, bytes;
     uint64_t mask;
     unsigned target;
-    enum Mode { Count, Bits, Equal, Hearts, AtLeast, Dungeons } mode;
+    // Live: earned during play only (achievements_live_tick), the save shows nothing; Deathless: the flag set with no
+    // death on this file
+    enum Mode { Count, Bits, Equal, Hearts, AtLeast, Dungeons, Live, Deathless } mode;
     Badge badge;
     Section section;
     // Bits only: also met when all of alt_mask is set at alt_offset (for a flag the game clears later)
     unsigned alt_offset = 0;
     uint64_t alt_mask = 0;
+    // Live only: the level the fight is in; its flag (offset / mask) turning on with Link unhurt since entering his
+    // room earns it
+    const char *level = nullptr;
 };
 const std::vector<Rule> &catalog();
 unsigned progress(const Rule &rule, const uint8_t *save);
@@ -31,6 +36,7 @@ public:
     void baseline();
     std::vector<size_t> sample(const uint8_t *save, size_t size);
     bool unlocked(size_t index) const;
+    bool award(size_t index);  // a Live rule met during play: recorded unless already earned
     std::vector<size_t> recent() const { return {order_.rbegin(), order_.rend()}; }  // earned, newest first
     bool reset();  // forget every unlock; the next save opened is imported again
     bool imported() const { return imported_; }

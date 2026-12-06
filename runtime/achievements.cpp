@@ -14,6 +14,9 @@ unsigned progress(const Rule &r, const uint8_t *save) {
     if (r.mode == Rule::Hearts)
         return 3 + __builtin_popcountll(read_le(save + 0x5558, 2) & 0x1ff) +
                    __builtin_popcountll(read_le(save + 0x5550, 8) & 0xffffffffULL) / 4;
+    if (r.mode == Rule::Live) return 0;
+    if (r.mode == Rule::Deathless)
+        return (read_le(save + r.offset, r.bytes) & r.mask) == r.mask && !read_le(save + 0x5384, 2) ? 1 : 0;
     if (r.mode == Rule::Dungeons) {  // dungeons 1-8 (records 0, 2, ... 14) and the Color Dungeon (18) with all of r.mask
         unsigned n = 0;
         for (unsigned rec : {0, 2, 4, 6, 8, 10, 12, 14, 18}) n += (save[0xe0 + 0x10 * rec + 1] & r.mask) == r.mask;
@@ -27,7 +30,8 @@ unsigned progress(const Rule &r, const uint8_t *save) {
     return __builtin_popcountll(value);
 }
 static bool satisfied(const Rule &r, const uint8_t *s) {
-    return progress(r, s) >= ((r.mode == Rule::Equal || r.mode == Rule::Bits) ? 1 : r.target);
+    if (r.mode == Rule::Live) return false;
+    return progress(r, s) >= ((r.mode == Rule::Equal || r.mode == Rule::Bits || r.mode == Rule::Deathless) ? 1 : r.target);
 }
 const std::vector<Rule> &catalog() {
     static const std::vector<Rule> rules = {
@@ -92,6 +96,10 @@ bool Tracker::reset() {
     return true;
 }
 bool Tracker::unlocked(size_t i) const { return i < earned_.size() && earned_[i]; }
+bool Tracker::award(size_t i) {
+    if (!writable_ || i >= earned_.size() || earned_[i]) return false;
+    return record(i);
+}
 bool Tracker::record(size_t i) {
     FILE *f = fopen(path_.c_str(), "ab");
     if (!f) { error_ = "Cannot save achievement unlock"; return false; }

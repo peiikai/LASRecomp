@@ -79,3 +79,16 @@
     {"LA-093", "The Great Dungeon Collector", "Find every Map, Compass and Stone Beak in all 9 dungeons", 0x0, 1, 0x7ULL, 9, Rule::Dungeons, Badge::Dungeon, Section::Collection},
     {"LA-094", "Koholint Cartographer", "Visit every region of the island map", 0x5e40, 4, 0x7fffffULL, 23, Rule::Count, Badge::Moon, Section::Collection},  // UI_FieldMapTraverse_* (1024-1046, UiFieldMapMask)
     {"LA-095", "Teleport Guru", "Activate all 4 warp pedestals", 0x5578, 2, 0xfULL, 4, Rule::Count, Badge::Rapids, Section::Collection},  // warp points found (WarpPoint.gsheet index bits; 0-3 are the pedestals)
+    // Live (Missable): the boss's own defeat flag (its first level switch) turning on with Link unhurt since he entered
+    // the room. The second switch is the intro's DemoClear flag.
+    {"LA-096", "Moldorm Mutilator", "Defeat Moldorm without taking damage", 0x5e20, 1, 0x2ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv01TailCave"},  // DoorOpen_Btl_L01_04G_Boss (769)
+    {"LA-097", "Genie Grappler", "Defeat the Genie without taking damage", 0x5e23, 1, 0x80ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv02BottleGrotto"},  // GetHeart_L02_4G (799)
+    {"LA-098", "Slime Slasher", "Defeat Slime Eye without taking damage", 0x5e27, 1, 0x10ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv03KeyCavern"},  // DestroyBtl_L03_07G_Boss (828)
+    {"LA-099", "Angler Annihilator", "Defeat the Angler Fish without taking damage", 0x5e29, 1, 0x4ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv04AnglersTunnel"},  // DoorOpen_Boss_L04_04AL (842)
+    {"LA-100", "Eel Eradicator", "Defeat the Slime Eel without taking damage", 0x5e2f, 1, 0x80ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv05CatfishsMaw"},  // DoorOpen_Boss_L05_02D (895)
+    {"LA-101", "Facade Fighter", "Defeat Facade without taking damage", 0x5e31, 1, 0x8ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv06FaceShrine"},  // DoorOpen_L06_4E (907)
+    {"LA-102", "Eagle Eraser", "Defeat the Evil Eagle without taking damage", 0x5e36, 1, 0x20ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv07EagleTower"},  // DestroyBtl_L07_02HU_Boss (949)
+    {"LA-103", "Hot Head Hustler", "Defeat Hot Head without taking damage", 0x5e3b, 1, 0x8ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv08TurtleRock"},  // DoorOpen_Boss_L08_02D (987)
+    {"LA-104", "Orb Obliterator", "Defeat the Evil Orb without taking damage", 0x5e3f, 1, 0x40ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv10ClothesDungeon"},  // DoorOpen_Boss_L10_04B (1022)
+    {"LA-105", "Shadow Slayer", "Defeat every form of the Shadow Nightmares without taking damage", 0x5dde, 1, 0x1ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv09WindFishsEgg"},  // ShadowClear (240)
+    {"LA-106", "A Dream Come True", "Wake the Wind Fish without dying once", 0x5dde, 1, 0x1ULL, 1, Rule::Deathless, Badge::Moon, Section::Missable},  // ShadowClear (240) with the death count (0x5384) at 0

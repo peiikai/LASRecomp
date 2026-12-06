@@ -20,7 +20,7 @@ int main(int argc,char **argv) {
     assert(argc==2); std::string path=argv[1];
     std::set<std::string> ids;
     for(const auto &r:catalog()) { assert(ids.insert(r.id).second); assert(r.bytes<=8); assert(r.offset+r.bytes<=SaveSize); }
-    assert(catalog().size()==77);
+    assert(catalog().size()==88);
     Tracker tr; assert(tr.open(path)); Save s=fresh();
     assert(tr.sample(s.data(),s.size()).empty());
     const uint64_t shells20=(1ULL<<20)-1, shells40=(1ULL<<40)-1;
@@ -71,10 +71,11 @@ int main(int argc,char **argv) {
         Tracker single; assert(single.open(path+"-rule-"+std::to_string(i)));
         Save probe=fresh(); single.sample(probe.data(),probe.size());
         uint64_t value=0;
+        if(r.mode==Rule::Live) { assert(r.level); continue; }  // (earned during play: achievements_live_tick)
         if(r.mode==Rule::Hearts) { put(probe,0x5558,0x1ff,2);put(probe,0x5550,0xffffffff); }
         else if(r.mode==Rule::Dungeons) { for(unsigned rec:{0,2,4,6,8,10,12,14,18}) probe[0xe0+0x10*rec+1]=(uint8_t)r.mask; }
         else {
-            if(r.mode==Rule::Bits)value=r.mask;
+            if(r.mode==Rule::Bits||r.mode==Rule::Deathless)value=r.mask;
             else if(r.mode==Rule::Equal||r.mode==Rule::AtLeast)value=r.target;
             else { unsigned left=r.target;for(unsigned b=0;b<64 && left;++b)if(r.mask&(1ULL<<b)){value|=1ULL<<b;--left;}assert(left==0); }
             put(probe,r.offset,value,r.bytes);
@@ -100,6 +101,16 @@ int main(int argc,char **argv) {
         assert(!strcmp(catalog()[r.back()].id,"LA-092"));
         Tracker back; assert(back.open(path+"-kinds")); assert(back.recent()==r);
         assert(back.reset() && back.recent().empty());
+        // Live rules: never from the save (not even on import), only award(); once.
+        Tracker live; assert(live.open(path+"-live"));
+        Save z=fresh(); z[0x5e20]|=0x02;  // DoorOpen_Btl_L01_04G_Boss (769) already set
+        assert(live.sample(z.data(),z.size()).empty() && !live.unlocked(idx("LA-096")));
+        assert(live.award(idx("LA-096")) && live.unlocked(idx("LA-096")) && !live.award(idx("LA-096")));
+        assert(live.recent()[0]==idx("LA-096"));
+        // A Dream Come True: the Wind Fish awake with no death on the file
+        Save dz=fresh(); put(dz,0x5384,1,2); dz[0x5dde]|=1;
+        assert(!progress(catalog()[idx("LA-106")],dz.data()) && progress(catalog()[idx("LA-080")],dz.data()));
+        put(dz,0x5384,0,2); assert(progress(catalog()[idx("LA-106")],dz.data()));
     }
     // Either fishing flag awards First Catch. The adjacent Rapids flag is a separate rule.
     Tracker activities; assert(activities.open(path + "-activities"));

@@ -611,6 +611,7 @@
 {"Collection", "Коллекция"},
 {"Challenge", "Испытание"},
 {"Misc", "Разное"},
+{"Missable", "Упускаемые"},
 {"This clears all achievements.\nThe next save you load counts its progress again.", "Все достижения будут удалены.\nПрогресс следующего загруженного сохранения будет учтён заново."},
 {"Position", "Положение"},
 {"Which corner the frame rate sits in.", "В каком углу показывается частота кадров."},

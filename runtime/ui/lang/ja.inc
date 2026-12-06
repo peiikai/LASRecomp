@@ -611,6 +611,7 @@
 {"Collection", "コレクション"},
 {"Challenge", "チャレンジ"},
 {"Misc", "その他"},
+{"Missable", "取り逃し注意"},
 {"This clears all achievements.\nThe next save you load counts its progress again.", "すべての実績を消去します。\n次に読み込んだセーブデータの進行状況が再び反映されます。"},
 {"Position", "位置"},
 {"Which corner the frame rate sits in.", "フレームレートを表示する隅。"},
