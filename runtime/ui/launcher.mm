@@ -3078,9 +3078,6 @@ extern "C" void launcher_run(const char *root) {
                 if (g_aspect_test) ImGui::OpenPopup("##aspect"), g_aspect_test = false;
                 menu_style_begin(ImGui::GetIO().DisplaySize.y / 1080.0f), plastic_widgets(true);
                 if (aspect_prompt(s)) play = true;
-                {   // the one-time crash reports question (builds with them: runtime/crashreport.h), when nothing else is asked
-                    if (!play) crash_consent_popup(s, g_font_menu);
-                }
                 plastic_widgets(false), menu_style_end();
                 ImGui::SetCursorPosX(x0);
                 if (g_refocus == SETTINGS) ImGui::SetKeyboardFocusHere(), g_refocus = MAIN;  // (back from Settings: it
@@ -3507,6 +3504,9 @@ extern "C" void launcher_run(const char *root) {
                 data_folder_popup(s);
                 notice_popup(s);
                 update_dialog(s);
+                // the one-time crash reports question (builds with them: runtime/crashreport.h), on whichever page
+                // comes first - before the game files setup too, so a crash there can be reported (user 2026-12-06)
+                if (!play) crash_consent_popup(s, g_font_menu);
                 plastic_widgets(false), menu_style_end();
             }
             ImGui::End();
