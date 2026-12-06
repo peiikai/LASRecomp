@@ -77,3 +77,4 @@
     {"LA-091", "Now You Know the Truth", "Read the mural in the Southern Face Shrine", 0x5de5, 1, 0x1ULL, 1, Rule::Bits, Badge::Moon, Section::Story},  // SlateEventClear (296)
     {"LA-092", "Rupee Hoarder", "Hold 9999 Rupees at once", 0x5540, 4, 0xffffffffULL, 9999, Rule::AtLeast, Badge::Prize, Section::Misc},
     {"LA-093", "The Great Dungeon Collector", "Find every Map, Compass and Stone Beak in all 9 dungeons", 0x0, 1, 0x7ULL, 9, Rule::Dungeons, Badge::Dungeon, Section::Collection},
+    {"LA-094", "Koholint Cartographer", "Visit every region of the island map", 0x5e40, 4, 0x7fffffULL, 23, Rule::Count, Badge::Moon, Section::Collection},  // UI_FieldMapTraverse_* (1024-1046, UiFieldMapMask)
