@@ -2205,6 +2205,8 @@
 {"Interface", "Интерфейс"},
 {"Notifications", "Уведомления"},
 {"Choose which notifications are shown.", "Выберите, какие уведомления показывать."},
+{"Enable Discord Rich Presence", "Включить Discord Rich Presence"},
+{"Shows on Discord that you're playing ReAwakening.", "Показывает в Discord, что вы играете в ReAwakening."},
 {"Some", "Некоторые"},
 {"Select All", "Выбрать все"},
 {"Turns every notification on.", "Включает все уведомления."},

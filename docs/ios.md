@@ -110,21 +110,28 @@ What is still open or worth knowing. Fixed items are in git history.
   gives a foreground app ~2 GB with `increased-memory-limit`, ~1.4 GB without; a 6 GB one ~3 GB. The game asks
   `SetHeapSize` for `GetInfo(6)` minus 64 MB (3220 MB) and plays the same down to 1856 MB (1792 MB heap), with the
   same footprint at every size (2.39 GB median at 3220, 2048, 1920 and 1856). So a smaller heap only helps placing the
-  window. The footprint is the textures twice (the game's copies in guest memory and ours as `MTLTexture`, ~465 MB in
-  the overworld), render targets at the output size, shader caches and the game's own data. The biggest saving is
-  releasing the guest copy of each texture once it is on the GPU; then rendering at the screen's own size on small
-  devices.
+  window. The footprint is the textures twice (the game's copies in guest memory and ours as `MTLTexture`), render
+  targets at the output size, shader caches and the game's own data. Measured on macOS at 720p in the overworld
+  (Mabe, Goponga Swamp, Face Shrine area, Animal Village): 294-361 `MTLTexture`s, 172-193 MB. Of that, 40-60 MB are
+  the game's BC textures (190-260 of them) and 124 MB are render targets. Render targets are ~34 MB fixed (shadow map
+  etc.) plus ~203 MB x render scale^2 of 1080p: 124 MB at 720p, 237 MB at 1080p, 851 MB at 4K. An iPhone 13 mini at
+  1559x720 matches: 53 MB of BC, 149 MB of render targets. Leaving an area frees its textures; nothing builds up.
+  (The `tex` figure of the `[metal]` line includes the render targets.) The biggest saving is releasing the guest
+  copy of each texture once it is on the GPU; then a lower output resolution on small devices. Dynamic keeps the
+  render targets allocated at the Match display size (top of
+  [runtime/nvn/output_scale.c](../runtime/nvn/output_scale.c)), so only a fixed scale (.75x / .50x) lowers that
+  memory.
 - **Textures without BC, and the two copies of every texture, are one problem.** Metal has BC on every Apple9 GPU
   (A17 Pro, M3) and newer, on some Apple7 / Apple8 ones (`supportsBCTextureCompression` says which) and on none
   before. Which A14-A16 and M1 / M2 devices have it is not measured; nobody has confirmed an M1 iPad yet.
   - The game's textures (every BNTX, all mips): 16 824 BC textures, 3.66 GB. BC5 1.6 GB (4275, 3969 of them snorm
     normal maps), BC4 1.17 GB (7843 masks), BC1 0.8 GB (3946), BC3 82 MB, BC7 8.5 MB. No texture has an ASTC twin.
-    An overworld scene holds ~350 textures; the game loads per area and frees on leaving, and the CPU never writes a
-    BC texture after loading it (only texpatch does, re-encoding to BC before upload).
+    An overworld scene holds ~350 textures, 190-260 of them BC; the game loads per area and frees on leaving, and the
+    CPU never writes a BC texture after loading it (only texpatch does, re-encoding to BC before upload).
   - Branch `ios-bc-decode` (not merged) decodes BC to RGBA8 at upload (`runtime/nvn/bcdec.c`, within 1 of the Apple
-    GPU's decoder). Correct, but RGBA8 is ~6x the game's mix: the `MTLTexture` half goes from ~465 MB to ~2.8 GB on a
-    phone with ~2 GB for the app. The Android port's BC4 -> R8 and BC5 -> RG8 snorm are 2-4x smaller and worth
-    taking regardless.
+    GPU's decoder). Correct; RGBA8 is ~6x the game's mix, which takes the overworld's 40-60 MB of BC to 220-340 MB.
+    With the Android port's BC4 -> R8 and BC5 -> RG8 snorm it is 115-190 MB (iPhone 13 mini: 53 MB -> 162 MB), which
+    fits. The render targets don't change, and the guest copy stays the large second copy.
   - Measured alternatives: BC1 -> ASTC 4x4 by bit rearrangement, exact to +-1, for 97% of BC1 textures (2x size);
     BC4 8-step blocks likewise (42% of BC4 textures); astcenc 4x4 -medium: BC1 69.7 dB, BC3 71 dB, BC4 69.6 dB,
     BC5 59 dB / max 8 (normals are the weak point), 70 Mtexel/s per M-series core; BC5 snorm has no ASTC LDR form

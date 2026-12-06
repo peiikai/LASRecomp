@@ -20,6 +20,7 @@
 #include "hle.h"
 #include "kernel.h"
 #include "rando.h"
+#include "discord.h"
 #include "update.h"
 
 const char *g_romfs_dir;
@@ -225,6 +226,8 @@ static void boot(const char *root) {
     loader_load(exefs);
     rando_boot();  // the chosen seed's data patches go into the freshly loaded module
     { extern void settings_load(void); settings_load(); }
+    discord_poke();  // (Discord Rich Presence: --play skips the start screen)
+    discord_set_scene(rando_seed_dir() ? DISCORD_RANDO : DISCORD_VANILLA);
     kernel_init();
     dispatch_init();
 

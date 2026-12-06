@@ -17,6 +17,7 @@
 extern "C" {
 #include "../settings.h"
 #include "../crashreport.h"
+#include "../discord.h"
 extern "C" const char *crash_report_text(void);  // menu.mm: what a report holds
 }
 
@@ -346,11 +347,22 @@ void interface_draw(float scale) {
     if (open || in_right || opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = true;
     if (focus_right < 0) focus_right = 0, opt_focus_item();
     if (open && !(ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left))) focus_right = 1;
+    bool other_rows = false;  // (rows besides Notifications: each shows its own description on the right)
+#if !defined(__ANDROID__) && !PLAT_IOS
+    // Discord Rich Presence (runtime/discord.c; user 2026-12-06, like Dusklight's): off clears it at once
+    if (opt_toggle("Enable Discord Rich Presence", &g_settings.discord_presence, true,
+                   "Shows on Discord that you're playing ReAwakening."))
+        settings_save(), discord_poke();
+    if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false;
+    other_rows = true;
+#endif
     if (crashreport_available()) {  // (builds with crash reports only: runtime/crashreport.h)
         bool on = g_settings.crash_reports > 0;
         if (opt_toggle("Crash reporting", &on, false, crash_report_text())) crashreport_set(on);
         if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false;
-    } else show_kinds = true;  // (Notifications the only row: as before)
+        other_rows = true;
+    }
+    if (!other_rows) show_kinds = true;  // (Notifications the only row: as before)
     if (!show_kinds && !in_right) {
         opt_split();
         opt_desc_text();
