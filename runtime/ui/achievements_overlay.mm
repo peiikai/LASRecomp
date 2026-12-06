@@ -291,7 +291,7 @@ extern "C" void achievements_clear_all(void) {
     else LOG("[achievements] reset failed: %s\n", tracker.error().c_str());
 }
 
-// The page: filter tabs at the top (All / Unlocked / Locked; L / R or Q / E switch them), the total, then one card per
+// The page: category tabs at the top (Story / Collection / Challenge / Misc; L / R or Q / E switch them), the total, then one card per
 // achievement. Every card takes the controller's cursor, so Up / Down walk the list and the page scrolls with it.
 extern "C" void achievements_menu_draw(void) {
     open_history();
@@ -301,9 +301,10 @@ extern "C" void achievements_menu_draw(void) {
     unsigned total = (unsigned)rules.size(), earned = 0;
     for (size_t i = 0; i < rules.size(); ++i) earned += tracker.unlocked(i);
 
-    enum { All, Unlocked, Locked, N_FILTERS };
-    static const char *names[N_FILTERS] = {LN("All"), LN("Unlocked"), LN("Locked")};
-    static int filter = All;
+    constexpr int N_FILTERS = (int)achievements::Section::Count;
+    static const char *names[] = {LN("Story"), LN("Collection"), LN("Challenge"), LN("Misc")};
+    static_assert(sizeof names / sizeof *names == N_FILTERS, "a name for every category");
+    static int filter = 0;
     static int drawn_frame = -10;
     bool opened = ImGui::GetFrameCount() - drawn_frame > 1;  // (the page just came up: the cursor onto the tabs)
     drawn_frame = ImGui::GetFrameCount();
@@ -363,14 +364,12 @@ extern "C" void achievements_menu_draw(void) {
 
     if (previous_filter != filter) ImGui::SetNextWindowScroll(ImVec2(0, 0));
     if (ImGui::BeginChild("##achievement_list", ImVec2(0, 0), ImGuiChildFlags_NavFlattened)) {
-        bool any = false;
         float w = ImGui::GetContentRegionAvail().x, cpad = 14 * scale, badge = 2.2f * fs;
         float tx = cpad + badge + 14 * scale, text_w = w - tx - cpad - 8 * scale, dfs = fs * .8f;
         ImDrawList *ldl = ImGui::GetWindowDrawList();
         for (size_t i = 0; i < rules.size(); ++i) {
+            if ((int)rules[i].section != filter) continue;
             bool unlocked = tracker.unlocked(i);
-            if ((filter == Unlocked && !unlocked) || (filter == Locked && unlocked)) continue;
-            any = true;
             const auto &rule = rules[i];
             bool hidden = !unlocked && !strcmp(rule.id, "LA-080");
             Badge b = hidden ? Badge::Hidden : rule.badge;
@@ -413,7 +412,6 @@ extern "C" void achievements_menu_draw(void) {
             if (*count) ldl->AddText(ImGui::GetFont(), dfs, ImVec2(p.x + tx, y + dfs * .2f), dim, count);
             ImGui::Dummy(ImVec2(0, 2 * scale));
         }
-        if (!any) ImGui::TextUnformatted(filter == Unlocked ? L("No achievements unlocked yet.") : L("All achievements unlocked."));
     }
     ImGui::EndChild();
 }

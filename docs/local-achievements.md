@@ -46,8 +46,9 @@ Stable IDs LA-001 through LA-080 are in `runtime/achievement_rules.inc`:
 - Four trading-item acquisitions (current item, not proof of completing a particular quest event).
 - Three capacity upgrades and owning 1, 2 and 3 bottles.
 
-Open **Achievements** from the ReAwakening menu to see the total unlocked. Tabs at the top (All, Unlocked, Locked; L / R
-or Q / E switch them) filter the list. Each achievement is a card the controller cursor can move through.
+Open **Achievements** from the ReAwakening menu to see the total unlocked. Tabs at the top (Story, Collection, Challenge,
+Misc; L / R or Q / E switch them) pick the category. Each rule's category is the last field of its row. Each
+achievement is a card the controller cursor can move through.
 When a vanilla save is loaded, collection goals show current progress in that save. The final story achievement
 stays hidden until earned. Randomizer sessions
 are excluded because collection totals and acquisition semantics can differ. This is not a competitive or anti-cheat system.

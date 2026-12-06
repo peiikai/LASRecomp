@@ -9,6 +9,8 @@ namespace achievements {
 constexpr size_t SaveSize = 0x5ee0;
 enum class Badge { Heart, Shell, Figurine, Music, Sword, Shield, Trade, Upgrade, Bottle,
                    Dungeon, Fish, Prize, Rapids, Moon, Hidden };
+// The list's categories, in order (the menu's tabs)
+enum class Section { Story, Collection, Challenge, Misc, Count };
 struct Rule {
     const char *id, *title, *description;
     unsigned offset, bytes;
@@ -16,6 +18,7 @@ struct Rule {
     unsigned target;
     enum Mode { Count, Bits, Equal, Hearts } mode;
     Badge badge;
+    Section section;
 };
 const std::vector<Rule> &catalog();
 unsigned progress(const Rule &rule, const uint8_t *save);
