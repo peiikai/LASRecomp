@@ -21,6 +21,7 @@
 #include "osk.h"
 #include "pad_nav.h"
 #include "plastic.h"
+#include "notice.h"
 #include "mobile/touch_ui.h"
 #ifdef __APPLE__
 #include "imgui_impl_metal.h"
@@ -1518,16 +1519,16 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
     if (prelaunch) tabs[ntabs++] = {LN("System"), -1, true};
     static const char *names[] = {LN("Video"), LN("Audio"), LN("Save Editor"), LN("Randomizer"), LN("Warp"),
                                   LN("Cheats"), LN("Gameplay"), LN("Cosmetics"), PLAT_TOUCH ? LN("Controller") : LN("Controls"), LN("Quit"),
-                                  LN("Touch"), LN("General")};
+                                  LN("Touch"), LN("General"), LN("Interface")};
     // General, Controls, Video, Audio, Gameplay (ids stay: test hooks; General leads, after the start screen's System -
     // user 2026-11-11). Warp, Save Editor and Quit are the in-game menu bar's own entries (only usable in a save - user
     // 2026-11-03); the Randomizer is the bar's entry in game and its own row on the start screen (user 2026-11-09);
     // Cosmetics and Cheats are the bar's entries too, and not on the start screen (user 2026-11-11). Touch screens:
-    // Touch after General
+    // Touch after General. Interface after Gameplay (user 2026-12-06)
 #if PLAT_TOUCH
-    static const int order[] = {11, 10, 8, 0, 1, 6};
+    static const int order[] = {11, 10, 8, 0, 1, 6, 12};
 #else
-    static const int order[] = {11, 8, 0, 1, 6};
+    static const int order[] = {11, 8, 0, 1, 6, 12};
 #endif
     int keep_tab = g_tab;  // (one page alone: the Settings window's tab stays as it was)
     if (only != -1000) tabs[ntabs++] = {names[only], only, true}, g_tab = only;
@@ -1713,6 +1714,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
         case 5: cheats_draw(scale); break;
         case 6: difficulty_draw(scale); break;
         case 11: general_draw(scale); break;
+        case 12: interface_draw(scale); break;
         case 7: tab_cosmetics(); break;
         case 8: controls_tab_draw(scale); break;
 #if PLAT_TOUCH
@@ -2095,10 +2097,10 @@ static void perf_overlay(float scale) {
 }
 
 // Whether menu_render draws anything: the menu, the keyboard, an overlay (FPS, inventory, tracker, chaos, race, a
-// pickup card, the d-pad cross, the touch controls).
+// pickup card, the d-pad cross, the touch controls, a device pop-up).
 static bool render_needed(bool open, bool kbd, bool inv, bool trk, bool trkd, bool chaos, bool race, bool flyin, bool dpad,
-                          bool touch) {
-    return open || kbd || g_settings.show_fps || inv || trk || trkd || chaos || race || flyin || dpad || touch;
+                          bool touch, bool pops) {
+    return open || kbd || g_settings.show_fps || inv || trk || trkd || chaos || race || flyin || dpad || touch || pops;
 }
 
 #ifdef __APPLE__
@@ -2118,6 +2120,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool race = race_overlay_wanted();  // (run timer, race seed hash: race_overlay.mm)
     bool flyin = pickup_flyin_wanted() && !open;  // (a silent pickup's card)
     bool dpad = !open && dpad_overlay_wanted();
+    notice_poll();  // (controllers that came or went: notice.mm)
+    bool pops = notice_wanted(open || kbd);  // (they wait under the menu)
 #ifdef __APPLE__
     plastic_perf_note(cb, open);  // (LARECOMP_UI_PERF test only)
 #else
@@ -2128,7 +2132,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     // (the stick / D-pad takes the thumb on the Movement row's preview only: on the others the panel may sit over it)
     touch_preview_play(PLAT_TOUCH && open && preview_active() && g_tab == 10 && g_settings.touch_mode != 2 &&
                        !strcmp(preview_label(), "Movement"));
-    if (!render_needed(open, kbd, inv, trk, trkd, chaos, race, flyin, dpad, touch)) {
+    if (!render_needed(open, kbd, inv, trk, trkd, chaos, race, flyin, dpad, touch, pops)) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         g_ov_same = 0;  // (shown again: built afresh first)
         return;
@@ -2157,7 +2161,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         // (only the FPS counter, the run timer and the d-pad cross; input only reaches ImGui while the menu or the name
         // entry is up)
         // (not the advanced overlay: it changes every frame)
-        if (!open && !kbd && !inv && !trk && !trkd && !chaos && !flyin && !touch && !(g_settings.show_fps && g_settings.fps_advanced) &&
+        if (!open && !kbd && !inv && !trk && !trkd && !chaos && !flyin && !touch && !pops && !(g_settings.show_fps && g_settings.fps_advanced) &&
             race_overlay_key(rk, sizeof rk)) {
             pthread_mutex_lock(&q_lock);
             bool events = !q_events.empty();
@@ -2256,6 +2260,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     if (inv) {
         inventory_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont());
     }
+    if (pops) notice_draw(io.DisplaySize, scale, g_menu_font ? g_menu_font : ImGui::GetFont());
     if (touch) touch_draw(ImGui::GetBackgroundDrawList(), io.DisplaySize.x, io.DisplaySize.y, g_font_big ? g_font_big : ImGui::GetFont(),
                           g_menu_font_big ? g_menu_font_big : ImGui::GetFont());
 
@@ -2375,9 +2380,9 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             g_ime_send = true;
         }
     }
-    // the pieces (and, the menu open over the game, the small copy of the game image they read): only with the menu or
-    // the name entry up
-    bool pieces = open || kbd || touch_title_box();
+    // the pieces (and, the menu open over the game, the small copy of the game image they read): only with the menu, the
+    // name entry or a device pop-up up
+    bool pieces = open || kbd || touch_title_box() || pops;
 #ifdef __APPLE__
     id<MTLTexture> scene = g_scene;
     g_scene = nil;
