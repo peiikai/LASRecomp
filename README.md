@@ -253,7 +253,7 @@ Game files, saves, seeds, settings and logs:
 ### Crash reports
 
 Release and nightly builds can send a report when the game crashes, but only if you say yes. You're asked once at the
-first start, and you can change it any time in Settings > General > Crash reporting.
+first start, and you can change it any time in Settings > Interface > Crash reporting.
 
 A report holds your operating system version, CPU type, GPU and driver version, the stack trace, file paths (which
 may include your account name) and the game's log, `lasrecomp.log`, with your home folder written as `~`. Game files,
