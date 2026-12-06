@@ -122,7 +122,7 @@ static void set_open(bool open);
 // launcher.mm's.
 // (Cosmetics and Cheats left the Settings tabs for entries of their own: Cosmetics by Settings, Cheats by the Save
 // Editor - user 2026-11-11)
-enum { BAR_SETTINGS, BAR_COSMETICS, BAR_RANDO, BAR_WARP, BAR_EDITOR, BAR_CHEATS, BAR_RESET, BAR_QUIT, BAR_ACHIEVEMENTS, BAR_CLOSE, BAR_N };
+enum { BAR_SETTINGS, BAR_COSMETICS, BAR_RANDO, BAR_WARP, BAR_EDITOR, BAR_ACHIEVEMENTS, BAR_CHEATS, BAR_RESET, BAR_QUIT, BAR_CLOSE, BAR_N };
 static std::atomic<int> g_page{-1};  // the entry whose page is open (-1: the bar alone)
 static int g_bar_cur;  // the bar's cursor (render thread)
 static void page_open(int page);
@@ -1813,7 +1813,7 @@ bool menu_reset_corner(float bx, float scale, ImFont *font, ImFont *font_big, bo
 // the entry under it, a click opens it (the page is drawn from the next frame: the press that opened it isn't the
 // page's too).
 static const char *g_bar_names[BAR_N] = {LN("Settings"), LN("Cosmetics"), LN("Randomizer"), LN("Warp"), LN("Save Editor"),
-                                         LN("Cheats"), LN("Reset"), LN("Quit"), LN("Achievements"), ""};
+                                         LN("Achievements"), LN("Cheats"), LN("Reset"), LN("Quit"), ""};
 // an entry's tab at x, y (w x ph), its name in the current font at size fs
 static void bar_entry(ImDrawList *dl, float x, float y, float w, float ph, float pad, float fs, bool sel, bool hot,
                       const char *name, float scale) {
@@ -2344,8 +2344,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             // back to the bar). ("Title screen" - rt_request_reboot(RT_REBOOT_TITLE) - is to find a new home; user
             // 2026-10-11.)
             static const char *titles[] = {LN("Settings"), LN("Cosmetics"), LN("Randomizer"), LN("Warp"), LN("Save Editor"),
-                                           LN("Cheats")};
-            static const int only[] = {-1000, 7, 3, 4, 2, 5};  // (the pages' tab ids)
+                                           LN("Achievements"), LN("Cheats")};
+            static const int only[] = {-1000, 7, 3, 4, 2, -1000, 5};  // (Achievements: no tab id)  // (the pages' tab ids)
             bool pane_x = page == BAR_RANDO || page == BAR_WARP || page == BAR_EDITOR || page == BAR_COSMETICS ||
                           page == BAR_CHEATS;  // (touch: their X is in a pane, or on the page's first line: menu_page_head)
 #if PLAT_TOUCH
