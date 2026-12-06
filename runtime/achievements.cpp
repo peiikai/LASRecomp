@@ -38,7 +38,7 @@ const std::vector<Rule> &catalog() {
 void Tracker::baseline() { ready_ = false; }
 bool Tracker::open(const std::string &path) {
     path_ = path; error_.clear(); writable_ = false; ready_ = false; imported_ = false;
-    earned_.assign(catalog().size(), false); seen_ = earned_;
+    earned_.assign(catalog().size(), false); seen_ = earned_; order_.clear();
     FILE *f = fopen(path.c_str(), "rb");
     if (!f && errno != ENOENT) { error_ = "Cannot read achievement history"; return false; }
     if (f) {
@@ -50,7 +50,7 @@ bool Tracker::open(const std::string &path) {
             if (sscanf(line, "%31s %lld %c", id, &stamp, &extra) != 2 || stamp <= 0) continue;
             if (!strcmp(id, "IMPORTED")) { imported_ = true; continue; }
             for (size_t i = 0; i < catalog().size(); ++i)
-                if (!strcmp(id, catalog()[i].id)) earned_[i] = true;
+                if (!strcmp(id, catalog()[i].id) && !earned_[i]) earned_[i] = true, order_.push_back(i);
         }
         bool ok = !ferror(f);
         if (fclose(f)) ok = false;
@@ -74,7 +74,7 @@ bool Tracker::import_save(const uint8_t *save) {
     if (fclose(f)) ok = false;
     if (!ok) { error_ = "Cannot save achievement unlock"; return false; }
     for (size_t i = 0; i < catalog().size(); ++i)
-        if (satisfied(catalog()[i], save)) earned_[i] = true;
+        if (satisfied(catalog()[i], save) && !earned_[i]) earned_[i] = true, order_.push_back(i);
     imported_ = true;
     error_.clear();
     return true;
@@ -85,6 +85,7 @@ bool Tracker::reset() {
     if (!f || fclose(f)) { error_ = "Cannot save achievement unlock"; return false; }
     earned_.assign(catalog().size(), false);
     seen_ = earned_;
+    order_.clear();
     imported_ = false;
     ready_ = false;
     error_.clear();
@@ -99,6 +100,7 @@ bool Tracker::record(size_t i) {
     if (fclose(f)) ok = false;
     if (!ok) { error_ = "Cannot save achievement unlock"; return false; }
     earned_[i] = true;
+    order_.push_back(i);
     error_.clear();
     return true;
 }

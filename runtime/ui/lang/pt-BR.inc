@@ -605,6 +605,8 @@
 {"Shows a short popup when you earn an achievement.", "Mostra um aviso curto quando você ganha uma conquista."},
 {"Reset achievements", "Redefinir conquistas"},
 {"Reset achievements?", "Redefinir conquistas?"},
+{"Recent", "Recentes"},
+{"Nothing earned yet.", "Nada conquistado ainda."},
 {"Story", "História"},
 {"Collection", "Coleção"},
 {"Challenge", "Desafio"},

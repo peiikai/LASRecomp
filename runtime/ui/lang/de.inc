@@ -605,6 +605,8 @@
 {"Shows a short popup when you earn an achievement.", "Zeigt kurz ein Popup, wenn du einen Erfolg erhältst."},
 {"Reset achievements", "Erfolge zurücksetzen"},
 {"Reset achievements?", "Erfolge zurücksetzen?"},
+{"Recent", "Neueste"},
+{"Nothing earned yet.", "Noch nichts erhalten."},
 {"Story", "Geschichte"},
 {"Collection", "Sammlung"},
 {"Challenge", "Herausforderung"},

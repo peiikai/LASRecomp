@@ -605,6 +605,8 @@
 {"Shows a short popup when you earn an achievement.", "获得成就时显示简短弹窗。"},
 {"Reset achievements", "重置成就"},
 {"Reset achievements?", "重置成就？"},
+{"Recent", "最近"},
+{"Nothing earned yet.", "尚未获得任何成就。"},
 {"Story", "故事"},
 {"Collection", "收集"},
 {"Challenge", "挑战"},

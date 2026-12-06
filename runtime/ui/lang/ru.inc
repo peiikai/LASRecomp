@@ -605,6 +605,8 @@
 {"Shows a short popup when you earn an achievement.", "Показывает короткое окно, когда вы получаете достижение."},
 {"Reset achievements", "Сбросить достижения"},
 {"Reset achievements?", "Сбросить достижения?"},
+{"Recent", "Недавние"},
+{"Nothing earned yet.", "Пока ничего не получено."},
 {"Story", "Сюжет"},
 {"Collection", "Коллекция"},
 {"Challenge", "Испытание"},

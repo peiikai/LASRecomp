@@ -294,8 +294,8 @@ extern "C" void achievements_clear_all(void) {
     else LOG("[achievements] reset failed: %s\n", tracker.error().c_str());
 }
 
-// The page: category tabs at the top (Story / Collection / Challenge / Misc; L / R or Q / E switch them), the total, then one card per
-// achievement. Every card takes the controller's cursor, so Up / Down walk the list and the page scrolls with it.
+// The page: tabs at the top (Recent, then the categories Story / Collection / Challenge / Misc; L / R or Q / E switch
+// them), the share unlocked, then one card per achievement. Recent lists the earned ones, newest first. Every card takes the controller's cursor, so Up / Down walk the list and the page scrolls with it.
 extern "C" void achievements_menu_draw(void) {
     open_history();
     const auto &rules = achievements::catalog();
@@ -304,9 +304,9 @@ extern "C" void achievements_menu_draw(void) {
     unsigned total = (unsigned)rules.size(), earned = 0;
     for (size_t i = 0; i < rules.size(); ++i) earned += tracker.unlocked(i);
 
-    constexpr int N_FILTERS = (int)achievements::Section::Count;
-    static const char *names[] = {LN("Story"), LN("Collection"), LN("Challenge"), LN("Misc")};
-    static_assert(sizeof names / sizeof *names == N_FILTERS, "a name for every category");
+    constexpr int N_FILTERS = 1 + (int)achievements::Section::Count;  // (Recent, then the categories)
+    static const char *names[] = {LN("Recent"), LN("Story"), LN("Collection"), LN("Challenge"), LN("Misc")};
+    static_assert(sizeof names / sizeof *names == N_FILTERS, "a name for every tab");
     static int filter = 0;
     static int drawn_frame = -10;
     bool opened = ImGui::GetFrameCount() - drawn_frame > 1;  // (the page just came up: the cursor onto the tabs)
@@ -376,8 +376,11 @@ extern "C" void achievements_menu_draw(void) {
         float w = ImGui::GetContentRegionAvail().x, cpad = 14 * scale, badge = 2.2f * fs;
         float tx = cpad + badge + 14 * scale, text_w = w - tx - cpad - 8 * scale, dfs = fs * .8f;
         ImDrawList *ldl = ImGui::GetWindowDrawList();
-        for (size_t i = 0; i < rules.size(); ++i) {
-            if ((int)rules[i].section != filter) continue;
+        std::vector<size_t> shown;
+        if (filter == 0) shown = tracker.recent();
+        else for (size_t i = 0; i < rules.size(); ++i) if ((int)rules[i].section == filter - 1) shown.push_back(i);
+        if (shown.empty()) ImGui::TextColored(plastic_col(pt.text_dim), "%s", L("Nothing earned yet."));
+        for (size_t i : shown) {
             bool unlocked = tracker.unlocked(i);
             const auto &rule = rules[i];
             bool hidden = !unlocked && !strcmp(rule.id, "LA-080");

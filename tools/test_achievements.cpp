@@ -95,6 +95,11 @@ int main(int argc,char **argv) {
         k[0x5de4]=0x80; got=kinds.sample(k.data(),k.size());  // GetMagicPowder: the Toadstool was found and traded
         assert(got.size()==2&&has(got,"LA-082")&&has(got,"LA-083"));
         put(k,0x556c,0x7c,4); got=kinds.sample(k.data(),k.size()); assert(got.size()==2&&has(got,"LA-084")&&has(got,"LA-085"));
+        // Recent: newest first, and the same order after reading the history back
+        auto r=kinds.recent(); assert(r.size()==6 && !strcmp(catalog()[r[0]].id,"LA-085") && !strcmp(catalog()[r[1]].id,"LA-084"));
+        assert(!strcmp(catalog()[r.back()].id,"LA-092"));
+        Tracker back; assert(back.open(path+"-kinds")); assert(back.recent()==r);
+        assert(back.reset() && back.recent().empty());
     }
     // Either fishing flag awards First Catch. The adjacent Rapids flag is a separate rule.
     Tracker activities; assert(activities.open(path + "-activities"));

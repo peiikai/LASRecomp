@@ -57,8 +57,9 @@ Sleepy Toadstool is gone once traded, so that rule also accepts the first Magic 
 counts while held. Dungeon room visits are not in the save, so the per-dungeon map achievements need the live
 tracker and come later.
 
-Open **Achievements** from the ReAwakening menu to see the total unlocked. Tabs at the top (Story, Collection, Challenge,
-Misc; L / R or Q / E switch them) pick the category. Each rule's category follows its badge in its row. Each
+Open **Achievements** from the ReAwakening menu to see the total unlocked. Tabs at the top (Recent, then the categories
+Story, Collection, Challenge and Misc; L / R or Q / E switch them) pick what is listed. Recent lists every earned
+achievement, newest first. Each rule's category follows its badge in its row. Each
 achievement is a card the controller cursor can move through.
 When a vanilla save is loaded, collection goals show current progress in that save. The final story achievement
 stays hidden until earned. Randomizer sessions

@@ -605,6 +605,8 @@
 {"Shows a short popup when you earn an achievement.", "実績を獲得したときに短いポップアップを表示します。"},
 {"Reset achievements", "実績をリセット"},
 {"Reset achievements?", "実績をリセットしますか？"},
+{"Recent", "最近"},
+{"Nothing earned yet.", "まだ何も獲得していません。"},
 {"Story", "ストーリー"},
 {"Collection", "コレクション"},
 {"Challenge", "チャレンジ"},

@@ -605,6 +605,8 @@
 {"Shows a short popup when you earn an achievement.", "업적을 달성하면 짧은 팝업을 표시합니다."},
 {"Reset achievements", "업적 초기화"},
 {"Reset achievements?", "업적을 초기화할까요?"},
+{"Recent", "최근"},
+{"Nothing earned yet.", "아직 얻은 것이 없습니다."},
 {"Story", "스토리"},
 {"Collection", "컬렉션"},
 {"Challenge", "도전"},
