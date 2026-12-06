@@ -2199,6 +2199,8 @@
 {"Interface", "界面"},
 {"Notifications", "通知"},
 {"Choose which notifications are shown.", "选择要显示的通知。"},
+{"Enable Discord Rich Presence", "启用 Discord Rich Presence"},
+{"Shows on Discord that you're playing ReAwakening.", "在 Discord 上显示你正在玩 ReAwakening。"},
 {"Some", "部分"},
 {"Select All", "全选"},
 {"Turns every notification on.", "开启所有通知。"},

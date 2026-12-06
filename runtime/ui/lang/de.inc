@@ -2199,6 +2199,8 @@
 {"Interface", "Oberfläche"},
 {"Notifications", "Benachrichtigungen"},
 {"Choose which notifications are shown.", "Wähle, welche Benachrichtigungen angezeigt werden."},
+{"Enable Discord Rich Presence", "Discord Rich Presence aktivieren"},
+{"Shows on Discord that you're playing ReAwakening.", "Zeigt auf Discord, dass du ReAwakening spielst."},
 {"Some", "Einige"},
 {"Select All", "Alle auswählen"},
 {"Turns every notification on.", "Schaltet alle Benachrichtigungen ein."},

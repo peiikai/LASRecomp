@@ -2199,6 +2199,8 @@
 {"Interface", "インターフェース"},
 {"Notifications", "通知"},
 {"Choose which notifications are shown.", "表示する通知を選びます。"},
+{"Enable Discord Rich Presence", "Discord Rich Presenceを有効にする"},
+{"Shows on Discord that you're playing ReAwakening.", "ReAwakeningをプレイ中であることをDiscordに表示します。"},
 {"Some", "一部"},
 {"Select All", "すべて選択"},
 {"Turns every notification on.", "すべての通知をオンにします。"},

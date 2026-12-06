@@ -16,6 +16,7 @@
 #include "../platform.h"
 extern "C" {
 #include "../settings.h"
+#include "../discord.h"
 }
 
 // ---- shared pieces
@@ -340,6 +341,12 @@ void interface_draw(float scale) {
     bool open = opt_link("Notifications", "Choose which notifications are shown.", on == nk ? L("All") : on ? L("Some") : L("None"));
     if (focus_right < 0) focus_right = 0, opt_focus_item();
     if (open && !(ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left))) focus_right = 1;
+#if !defined(__ANDROID__) && !PLAT_IOS
+    // Discord Rich Presence (runtime/discord.c; user 2026-12-06, like Dusklight's): off clears it at once
+    if (opt_toggle("Enable Discord Rich Presence", &g_settings.discord_presence, true,
+                   "Shows on Discord that you're playing ReAwakening."))
+        settings_save(), discord_poke();
+#endif
     opt_split();
     opt_section("Notifications");
     opt_list_begin();
