@@ -1064,7 +1064,6 @@ static bool g_menu_small;  // sub pages: buttons in the small font
 void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, void (*prelaunch)(float),
                     int only = -1000);  // menu.mm
 bool menu_reset_corner(float bx, float scale, ImFont *font, ImFont *font_big, bool seed);  // menu.mm
-void menu_bar_picture(float width, float scale);  // menu.mm
 void menu_style_begin(float scale);  // (menu.mm: the menu's look, until menu_style_end)
 bool menu_preview_frame(float scale, ImFont *font, ImFont *font_big);  // (menu.mm: true while a live preview is up)
 void menu_style_end(void);
@@ -1083,9 +1082,10 @@ extern "C" void launcher_play_seed(const char *seed) {
 }
 static float g_menu_gap = 0.35f;  // space under each item, in line heights
 
-// The first PLAY ever (settings.menu_tip_seen): a note on opening the LAS Recomp menu in game (it isn't obvious),
-// OK starts the game. Returns true once OK is pressed.
-static bool g_tip_test;  // (LARECOMP_LAUNCHER_SHOT=<frame>:tip)
+// (How to open the menu in game: a notice over the game after every PLAY, menu.mm's menu hint - it was a popup here
+// on the first PLAY.)
+static bool g_aspect_test;  // (LARECOMP_LAUNCHER_SHOT=<frame>:aspect)
+extern "C" void menu_hint_arm(void);  // menu.mm
 // Something the player should know before playing (iPhone: the data folder offloaded to iCloud), in the menus' look
 // with an OK - it was a system alert (user 2026-11-11). Main thread.
 static void notice_popup(float s) {
@@ -1301,45 +1301,6 @@ static bool aspect_prompt(float s) {
         ImGui::EndPopup();
     }
     return done;
-}
-
-static bool menu_tip(float s) {
-    bool go = false;
-    ImVec2 ds = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.8f, 760 * s), 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * s, 28 * s));
-    bool open = ImGui::BeginPopupModal("##menutip", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
-    ImGui::PopStyleVar();
-    if (open) {  // (in the menus' look: the caller turns the pieces on)
-        ImGui::PushFont(g_font_small);
-        // the controller's home button first (what players reach for: the PS button on a DualSense), the combo second
-        static const char *const home[] = {LN("Home button"), LN("Xbox button"), LN("PlayStation button")};  // (bind_label_family)
-        static const char *const pad[] = {LN("Minus + Plus"), LN("View + Menu"), LN("Create + Options")};
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextUnformatted(L("ReAwakening has its own menu for settings, the randomizer, cosmetics and more."));
-        ImGui::Spacing();
-        int fam = bind_label_family() % 3;
-        ImGui::Text(L("Open it in game with F1 or Esc, or press the %s or %s together on a controller."), L(home[fam]),
-                    L(pad[fam]));
-        ImGui::PopTextWrapPos();
-        ImGui::Dummy(ImVec2(0, 10 * s));
-        menu_bar_picture(ImGui::GetContentRegionAvail().x, s);
-        ImGui::Dummy(ImVec2(0, 14 * s));
-        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 180 * s) * 0.5f);
-        ImGui::SetItemDefaultFocus();
-        if (ImGui::Button(L("OK"), ImVec2(180 * s, 44 * s)) || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown)) {
-            g_settings.menu_tip_seen = true;
-            settings_save();
-            ImGui::CloseCurrentPopup();
-            go = true;
-        }
-        ImGui::PopFont();
-        ImGui::EndPopup();
-    }
-    return go;
 }
 
 #ifdef __ANDROID__
@@ -2586,12 +2547,11 @@ extern "C" void launcher_run(const char *root) {
         if (pg && !strncmp(pg + 1, "fail", 4)) page = SETUP, set_failure(atoi(pg + 5));  // (the failure messages)
         if (pg && !strncmp(pg + 1, "settings", 8) && pg[9] == ':') g_tab_request_ext = atoi(pg + 10);  // settings:<tab>
         if (pg && !strcmp(pg + 1, "delete")) page = SETUP, g_confirm_delete = true;
-        if (pg && !strcmp(pg + 1, "tip")) g_settings.menu_tip_seen = false, g_tip_test = true;
         if (pg && !strcmp(pg + 1, "recompiling")) page = SETUP, g_build_frac = 0.42f, set_job(LN("Recompiling the game"));
         if (pg && !strcmp(pg + 1, "notice"))  // (the iPhone's iCloud notice, anywhere)
             g_notice = std::string(L("Some of ReAwakening's files aren't on this iPhone. They download as the game reads "
                                      "them, so it may be very slow or close.")) + "\n\n" + L(KEEP_DOWNLOADED);
-        if (pg && !strcmp(pg + 1, "aspect")) g_settings.aspect_asked = g_settings.menu_tip_seen = false, g_tip_test = true;
+        if (pg && !strcmp(pg + 1, "aspect")) g_settings.aspect_asked = false, g_aspect_test = true;
     }
 
     static int runs;  // (test: =once - only the first time, so a "Title screen" reboot lands on the start screen)
@@ -2745,7 +2705,10 @@ extern "C" void launcher_run(const char *root) {
             g_prep_wait = false, play = true;
             fprintf(stderr, "[launcher] shader preparation %s: playing\n", g_prep_skip ? "skipped" : "done");
         }
-        if (play) break;
+        if (play) {
+            menu_hint_arm();  // (how to open the menu: over the game once it's up)
+            break;
+        }
         menu_apply_window_requests(win);  // (the Video tab's Fullscreen)
         // no seed on the start screen: PLAY is the vanilla game (Settings > Gameplay greys out only what a seed forces)
         g_settings.rando_seed[0] = 0;
@@ -3096,20 +3059,15 @@ extern "C" void launcher_run(const char *root) {
                 }
                 if (rando_pressed) start_seed = seeds[choice - 1], pressed = true;
 
-                // first start ever: the aspect ratio question, then how to reach our menu, then the game
+                // first start ever: the aspect ratio question, then the game
                 if (g_play_pending && status.empty()) pressed = true, g_play_pending = false;
                 if (pressed) {
                     if (!g_settings.aspect_asked) ImGui::OpenPopup("##aspect");
-                    else if (!g_settings.menu_tip_seen) ImGui::OpenPopup("##menutip");
                     else play = true;
                 }
-                if (g_tip_test) ImGui::OpenPopup(g_settings.aspect_asked ? "##menutip" : "##aspect"), g_tip_test = false;
+                if (g_aspect_test) ImGui::OpenPopup("##aspect"), g_aspect_test = false;
                 menu_style_begin(ImGui::GetIO().DisplaySize.y / 1080.0f), plastic_widgets(true);
-                if (aspect_prompt(s)) {
-                    if (g_settings.menu_tip_seen) play = true;
-                    else ImGui::OpenPopup("##menutip");
-                }
-                if (menu_tip(s)) play = true;
+                if (aspect_prompt(s)) play = true;
                 plastic_widgets(false), menu_style_end();
                 ImGui::SetCursorPosX(x0);
                 if (g_refocus == SETTINGS) ImGui::SetKeyboardFocusHere(), g_refocus = MAIN;  // (back from Settings: it
