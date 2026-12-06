@@ -605,7 +605,6 @@
 {"Top right", "Rechtsboven"},
 {"Show FPS", "FPS tonen"},
 {"Shows the frame rate in a corner of the screen.", "Toont de framerate in een hoek van het scherm."},
-{"Show achievement popups", "Prestatiemeldingen tonen"},
 {"Show achievement popups?", "Prestatiemeldingen tonen?"},
 {"No popups", "Geen meldingen"},
 {"Show popups", "Meldingen tonen"},
@@ -2214,3 +2213,4 @@
 {"Types", "Soorten"},
 {"Device Notifications", "Apparaatmeldingen"},
 {"A pop-up in the top right corner when a controller connects or disconnects.", "Een melding rechtsboven als een controller verbinding maakt of loskoppelt."},
+{"Achievement Notifications", "Prestatiemeldingen"},

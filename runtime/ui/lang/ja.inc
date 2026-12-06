@@ -605,7 +605,6 @@
 {"Top right", "右上"},
 {"Show FPS", "FPSを表示"},
 {"Shows the frame rate in a corner of the screen.", "画面の隅にフレームレートを表示します。"},
-{"Show achievement popups", "実績のポップアップを表示"},
 {"Show achievement popups?", "実績のポップアップを表示しますか？"},
 {"No popups", "表示しない"},
 {"Show popups", "表示する"},
@@ -2214,3 +2213,4 @@
 {"Types", "種類"},
 {"Device Notifications", "デバイスの通知"},
 {"A pop-up in the top right corner when a controller connects or disconnects.", "コントローラーの接続・切断時に右上にお知らせを表示します。"},
+{"Achievement Notifications", "実績の通知"},

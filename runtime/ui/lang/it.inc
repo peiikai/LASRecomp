@@ -605,7 +605,6 @@
 {"Top right", "In alto a destra"},
 {"Show FPS", "Mostra FPS"},
 {"Shows the frame rate in a corner of the screen.", "Mostra il frame rate in un angolo dello schermo."},
-{"Show achievement popups", "Mostra popup obiettivi"},
 {"Show achievement popups?", "Mostrare i popup degli obiettivi?"},
 {"No popups", "Nessun popup"},
 {"Show popups", "Mostra popup"},
@@ -2214,3 +2213,4 @@
 {"Types", "Tipi"},
 {"Device Notifications", "Notifiche dei dispositivi"},
 {"A pop-up in the top right corner when a controller connects or disconnects.", "Un avviso in alto a destra quando un controller si collega o si scollega."},
+{"Achievement Notifications", "Notifiche degli obiettivi"},

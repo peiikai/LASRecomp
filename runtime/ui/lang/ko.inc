@@ -605,7 +605,6 @@
 {"Top right", "오른쪽 위"},
 {"Show FPS", "FPS 표시"},
 {"Shows the frame rate in a corner of the screen.", "화면 모서리에 프레임 레이트를 표시합니다."},
-{"Show achievement popups", "업적 팝업 표시"},
 {"Show achievement popups?", "업적 팝업을 표시할까요?"},
 {"No popups", "표시 안 함"},
 {"Show popups", "표시"},
@@ -2214,3 +2213,4 @@
 {"Types", "종류"},
 {"Device Notifications", "기기 알림"},
 {"A pop-up in the top right corner when a controller connects or disconnects.", "컨트롤러가 연결되거나 해제되면 오른쪽 위에 알림을 표시합니다."},
+{"Achievement Notifications", "업적 알림"},

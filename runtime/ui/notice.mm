@@ -324,10 +324,10 @@ void notice_draw(ImVec2 ds, float scale, ImFont *font) {
 
 void interface_draw(float scale) {
     // Notifications on the left (its value: which kinds are on), its kinds on the right: All / None, then each kind
-    // (user 2026-12-06). One kind so far.
+    // (user 2026-12-06): device pop-ups, and the achievement popups (from General, user 2026-12-06).
     static bool in_right;
     static int focus_right;  // (A / Right on Notifications: the cursor goes to the right column next frame)
-    bool *kinds[] = {&g_settings.notify_devices};
+    bool *kinds[] = {&g_settings.notify_devices, &g_settings.achievement_popups};
     const int nk = sizeof kinds / sizeof kinds[0];
     int on = 0;
     for (bool *k : kinds) on += *k;
@@ -357,6 +357,9 @@ void interface_draw(float scale) {
     opt_section("Types");
     if (opt_toggle("Device Notifications", &g_settings.notify_devices, true,
                    "A pop-up in the top right corner when a controller connects or disconnects."))
+        settings_save();
+    if (opt_toggle("Achievement Notifications", &g_settings.achievement_popups, false,
+                   "Shows a short popup when you earn an achievement."))
         settings_save();
     opt_list_end();
     in_right = opt_in_right();

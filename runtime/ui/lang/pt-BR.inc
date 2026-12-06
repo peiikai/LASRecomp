@@ -605,7 +605,6 @@
 {"Top right", "Superior direito"},
 {"Show FPS", "Mostrar FPS"},
 {"Shows the frame rate in a corner of the screen.", "Mostra a taxa de quadros em um canto da tela."},
-{"Show achievement popups", "Mostrar avisos de conquistas"},
 {"Show achievement popups?", "Mostrar avisos de conquistas?"},
 {"No popups", "Sem avisos"},
 {"Show popups", "Mostrar avisos"},
@@ -2214,3 +2213,4 @@
 {"Types", "Tipos"},
 {"Device Notifications", "Notificações de dispositivos"},
 {"A pop-up in the top right corner when a controller connects or disconnects.", "Um aviso no canto superior direito quando um controle conecta ou desconecta."},
+{"Achievement Notifications", "Notificações de conquistas"},

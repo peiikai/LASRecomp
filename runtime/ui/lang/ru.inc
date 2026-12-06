@@ -605,7 +605,6 @@
 {"Top right", "Вверху справа"},
 {"Show FPS", "Показывать FPS"},
 {"Shows the frame rate in a corner of the screen.", "Показывает частоту кадров в углу экрана."},
-{"Show achievement popups", "Показывать достижения"},
 {"Show achievement popups?", "Показывать уведомления о достижениях?"},
 {"No popups", "Без уведомлений"},
 {"Show popups", "Показывать"},
@@ -2214,3 +2213,4 @@
 {"Types", "Типы"},
 {"Device Notifications", "Уведомления об устройствах"},
 {"A pop-up in the top right corner when a controller connects or disconnects.", "Сообщение в правом верхнем углу при подключении или отключении контроллера."},
+{"Achievement Notifications", "Уведомления о достижениях"},

@@ -605,7 +605,6 @@
 {"Top right", "右上"},
 {"Show FPS", "顯示FPS"},
 {"Shows the frame rate in a corner of the screen.", "在畫面一角顯示影格率。"},
-{"Show achievement popups", "顯示成就彈出視窗"},
 {"Show achievement popups?", "要顯示成就彈出視窗嗎？"},
 {"No popups", "不顯示"},
 {"Show popups", "顯示"},
@@ -2214,3 +2213,4 @@
 {"Types", "類型"},
 {"Device Notifications", "裝置通知"},
 {"A pop-up in the top right corner when a controller connects or disconnects.", "控制器連接或中斷連接時在右上角顯示提示。"},
+{"Achievement Notifications", "成就通知"},
