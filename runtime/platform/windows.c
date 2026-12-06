@@ -305,7 +305,8 @@ int plat_thread_realtime_check(uint64_t period_ns) { (void)period_ns; return -1;
 // ---- process
 // GUI launches keep their own append-only log; lasrecomp.log names the latest run, with five recent backups.
 // A launcher and the game it starts share one session, so another launch cannot truncate either writer.
-static char g_log_path[MAX_PATH], g_log_latest[MAX_PATH];
+static char g_log_path[MAX_PATH], g_log_latest[MAX_PATH], g_log_dir[MAX_PATH];
+static bool g_alias_stale;  // (lasrecomp.log still names an older run: publish_log copies, if this run is the newest)
 static char g_log_tag[MAX_PATH + 16];
 static HANDLE g_log_mutex;
 
@@ -321,11 +322,12 @@ static bool log_live_lock(HANDLE file, bool exclusive) {
     return LockFileEx(file, LOCKFILE_FAIL_IMMEDIATELY | (exclusive ? LOCKFILE_EXCLUSIVE_LOCK : 0), 0, 1, 0, &at);
 }
 
-typedef struct { char name[MAX_PATH]; FILETIME created; } SessionLog;
+// Launch order is the stamp in the name (fixed-width hex, so the names sort by it), not the creation time: NTFS
+// file name tunneling can hand a new log the creation time of one pruned moments before (CI run 46815224256).
+typedef struct { char name[MAX_PATH]; } SessionLog;
 static int newest_log(const void *a, const void *b) {
     const SessionLog *x = a, *y = b;
-    int time = CompareFileTime(&y->created, &x->created);
-    return time ? time : strcmp(y->name, x->name);
+    return strcmp(y->name, x->name);
 }
 static bool session_log_name(const char *name) {  // lasrecomp-backup-<filetime hex>-<pid>.log
     if (strncmp(name, "lasrecomp-backup-", 17)) return false;
@@ -365,24 +367,33 @@ static void keep_legacy_log(const char *dir) {
             CopyFileA(g_log_latest, path, TRUE);
     }
 }
-static void prune_logs(const char *dir) {
+// The session logs in dir, newest first (NULL with *count 0 when there are none).
+static SessionLog *list_logs(const char *dir, size_t *count) {
+    *count = 0;
     char path[MAX_PATH];
-    if (snprintf(path, sizeof path, "%slasrecomp-backup-*.log", dir) >= (int)sizeof path) return;
+    if (snprintf(path, sizeof path, "%slasrecomp-backup-*.log", dir) >= (int)sizeof path) return NULL;
     WIN32_FIND_DATAA data;
     HANDLE find = FindFirstFileA(path, &data);
-    if (find == INVALID_HANDLE_VALUE) return;
+    if (find == INVALID_HANDLE_VALUE) return NULL;
     SessionLog *logs = NULL;
     size_t n = 0;
     do {
         if (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) || !session_log_name(data.cFileName)) continue;
         SessionLog *next = realloc(logs, (n + 1) * sizeof *logs);
-        if (!next) { free(logs); FindClose(find); return; }
+        if (!next) { free(logs); FindClose(find); return NULL; }
         logs = next;
         snprintf(logs[n].name, sizeof logs[n].name, "%s", data.cFileName);
-        logs[n++].created = data.ftCreationTime;
+        n++;
     } while (FindNextFileA(find, &data));
     FindClose(find);
     if (n > 1) qsort(logs, n, sizeof *logs, newest_log);
+    *count = n;
+    return logs;
+}
+static void prune_logs(const char *dir) {
+    char path[MAX_PATH];
+    size_t n;
+    SessionLog *logs = list_logs(dir, &n);
     for (size_t i = 5; i < n; i++) {
         if (snprintf(path, sizeof path, "%s%s", dir, logs[i].name) >= (int)sizeof path) continue;
         HANDLE f = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -436,9 +447,62 @@ static void log_tee_start(HANDLE out) {
     if (t) CloseHandle(t);
 }
 
+// Some ReFS volumes (GitHub's Windows runners) refuse MoveFileEx's replace with ERROR_ACCESS_DENIED while the old
+// lasrecomp.log is a link to a session log that is still open. A POSIX-semantics rename replaces the name all the
+// same. (Declared here for older mingw headers: FileRenameInfoEx and the FILE_RENAME_INFO layout with Flags.)
+#ifndef FILE_RENAME_FLAG_REPLACE_IF_EXISTS
+#define FILE_RENAME_FLAG_REPLACE_IF_EXISTS 0x1
+#endif
+#ifndef FILE_RENAME_FLAG_POSIX_SEMANTICS
+#define FILE_RENAME_FLAG_POSIX_SEMANTICS 0x2
+#endif
+#define LOG_RENAME_INFO_EX ((FILE_INFO_BY_HANDLE_CLASS)22)
+typedef struct { DWORD flags; HANDLE root; DWORD length; WCHAR name[MAX_PATH]; } LogRenameInfo;
+static DWORD g_alias_err[2];  // (MoveFileEx's and the POSIX rename's errors, for the log)
+static bool replace_alias(const char *from) {
+    if (MoveFileExA(from, g_log_latest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    g_alias_err[0] = GetLastError();
+    HANDLE file = CreateFileA(from, DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) { g_alias_err[1] = GetLastError(); return false; }
+    LogRenameInfo info = {.flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS};
+    int chars = MultiByteToWideChar(CP_ACP, 0, g_log_latest, -1, info.name, MAX_PATH);
+    info.length = chars > 1 ? (DWORD)(chars - 1) * sizeof(WCHAR) : 0;
+    bool done = chars > 1 && SetFileInformationByHandle(file, LOG_RENAME_INFO_EX, &info,
+                                                        FIELD_OFFSET(LogRenameInfo, name) + (DWORD)chars * sizeof(WCHAR));
+    if (!done) g_alias_err[1] = GetLastError();
+    CloseHandle(file);
+    return done;
+}
+
+// When lasrecomp.log couldn't be pointed at this run, copy the log there on exit, but only from the newest session
+// in the folder (the same order as pruning), so an older run's exit never replaces the newest report. The copy goes
+// in under another name first: lasrecomp.log may be a link to an older session's log, which writing through it
+// would overwrite. Failing that rename too, the link itself is removed and the copy written in its place.
+static void publish_stale_alias(void) {
+    size_t n;
+    SessionLog *logs = list_logs(g_log_dir, &n);
+    const char *name = strrchr(g_log_path, '\\');
+    bool newest = n && !strcmp(logs[0].name, name ? name + 1 : g_log_path);
+    free(logs);
+    if (!newest) return;
+    char next[MAX_PATH];
+    if (snprintf(next, sizeof next, "%slasrecomp-current-%lu.tmp", g_log_dir, (unsigned long)GetCurrentProcessId()) >=
+        (int)sizeof next) return;
+    bool copied = CopyFileA(g_log_path, next, FALSE);
+    DWORD copy_err = copied ? 0 : GetLastError();
+    if (copied && replace_alias(next)) { DeleteFileA(next); return; }
+    DeleteFileA(next);
+    bool removed = DeleteFileA(g_log_latest);
+    DWORD remove_err = removed ? 0 : GetLastError();
+    if (removed && CopyFileA(g_log_path, g_log_latest, TRUE)) return;
+    fprintf(stderr, "[log] lasrecomp.log not updated on exit (copy %lu, move %lu, rename %lu, delete %lu, copy %lu)\n",
+            copy_err, g_alias_err[0], g_alias_err[1], remove_err, removed ? GetLastError() : 0);
+}
+
 // NTFS can give the newest session both names, keeping lasrecomp.log current even after a crash. On filesystems
 // without hard links, copy on exit instead. The unique session header identifies who owns the latest report;
-// creation times can collide for simultaneous launches. The startup mutex also covers this replacement.
+// stamps can collide for simultaneous launches. The startup mutex also covers this replacement.
 static void publish_log(void) {
     log_tee_drain(true);
     if (!g_log_path[0] || !lock_logs()) return;
@@ -455,6 +519,7 @@ static void publish_log(void) {
                  current.nFileIndexLow != session.nFileIndexLow);
     if (latest != INVALID_HANDLE_VALUE) CloseHandle(latest);
     if (copy) CopyFileA(g_log_path, g_log_latest, FALSE);
+    else if (g_alias_stale) publish_stale_alias();
     ReleaseMutex(g_log_mutex);
 }
 
@@ -511,6 +576,7 @@ static void log_to_file_without_console(void) {
     char *slash = strrchr(dir, '\\');
     if (!slash) return;
     slash[1] = 0;
+    snprintf(g_log_dir, sizeof g_log_dir, "%s", dir);
     if (snprintf(g_log_latest, sizeof g_log_latest, "%slasrecomp.log", dir) >= (int)sizeof g_log_latest) return;
     unsigned long long hash = 14695981039346656037ull;
     for (const unsigned char *p = (const unsigned char *)g_log_latest; *p; p++) hash = (hash ^ *p) * 1099511628211ull;
@@ -519,6 +585,13 @@ static void log_to_file_without_console(void) {
     if (!lock_logs()) return;
     FILETIME now; GetSystemTimeAsFileTime(&now);
     unsigned long long stamp = ((unsigned long long)now.dwHighDateTime << 32) | now.dwLowDateTime;
+    if (fresh) {  // (after every earlier launch, even within one clock tick or after the clock went back)
+        size_t n;
+        SessionLog *logs = list_logs(dir, &n);
+        unsigned long long last = n ? strtoull(logs[0].name + 17, NULL, 16) : 0;
+        if (stamp <= last) stamp = last + 1;
+        free(logs);
+    }
     int used = fresh ? snprintf(g_log_path, sizeof g_log_path, "%slasrecomp-backup-%016llx-%lu.log", dir, stamp,
                                (unsigned long)GetCurrentProcessId())
                      : snprintf(g_log_path, sizeof g_log_path, "%s", inherited);
@@ -564,11 +637,17 @@ static void log_to_file_without_console(void) {
                 if (!staged) DeleteFileA(next);
             }
         }
-        if (staged) {
-            MoveFileExA(next, g_log_latest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-            DeleteFileA(next);
-        }
+        g_alias_stale = !staged || !replace_alias(next);
+        if (staged) DeleteFileA(next);
+        if (staged && g_alias_stale)
+            fprintf(stderr, "[log] lasrecomp.log still names an older run (move %lu, rename %lu); copying it on exit\n",
+                    g_alias_err[0], g_alias_err[1]);
+        // A relaunched game (plat_exec) publishes this session's log on exit: it needs to know too.
+        if (g_alias_stale) _putenv_s("LASRECOMP_LOG_STALE", "1");
         prune_logs(dir);
+    } else {
+        const char *stale = getenv("LASRECOMP_LOG_STALE");
+        g_alias_stale = stale && *stale;
     }
     atexit(publish_log);
     ReleaseMutex(g_log_mutex);

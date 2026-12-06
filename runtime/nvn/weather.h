@@ -18,7 +18,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { WEATHER_OFF, WEATHER_RAIN, WEATHER_SNOW, WEATHER_STORM, WEATHER_BLIZZARD, WEATHER_RANDOM };
+// (On: rolled from the season each time the overworld is entered, weather.c; ini keys by name, so new ones go last)
+enum { WEATHER_OFF, WEATHER_RAIN, WEATHER_SNOW, WEATHER_STORM, WEATHER_BLIZZARD, WEATHER_RANDOM, WEATHER_ON };
 
 typedef struct {
     float vp[16];      // the scene camera's view-projection (rows, the game's GL clip space)
@@ -57,7 +58,9 @@ int weather_current(void);
 
 // ---- the randomizer's weather cycle (seed option "weather-cycle"; runtime/nvn/weather_cycle.c): the weather
 // changes on its own, saved with each save slot; the Cosmetics tab's Weather row is locked while it's on
-bool weather_cycle_on(void);
+bool weather_cycle_on(void);       // the seed's option
+bool weather_cycle_running(void);  // the cycle runs: the seed's option, or Weather On
+int weather_setting(void);         // the Weather row (or LARECOMP_WEATHER)
 int weather_cycle_kind(float *level);  // the weather showing now and how strongly (0..1: a change fading)
 void weather_cycle_tick(void);         // game thread, every frame
 void weather_cycle_scene(void);        // the renderer: a scene composite was drawn (the cycle's clock runs)
@@ -103,6 +106,10 @@ float weather_snow_now(void);  // (their time base: the weather's time)
 // A tree drawn this frame (the renderer: a scenery actor with canopy maps; its model's world position): which shaken
 // tree slot it is (1..6, its snow regrowing after a bonk), 0: none
 int weather_snow_tree(const float pos[3]);
+// In Winter (issue #831): whether the snow pass should look for trees (a bonk turns one green), and how green the tree
+// at pos shows now (0: the season's colours, 1: the game's own)
+bool weather_trees_on(void);
+float weather_tree_green(const float pos[3]);
 // A scenery-looking actor drawn this frame (one drawn with the level's own shaders): whether it is animated - an
 // animal (its vertex data, posed for each frame, keeps changing), not a prop or a rock (still). key: its vertex
 // buffer's address, vtx / size: the data there. Render thread
