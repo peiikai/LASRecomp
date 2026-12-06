@@ -1246,6 +1246,8 @@ static void update_dialog(float s) {
     }
 }
 
+extern "C" bool crash_consent_popup(float s, ImFont *title);  // menu.mm
+
 // First PLAY ever, before the menu note: authentic 16:9 or the unlocked (fill the window) aspect ratio.
 static bool aspect_prompt(float s) {
     bool done = false;
@@ -3109,6 +3111,9 @@ extern "C" void launcher_run(const char *root) {
                     else ImGui::OpenPopup("##menutip");
                 }
                 if (menu_tip(s)) play = true;
+                {   // the one-time crash reports question (builds with them: runtime/crashreport.h), when nothing else is asked
+                    if (!play) crash_consent_popup(s, g_font_menu);
+                }
                 plastic_widgets(false), menu_style_end();
                 ImGui::SetCursorPosX(x0);
                 if (g_refocus == SETTINGS) ImGui::SetKeyboardFocusHere(), g_refocus = MAIN;  // (back from Settings: it

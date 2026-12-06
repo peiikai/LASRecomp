@@ -103,6 +103,18 @@ jobs:
           cmake --install sdl-build
       - name: App builds
         run: make -j"$(nproc)" build/lasrecomp DEPS="$HOME/sdl3"
+      # opt-in crash reports (runtime/crashreport.cpp): the CRASH_REPORTS=1 build release / nightly CI makes when the
+      # SENTRY_DSN secret exists, here without a DSN (it never reports)
+      - name: Crash reports cache
+        uses: actions/cache@v4
+        with:
+          path: build/sentry
+          key: sentry-ubuntu-24.04-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: App builds with crash reports (sentry-native)
+        run: |
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev  # (crashpad_handler)
+          make deps-sentry
+          make -j"$(nproc)" build/cr/lasrecomp B=build/cr CRASH_REPORTS=1 DEPS="$HOME/sdl3" && test -x build/cr/crashpad_handler
       - name: Build cache and resume tests
         run: |
           python3 tools/test_build_cache.py
@@ -362,6 +374,18 @@ jobs:
         run: brew install sdl3 ffmpeg
       - name: App builds
         run: make -j"$(sysctl -n hw.ncpu)" build/lasrecomp
+      # opt-in crash reports (runtime/crashreport.cpp): the CRASH_REPORTS=1 build release / nightly CI makes when the
+      # SENTRY_DSN secret exists, here without a DSN (it never reports)
+      - name: Crash reports cache
+        uses: actions/cache@v4
+        with:
+          path: build/sentry
+          key: sentry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: App builds with crash reports (sentry-native)
+        run: |
+          command -v ninja >/dev/null || brew install ninja
+          make deps-sentry
+          make -j"$(sysctl -n hw.ncpu)" build/cr/lasrecomp B=build/cr CRASH_REPORTS=1 && test -x build/cr/crashpad_handler
       - name: SIMD rounding and host-state regression
         run: |
           clang -std=gnu11 -O1 -pthread tools/test_simd_rounding.c -o build/test-simd-rounding
@@ -563,9 +587,20 @@ jobs:
           update: true
           install: make git python curl tar xz unzip
           pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
-            vulkan-memory-allocator:p
+            vulkan-memory-allocator:p cmake:p ninja:p
       - name: App builds
         run: make -j"$(nproc)" build/lasrecomp.exe
+      # opt-in crash reports (runtime/crashreport.cpp): the CRASH_REPORTS=1 build release / nightly CI makes when the
+      # SENTRY_DSN secret exists, here without a DSN (it never reports)
+      - name: Crash reports cache
+        uses: actions/cache@v4
+        with:
+          path: build/sentry
+          key: sentry-${{ runner.os }}-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: App builds with crash reports (sentry-native)
+        run: |
+          make deps-sentry
+          make -j"$(nproc)" build/cr/lasrecomp.exe B=build/cr CRASH_REPORTS=1 && test -x build/cr/crashpad_handler.exe && test -f build/cr/lasrecomp.pdb
       - name: Build cache and resume tests
         run: |
           python3 tools/test_build_cache.py

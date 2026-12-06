@@ -34,6 +34,13 @@ C="$APP/Contents"
 mkdir -p "$C/MacOS" "$C/Frameworks" "$C/Resources"
 cp "$EXE" "$C/MacOS/lasrecomp"
 strip -S "$C/MacOS/lasrecomp"  # (debug-map entries only: the symbols crash reports name functions by stay)
+# opt-in crash reports (CRASH_REPORTS=1 builds: runtime/crashreport.cpp): crashpad's handler next to the executable,
+# signed below with the rest
+if nm "$EXE" | grep ' _sentry_init$' >/dev/null; then
+    [ -x "$(dirname "$EXE")/crashpad_handler" ] || { echo "$EXE has crash reports but no crashpad_handler beside it"; exit 1; }
+    cp "$(dirname "$EXE")/crashpad_handler" "$C/MacOS/crashpad_handler"
+    strip -S "$C/MacOS/crashpad_handler"
+fi
 # Sparkle: the framework as released (its own ad-hoc signatures kept: ditto), the feed of this build's channel, and
 # the update key's public half (runtime/update.cpp UPDATE_PUBLIC_KEY, hex there, base64 here). Until the key exists
 # (all zeros) the app gets no feed and Sparkle stays off.

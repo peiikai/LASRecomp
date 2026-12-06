@@ -1,0 +1,307 @@
+// Opt-in crash reports (runtime/crashreport.h): sentry-native with its crashpad backend.
+//
+// The setup follows borealis' sentry module (github.com/encounter/borealis, src/sentry.cpp and
+// src/sentry_config.cpp, MIT licence, Copyright (c) 2026 Luke Street), as used by Dusklight: consent required before
+// anything is sent, the database in the cache folder, the log attached, release <app>@<version>, branch and build type
+// tags, environment overrides for debugging. Ours keeps the consent in larecomp.ini (settings.crash_reports) and
+// attaches a copy of the log with the home folder written as ~ (crashreport_on_crash).
+//
+// Debug overrides (environment):
+//   LARECOMP_SENTRY_ENABLED=0     no crash reporting this run
+//   LARECOMP_SENTRY_DSN=<dsn>     report to another project (also makes a CRASH_REPORTS=1 build without a DSN report)
+//   LARECOMP_SENTRY_DEBUG=1       sentry's own log lines in lasrecomp.log
+//   LARECOMP_SENTRY_ENVIRONMENT=x the report's environment instead of the build's (release / nightly / development)
+//   LARECOMP_CRASH_TEST=<kind>[:<seconds>]  a deliberate crash after <seconds> (default 5) on its own thread, to test
+//                                 the whole path: segv (a bad write), abort (abort()), fatal (the runtime's FATAL)
+#include "crashreport.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+extern "C" {
+#include "platform.h"
+#include "settings.h"
+}
+
+#ifndef LARECOMP_SENTRY
+#define LARECOMP_SENTRY 0
+#endif
+
+#if LARECOMP_SENTRY
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <string>
+#include <sentry.h>
+#ifdef _WIN32
+#include <io.h>
+#include <windows.h>
+#endif
+#ifdef __APPLE__
+#include <sys/param.h>
+#endif
+#ifndef O_BINARY
+#define O_BINARY 0
+#endif
+
+#ifndef LARECOMP_SENTRY_DSN
+#define LARECOMP_SENTRY_DSN ""
+#endif
+#ifndef LARECOMP_SENTRY_ENV
+#define LARECOMP_SENTRY_ENV "development"
+#endif
+#ifndef LARECOMP_GIT_BRANCH
+#define LARECOMP_GIT_BRANCH "unknown"
+#endif
+
+extern "C" const char *larecomp_version(void);  // runtime/ui/launcher.mm
+extern "C" const char *rt_data_root(void);      // runtime/paths.h
+extern "C" const char *plat_log_path(void);     // runtime/platform/<os>.c: lasrecomp.log ("" when none)
+extern "C" void rt_fatal_trace(void);
+
+static bool g_on;                     // sentry_init succeeded
+static char g_log[1100];              // the log the report copies
+static char g_copy[1100];             // the copy (in the database folder): the report's attachment
+static char g_home[2][600];           // the home folder as the log may spell it (Windows: \ and /)
+static size_t g_home_len[2];
+
+static bool truthy(const char *v) {
+    return v && (!strcmp(v, "1") || !strcasecmp(v, "true") || !strcasecmp(v, "yes") || !strcasecmp(v, "on"));
+}
+
+// lasrecomp.log, or (a run from a terminal or test script) the file stderr goes to
+static void find_log(void) {
+    const char *p = plat_log_path();
+    if (p && *p) { snprintf(g_log, sizeof g_log, "%s", p); return; }
+#if defined(__APPLE__)
+    char path[MAXPATHLEN];
+    struct stat st;
+    if (!fstat(2, &st) && S_ISREG(st.st_mode) && fcntl(2, F_GETPATH, path) != -1) snprintf(g_log, sizeof g_log, "%s", path);
+#elif defined(__linux__)
+    char path[1024];
+    struct stat st;
+    ssize_t n = readlink("/proc/self/fd/2", path, sizeof path - 1);
+    if (n > 0 && !fstat(2, &st) && S_ISREG(st.st_mode)) path[n] = 0, snprintf(g_log, sizeof g_log, "%s", path);
+#endif
+}
+
+static void find_home(void) {
+#ifdef _WIN32
+    const char *h = getenv("USERPROFILE");
+#else
+    const char *h = getenv("HOME");
+#endif
+    if (!h || strlen(h) < 4 || strlen(h) >= sizeof g_home[0]) return;  // (a home of "/" or "C:\": nothing to hide)
+    snprintf(g_home[0], sizeof g_home[0], "%s", h);
+    while (g_home[0][0] && strchr("/\\", g_home[0][strlen(g_home[0]) - 1])) g_home[0][strlen(g_home[0]) - 1] = 0;
+    g_home_len[0] = strlen(g_home[0]);
+#ifdef _WIN32
+    snprintf(g_home[1], sizeof g_home[1], "%s", g_home[0]);
+    for (char *c = g_home[1]; *c; c++) if (*c == '\\') *c = '/';
+    g_home_len[1] = strcmp(g_home[0], g_home[1]) ? g_home_len[0] : 0;
+#endif
+}
+
+#ifdef _WIN32
+static std::wstring wide(const char *s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    std::wstring w(n > 0 ? n - 1 : 0, L'\0');
+    if (n > 1) MultiByteToWideChar(CP_UTF8, 0, s, -1, &w[0], n);
+    return w;
+}
+#endif
+
+static void make_dir(const char *p) {
+#ifdef _WIN32
+    _wmkdir(wide(p).c_str());
+#else
+    mkdir(p, 0755);
+#endif
+}
+
+static void *crash_test_thread(void *arg) {
+    const char *spec = (const char *)arg;
+    const char *colon = strchr(spec, ':');
+    int secs = colon ? atoi(colon + 1) : 5;
+    for (int i = 0; i < secs * 10; i++) usleep(100000);
+    fprintf(stderr, "[crashreport] LARECOMP_CRASH_TEST: crashing now (%s)\n", spec);
+    if (!strncmp(spec, "abort", 5)) abort();
+    if (!strncmp(spec, "fatal", 5)) { fprintf(stderr, "LARECOMP_CRASH_TEST fatal error\n"); rt_fatal_trace(); }
+    *(volatile int *)(uintptr_t)0x10 = 1;  // segv
+    return NULL;
+}
+
+void crashreport_init(void) {
+    if (g_on) return;
+    const char *en = getenv("LARECOMP_SENTRY_ENABLED");
+    if (en && *en && !truthy(en)) { fprintf(stderr, "[crashreport] off (LARECOMP_SENTRY_ENABLED)\n"); return; }
+    const char *dsn = getenv("LARECOMP_SENTRY_DSN");
+    if (!dsn || !*dsn) dsn = LARECOMP_SENTRY_DSN;
+    if (!*dsn) { fprintf(stderr, "[crashreport] not set up in this build\n"); return; }
+
+    char exe[1024], handler[1100], db[1100];
+    if (!plat_exe_path(exe, sizeof exe)) return;
+    char *slash = strrchr(exe, '/');
+#ifdef _WIN32
+    char *bs = strrchr(exe, '\\');
+    if (!slash || (bs && bs > slash)) slash = bs;
+    snprintf(handler, sizeof handler, "%.*s/crashpad_handler.exe", slash ? (int)(slash - exe) : 1, slash ? exe : ".");
+#else
+    snprintf(handler, sizeof handler, "%.*s/crashpad_handler", slash ? (int)(slash - exe) : 1, slash ? exe : ".");
+#endif
+    struct stat st;
+    if (stat(handler, &st)) { fprintf(stderr, "[crashreport] off: no crashpad_handler next to the program\n"); return; }
+    snprintf(db, sizeof db, "%s/cache", rt_data_root());
+    make_dir(db);
+    snprintf(db, sizeof db, "%s/cache/crashreports", rt_data_root());
+    make_dir(db);
+    snprintf(g_copy, sizeof g_copy, "%s/lasrecomp.log", db);
+    remove(g_copy);  // (an earlier crash's copy: never attached to this run's report)
+    find_log();
+    find_home();
+
+    const char *env = getenv("LARECOMP_SENTRY_ENVIRONMENT");
+    if (!env || !*env) env = LARECOMP_SENTRY_ENV;
+    const char *ver = larecomp_version();
+    std::string release = std::string("reawakening@") + ver;
+    const char *kind = !strncmp(ver, "nightly-", 8) ? "nightly" : !strncmp(ver, "test-", 5) ? "test" : env;
+
+    sentry_options_t *o = sentry_options_new();
+    if (!o) return;
+    sentry_options_set_dsn(o, dsn);
+    sentry_options_set_release(o, release.c_str());
+    sentry_options_set_environment(o, env);
+    sentry_options_set_debug(o, truthy(getenv("LARECOMP_SENTRY_DEBUG")));
+    sentry_options_set_require_user_consent(o, 1);
+    sentry_options_set_auto_session_tracking(o, 0);  // (crash reports only: no per-launch session pings)
+    sentry_options_set_max_breadcrumbs(o, 0);
+    sentry_options_set_cache_keep(o, 1);
+#ifdef _WIN32
+    sentry_options_set_handler_pathw(o, wide(handler).c_str());
+    sentry_options_set_database_pathw(o, wide(db).c_str());
+    if (g_log[0]) sentry_options_add_attachmentw(o, wide(g_copy).c_str());
+#else
+    sentry_options_set_handler_path(o, handler);
+    sentry_options_set_database_path(o, db);
+    if (g_log[0]) sentry_options_add_attachment(o, g_copy);
+#endif
+    if (sentry_init(o) != 0) { fprintf(stderr, "[crashreport] sentry_init failed\n"); return; }
+    g_on = true;
+    sentry_set_tag("git_branch", LARECOMP_GIT_BRANCH);
+    sentry_set_tag("build_type", kind);
+    // the setting is the one place the answer lives: sentry's own copy follows it
+    if (g_settings.crash_reports > 0) sentry_user_consent_give();
+    else if (g_settings.crash_reports == 0) sentry_user_consent_revoke();
+    else sentry_user_consent_reset();
+    fprintf(stderr, "[crashreport] ready (%s, %s; sending: %s)\n", release.c_str(), env,
+            g_settings.crash_reports > 0 ? "yes" : g_settings.crash_reports == 0 ? "no" : "not asked yet");
+
+    static char test[64];
+    const char *t = getenv("LARECOMP_CRASH_TEST");
+    if (t && *t) {
+        snprintf(test, sizeof test, "%s", t);
+        pthread_t th;
+        if (!pthread_create(&th, NULL, crash_test_thread, test)) pthread_detach(th);
+    }
+}
+
+void crashreport_shutdown(void) {
+    if (g_on) sentry_close(), g_on = false;
+}
+
+bool crashreport_available(void) { return g_on; }
+
+void crashreport_set(bool on) {
+    g_settings.crash_reports = on ? 1 : 0;
+    settings_save();
+    if (!g_on) return;
+    if (on) sentry_user_consent_give();
+    else sentry_user_consent_revoke();
+    fprintf(stderr, "[crashreport] sending crash reports: %s\n", on ? "yes" : "no");
+}
+
+// ---- the crash: the log copied for the report, the home folder written as ~ (plain file calls, a static buffer)
+
+static char g_buf[1 << 20];
+
+static void put(int fd, const char *p, size_t n) {
+    while (n) {
+        ssize_t w = write(fd, p, n);
+        if (w <= 0) return;
+        p += w, n -= (size_t)w;
+    }
+}
+
+// [from, to) of the log into out, home replaced
+static void copy_scrubbed(int in, int out, long long from, long long to) {
+    if (lseek(in, (off_t)from, SEEK_SET) < 0) return;
+    size_t keep = 0, longest = g_home_len[0] > g_home_len[1] ? g_home_len[0] : g_home_len[1];
+    long long left = to - from;
+    for (;;) {
+        size_t want = sizeof g_buf - keep;
+        if ((long long)want > left) want = (size_t)left;
+        ssize_t n = want ? read(in, g_buf + keep, want) : 0;
+        bool last = n <= 0;
+        if (n > 0) left -= n;
+        size_t len = keep + (n > 0 ? (size_t)n : 0);
+        // a match may start below `limit` only (the rest waits for the next read, unless this was the last)
+        size_t limit = last ? len : (longest && len >= longest ? len - (longest - 1) : 0);
+        size_t done = 0, i = 0;
+        while (i < limit) {
+            size_t hit = 0;
+            for (int h = 0; h < 2 && !hit; h++)
+                if (g_home_len[h] && i + g_home_len[h] <= len && !memcmp(g_buf + i, g_home[h], g_home_len[h]))
+                    hit = g_home_len[h];
+            if (!hit) { i++; continue; }
+            put(out, g_buf + done, i - done);
+            put(out, "~", 1);
+            i += hit, done = i;
+        }
+        if (done < limit) put(out, g_buf + done, limit - done), done = limit;
+        if (last) { if (done < len) put(out, g_buf + done, len - done); return; }
+        keep = len - done;
+        memmove(g_buf, g_buf + done, keep);
+    }
+}
+
+void crashreport_on_crash(void) {
+    if (!g_on || !g_log[0] || g_settings.crash_reports <= 0) return;
+    fflush(stderr);
+    int in = open(g_log, O_RDONLY | O_BINARY);
+    if (in < 0) return;
+    int out = open(g_copy, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0644);
+    if (out < 0) { close(in); return; }
+    struct stat st;
+    long long size = fstat(in, &st) ? 0 : (long long)st.st_size;
+    const long long head = 256 << 10, tail = 3 << 20;  // (a long session: its start and its last 3 MB)
+    if (size <= head + tail) copy_scrubbed(in, out, 0, size);
+    else {
+        copy_scrubbed(in, out, 0, head);
+        static const char cut[] = "\n[crashreport] ... (the middle of the log left out) ...\n";
+        put(out, cut, sizeof cut - 1);
+        copy_scrubbed(in, out, size - tail, size);
+    }
+    close(out);
+    close(in);
+}
+
+#else  // built without crash reports
+
+void crashreport_init(void) {}
+void crashreport_shutdown(void) {}
+bool crashreport_available(void) { return false; }
+void crashreport_set(bool on) { g_settings.crash_reports = on ? 1 : 0; settings_save(); }
+void crashreport_on_crash(void) {}
+
+#endif
+
+bool crashreport_should_ask(void) {
+    if (!crashreport_available() || g_settings.crash_reports >= 0) return false;
+    const char *rl = getenv("RECOMPLAUNCHER"), *nl = getenv("LARECOMP_NO_LAUNCHER");
+    if (rl && *rl && strcmp(rl, "0")) return false;  // (RecompLauncher: never a window that waits; Settings has the row)
+    if ((nl && *nl && strcmp(nl, "0")) || getenv("LARECOMP_INPUT")) return false;  // (test runs)
+    return true;
+}

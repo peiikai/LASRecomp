@@ -248,6 +248,16 @@ Game files, saves, seeds, settings and logs:
 - `--data-dir <dir>` (or `LARECOMP_DATA_ROOT=<dir>`) overrides all of these.
 - For a bug report, attach `lasrecomp.log` from that folder.
 
+### Crash reports
+
+Release and nightly builds can send a report when the game crashes, but only if you say yes. You're asked once at the
+first start, and you can change it any time in Settings > General > Crash reporting.
+
+A report holds your operating system version, CPU type, GPU and driver version, the stack trace, file paths (which
+may include your account name) and the game's log, `lasrecomp.log`, with your home folder written as `~`. Game files,
+saves and seeds are never sent. Reports go to the project's account on [Sentry](https://sentry.io). Builds you make
+yourself never send anything.
+
 ### Resuming game-code builds
 
 If the game-code build is cancelled or interrupted, **Resume game code** continues where it stopped. It also resumes
@@ -357,6 +367,8 @@ none of their files are used):
   ahead-of-time shader approach is what the first-launch shader preparation follows (a shipped list of shader variants,
   built on the player's machine from their own game files)
 - The Switch homebrew community's documentation ([Switchbrew](https://switchbrew.org))
+- **borealis** by encounter (https://github.com/encounter/borealis, MIT) - the crash report setup follows its Sentry
+  module, as used by Dusklight (https://github.com/TwilitRealm/dusklight)
 
 ## Legal
 
@@ -371,7 +383,7 @@ ReAwakening's own code (the recompiler tools, the runtime, the randomizer additi
 Vulkan Memory Allocator (MIT), SMAA (MIT), AMD FSR 1 (MIT), the Baloo 2 and BIZ UDPGothic fonts (SIL OFL 1.1), the Hylia Serif font (free, not for profit), the DejaVu Sans font (Bitstream Vera / DejaVu license), SDL 3 (zlib), FFmpeg (LGPL 2.1+, linked dynamically, and statically in the iOS app), the
 Zig compiler (MIT; its LLVM / Clang / LLD: Apache 2.0 with LLVM exceptions; its C library headers keep their own
 licenses), the iOS kit's Mach-O linker (LLD as built by the Rust project: Apache 2.0 with LLVM exceptions), miniz
-(MIT: the iOS kit and the .ipa it makes), Monocypher (CC0: update signatures), yyjson (MIT: seed files), rgbcx (MIT: randomizer textures), Sparkle (MIT: the macOS updater). The iOS app links SDL 3 and FFmpeg (LGPL 2.1+) statically; the app's `LICENSES/` folder carries each one's licence text, its sources are this repository plus the
+(MIT: the iOS kit and the .ipa it makes), Monocypher (CC0: update signatures), yyjson (MIT: seed files), rgbcx (MIT: randomizer textures), Sparkle (MIT: the macOS updater), sentry-native (MIT) and Crashpad (Apache 2.0: opt-in crash reports). The iOS app links SDL 3 and FFmpeg (LGPL 2.1+) statically; the app's `LICENSES/` folder carries each one's licence text, its sources are this repository plus the
 versions in the table (the LGPL libraries can be relinked: `make deps-ios` builds them from source, `make ipa` the
 app), and the game code library it embeds is built from the player's own game files and never shared. The license covers ReAwakening's code only - it grants
 nothing for Nintendo's game, which you must supply yourself.

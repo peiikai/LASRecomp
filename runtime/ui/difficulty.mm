@@ -13,6 +13,8 @@
 
 extern "C" {
 #include "../hle.h"
+#include "../crashreport.h"
+extern "C" const char *crash_report_text(void);  // menu.mm
 #include "../settings.h"
 int game_in_play(void);
 int rt_hookshot_seed_forced(void);  // hle/hookshot.c
@@ -108,6 +110,10 @@ extern "C" void general_draw(float scale) {
     if (opt_toggle("Show achievement popups", &g_settings.achievement_popups, false,
                    "Shows a short popup when you earn an achievement."))
         settings_save();
+    if (crashreport_available()) {  // (builds with crash reports only: runtime/crashreport.h)
+        bool on = g_settings.crash_reports > 0;
+        if (opt_toggle("Crash reporting", &on, false, crash_report_text())) crashreport_set(on);
+    }
 
     // run timer / LiveSplit (runtime/hle/run_timer.c, runtime/livesplit.c, runtime/ui/race_overlay.mm)
     opt_section("Speedrun");

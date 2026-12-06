@@ -267,6 +267,20 @@ All of these write to the log (`lasrecomp.log` in the data folder, or the run's 
 | `LARECOMP_SAVE_MSL` | 1 | Write translated shaders to `build/msl/` (Metal) or `build/glsl/` (Vulkan), with the source pc as comments. |
 | `LARECOMP_HLE_SKIP` | text | Turn off the host replacement of game functions whose name contains this text. |
 
+### Crash reports
+
+Only in builds made with `CRASH_REPORTS=1` (release and nightly CI with the `SENTRY_DSN` secret; locally `make
+deps-sentry` first). See `runtime/crashreport.cpp`.
+
+| Variable | Values | What it does |
+|---|---|---|
+| `LARECOMP_SENTRY_DSN` | DSN | Report to this project instead of the build's (a `CRASH_REPORTS=1` build without a DSN reports only with this). |
+| `LARECOMP_SENTRY_ENABLED` | 0 | No crash reporting this run. |
+| `LARECOMP_SENTRY_DEBUG` | 1 | sentry-native's own log lines in the log. |
+| `LARECOMP_SENTRY_ENVIRONMENT` | name | The reports' environment instead of the build's (`release`, `nightly`, `development`). |
+| `LARECOMP_CRASH_TEST` | `segv`, `abort` or `fatal`, then `:<seconds>` | Crash on purpose after that many seconds (default 5), to test the whole path. |
+| `LARECOMP_CRASH_CONSENT_TEST` | `enable` / `disable` | Press that button in the consent window a moment after it opens. |
+
 ## Rendering (shared)
 
 These work on both Metal and Vulkan unless noted.

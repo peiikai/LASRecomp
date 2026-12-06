@@ -8,8 +8,10 @@
 #include <psapi.h>  // (K32GetProcessMemoryInfo: in kernel32, no psapi.lib)
 #include <timeapi.h>
 #include <io.h>
+#include <signal.h>
 #include <wchar.h>
 
+#include "crashreport.h"
 #include "../platform.h"
 
 void rt_crash_explain(char *out, size_t n, const char *log_path);  // runtime/crash_explain.c
@@ -555,6 +557,7 @@ bool plat_cli_write(const char *s, size_t n) {
     return true;
 }
 
+const char *plat_log_path(void) { return g_log_path; }
 bool plat_cli_tty(void) { return g_cli_console && (g_log_path[0] || g_cli_attached); }
 
 static void log_to_file_without_console(void) {
@@ -845,8 +848,13 @@ void plat_print_backtrace(void) {
     }
 }
 
+// The filter that was there before ours: crashpad's, when crash reports are on (runtime/crashreport.h)
+static LPTOP_LEVEL_EXCEPTION_FILTER g_prev_filter;
+#define LAS_FATAL_EXCEPTION 0xE04C4153u  // (plat_fatal_handoff: a fatal error, described already)
+
 static LONG WINAPI unhandled_filter(EXCEPTION_POINTERS *ep) {
     EXCEPTION_RECORD *er = ep->ExceptionRecord;
+    if (er->ExceptionCode == LAS_FATAL_EXCEPTION) return g_prev_filter ? g_prev_filter(ep) : EXCEPTION_CONTINUE_SEARCH;
     uint64_t fa = er->NumberParameters >= 2 ? er->ExceptionInformation[1] : 0;
     char what[48];
     snprintf(what, sizeof what, "exception %08lx", er->ExceptionCode);
@@ -859,7 +867,15 @@ static LONG WINAPI unhandled_filter(EXCEPTION_POINTERS *ep) {
     if (VirtualQuery((void *)(uintptr_t)CTX_SP(ep->ContextRecord), &mi, sizeof mi) && mi.State == MEM_COMMIT)
         lr = *(uint64_t *)(uintptr_t)CTX_SP(ep->ContextRecord);
 #endif
-    rt_fault_report(what, fa, CTX_PC(ep->ContextRecord), lr);
+    rt_fault_describe(what, fa, CTX_PC(ep->ContextRecord), lr);
+    if (g_prev_filter) return g_prev_filter(ep);  // (crashpad: the report, with the exception's own state)
+    signal(SIGABRT, SIG_DFL);
+    abort();
+}
+
+// A fatal error (rt_fatal_trace) with crash reports on: an exception crashpad's filter takes (it never sees abort())
+void plat_fatal_handoff(void) {
+    if (g_prev_filter && crashreport_available()) RaiseException(LAS_FATAL_EXCEPTION, EXCEPTION_NONCONTINUABLE, 0, NULL);
 }
 
 void plat_crash_handler_install(void) {
@@ -867,7 +883,7 @@ void plat_crash_handler_install(void) {
     SetThreadStackGuarantee(&guarantee);
     if (g_report_crashes) return;
     g_report_crashes = true;
-    SetUnhandledExceptionFilter(unhandled_filter);
+    g_prev_filter = SetUnhandledExceptionFilter(unhandled_filter);
 }
 
 // ---- POSIX shims (win_compat.h)
