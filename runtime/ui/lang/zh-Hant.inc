@@ -186,7 +186,7 @@
 {"Shortcut 1", "快捷鍵1"},
 {"Shortcut 2", "快捷鍵2"},
 {"Controller", "控制器"},
-{"Keyboard", "鍵盤"},
+{"Mouse & Keyboard", "滑鼠和鍵盤"},
 {"Swapped. %s is on %s now.", "已交換。%s現在在%s上。"},
 {"Swapped. Shortcut %d is %s now.", "已交換。快捷鍵%d現在是%s。"},
 {"The game uses that button. Hold it with a second button.", "遊戲會用到這個按鈕。請和另一個按鈕一起按住。"},

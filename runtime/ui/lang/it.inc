@@ -186,7 +186,7 @@
 {"Shortcut 1", "Scorciatoia 1"},
 {"Shortcut 2", "Scorciatoia 2"},
 {"Controller", "Controller"},
-{"Keyboard", "Tastiera"},
+{"Mouse & Keyboard", "Mouse e tastiera"},
 {"Swapped. %s is on %s now.", "Scambiati. Ora %s è su %s."},
 {"Swapped. Shortcut %d is %s now.", "Scambiate. La scorciatoia %d ora è %s."},
 {"The game uses that button. Hold it with a second button.", "Il gioco usa quel pulsante. Tienilo premuto insieme a un secondo pulsante."},

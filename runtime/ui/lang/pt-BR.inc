@@ -186,7 +186,7 @@
 {"Shortcut 1", "Atalho 1"},
 {"Shortcut 2", "Atalho 2"},
 {"Controller", "Controle"},
-{"Keyboard", "Teclado"},
+{"Mouse & Keyboard", "Mouse e teclado"},
 {"Swapped. %s is on %s now.", "Trocado. %s agora está em %s."},
 {"Swapped. Shortcut %d is %s now.", "Trocado. O atalho %d agora é %s."},
 {"The game uses that button. Hold it with a second button.", "O jogo usa esse botão. Segure-o junto com um segundo botão."},

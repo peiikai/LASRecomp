@@ -186,7 +186,7 @@
 {"Shortcut 1", "ショートカット1"},
 {"Shortcut 2", "ショートカット2"},
 {"Controller", "コントローラー"},
-{"Keyboard", "キーボード"},
+{"Mouse & Keyboard", "マウス＆キーボード"},
 {"Swapped. %s is on %s now.", "入れ替えました。%s は %s になりました。"},
 {"Swapped. Shortcut %d is %s now.", "入れ替えました。ショートカット%dは%sになりました。"},
 {"The game uses that button. Hold it with a second button.", "そのボタンはゲームで使われています。2つ目のボタンと一緒に押してください。"},

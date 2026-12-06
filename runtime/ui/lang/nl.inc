@@ -186,7 +186,7 @@
 {"Shortcut 1", "Sneltoets 1"},
 {"Shortcut 2", "Sneltoets 2"},
 {"Controller", "Controller"},
-{"Keyboard", "Toetsenbord"},
+{"Mouse & Keyboard", "Muis en toetsenbord"},
 {"Swapped. %s is on %s now.", "Omgewisseld. %s zit nu op %s."},
 {"Swapped. Shortcut %d is %s now.", "Gewisseld. Sneltoets %d is nu %s."},
 {"The game uses that button. Hold it with a second button.", "Het spel gebruikt die knop. Houd hem samen met een tweede knop ingedrukt."},

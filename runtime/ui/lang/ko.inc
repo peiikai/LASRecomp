@@ -186,7 +186,7 @@
 {"Shortcut 1", "단축키 1"},
 {"Shortcut 2", "단축키 2"},
 {"Controller", "컨트롤러"},
-{"Keyboard", "키보드"},
+{"Mouse & Keyboard", "마우스 및 키보드"},
 {"Swapped. %s is on %s now.", "맞바꿨습니다. 이제 %s은(는) %s에 있습니다."},
 {"Swapped. Shortcut %d is %s now.", "서로 바꿨습니다. 이제 단축키 %d은(는) %s입니다."},
 {"The game uses that button. Hold it with a second button.", "게임에서 쓰는 버튼입니다. 두 번째 버튼과 함께 누르세요."},

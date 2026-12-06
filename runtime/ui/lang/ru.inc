@@ -186,7 +186,7 @@
 {"Shortcut 1", "Быстрый вызов 1"},
 {"Shortcut 2", "Быстрый вызов 2"},
 {"Controller", "Контроллер"},
-{"Keyboard", "Клавиатура"},
+{"Mouse & Keyboard", "Мышь и клавиатура"},
 {"Swapped. %s is on %s now.", "Поменяно местами. %s теперь на %s."},
 {"Swapped. Shortcut %d is %s now.", "Поменяно. Быстрый вызов %d теперь: %s."},
 {"The game uses that button. Hold it with a second button.", "Эта кнопка используется в игре. Удерживайте ее вместе со второй кнопкой."},
