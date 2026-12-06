@@ -729,8 +729,6 @@ static void tab_display(void) {
                    "current level. Mostly for testing and bug reports.");
         opt_child_end();
     }
-    opt_toggle("Show achievement popups", &g_settings.achievement_popups, false,
-               "Shows a short popup when you earn an achievement.");
 #ifdef __APPLE__
     if (opt_toggle("Metal HUD", &g_settings.metal_hud, false,
                    "Shows Apple's performance overlay with frame rate, GPU time and memory. Turning it on may need a "
