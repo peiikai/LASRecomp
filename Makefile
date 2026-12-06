@@ -223,7 +223,7 @@ LDFLAGS += -lcurl -lbsm -framework IOKit -framework Security -framework Applicat
 else ifeq ($(PLATFORM),linux)
 LDFLAGS += -lunwind  # (sentry-native's own copy, built with it: its stack walking)
 else ifeq ($(PLATFORM),windows)
-LDFLAGS += -lwinhttp -ldbghelp -lversion -lshlwapi
+LDFLAGS += -lwinhttp -ldbghelp -lversion -lshlwapi -lsynchronization  # (crashpad: WaitOnAddress)
 endif
 endif
 # (the flags as a file: crashreport.o is compiled again when they change)

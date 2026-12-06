@@ -11,7 +11,7 @@
 #include <signal.h>
 #include <wchar.h>
 
-#include "crashreport.h"
+#include "../crashreport.h"
 #include "../platform.h"
 
 void rt_crash_explain(char *out, size_t n, const char *log_path);  // runtime/crash_explain.c
