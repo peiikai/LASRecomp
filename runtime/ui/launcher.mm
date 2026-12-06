@@ -1256,11 +1256,13 @@ static bool aspect_prompt(float s) {
     bool open = ImGui::BeginPopupModal("##aspect", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::PopStyleVar();
+    static bool popups_page = false;  // (page 2: the achievement popups, after the aspect pick)
     if (open) {  // (in the menus' look, as the data folder's question: the caller turns the pieces on)
         ImGui::PushFont(g_font_small);
         ImGui::PushFont(g_font_menu);
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(plastic_col(plastic_theme().title), "%s", L("How would you like to play?"));
+        ImGui::TextColored(plastic_col(plastic_theme().title), "%s",
+                           L(popups_page ? "Show achievement popups?" : "How would you like to play?"));
         ImGui::PopFont();
         ImGui::Spacing();
         ImGui::TextColored(plastic_col(plastic_theme().text_dim), "%s", L("You can change this any time in Settings."));
@@ -1269,19 +1271,30 @@ static bool aspect_prompt(float s) {
         float bw = 300 * s, gap = 20 * s;
         ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
         int pick = -1;
-        ImGui::SetItemDefaultFocus();
-        if (ImGui::Button(L("Original 16:9"), ImVec2(bw, 44 * s))) pick = ASPECT_ORIGINAL;
-        ImGui::SameLine(0, gap);
-        if (ImGui::Button(L("Unlocked, fill the screen"), ImVec2(bw, 44 * s))) pick = ASPECT_UNLOCKED;
-        ImGui::Dummy(ImVec2(0, 10 * s));
-        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
-        ImGui::Checkbox(L("Show achievement popups"), &g_settings.achievement_popups);  // (off: vanilla)
-        if (pick >= 0) {
-            g_settings.aspect = pick;
-            g_settings.aspect_asked = true;
-            settings_save();
-            ImGui::CloseCurrentPopup();
-            done = true;
+        static bool focus_next = false;  // (the new page's first button takes the focus)
+        if (ImGui::IsWindowAppearing()) popups_page = false;
+        if (focus_next) ImGui::SetKeyboardFocusHere(), focus_next = false;
+        else ImGui::SetItemDefaultFocus();
+        if (!popups_page) {
+            if (ImGui::Button(L("Original 16:9"), ImVec2(bw, 44 * s))) pick = ASPECT_ORIGINAL;
+            ImGui::SameLine(0, gap);
+            if (ImGui::Button(L("Unlocked, fill the screen"), ImVec2(bw, 44 * s))) pick = ASPECT_UNLOCKED;
+            if (pick >= 0) {
+                g_settings.aspect = pick;
+                popups_page = focus_next = true;
+            }
+        } else {  // (off first: vanilla)
+            if (ImGui::Button(L("No popups"), ImVec2(bw, 44 * s))) pick = 0;
+            ImGui::SameLine(0, gap);
+            if (ImGui::Button(L("Show popups"), ImVec2(bw, 44 * s))) pick = 1;
+            if (pick >= 0) {
+                g_settings.achievement_popups = pick == 1;
+                g_settings.aspect_asked = true;
+                settings_save();
+                ImGui::CloseCurrentPopup();
+                popups_page = false;
+                done = true;
+            }
         }
         ImGui::PopFont();
         ImGui::EndPopup();
