@@ -1,6 +1,6 @@
 # Local achievements (development)
 
-This branch adds 88 local achievements for vanilla Link's Awakening.
+This branch adds 97 local achievements for vanilla Link's Awakening.
 The five-shell unlock and the eight activity rules have been smoke-tested in gameplay on macOS/Metal. No account or network service is involved.
 
 ## Behavior
@@ -51,6 +51,11 @@ Stable IDs from LA-001 to LA-106 are in `runtime/achievement_rules.inc`. IDs tha
 - Koholint Cartographer (LA-094): every one of the island map's 23 regions visited (the map's own region flags).
 - Teleport Guru (LA-095): all 4 warp pedestals activated. The save keeps one bit per warp point at 0x5578, in
   `WarpPoint.gsheet` order: 0-3 are the pedestals, 4-9 the spots Manbo's Mambo and the rock-covered holes add.
+- Dungeon Cartographers (LA-107 to LA-115): every room of each dungeon entered (the Wind Fish's Egg has none).
+  Each dungeon record keeps a room bitmap at +8 (see [save-format.md](save-format.md)); the room list is the
+  dungeon's level files, which match `UiDungeonArea.gsheet`. A side-view room marks every cell it covers, except
+  the ones named with L/U (Angler's Tunnel 04AL/04AU, Eagle's Tower 05HL), which mark cell 01A, so those two
+  rules count bit 0 in their place.
 - Missable (LA-096 to LA-106): each dungeon boss and the Evil Orb beaten without taking damage, all Shadow
   Nightmare forms without damage, and waking the Wind Fish without dying once.
 

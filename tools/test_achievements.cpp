@@ -20,7 +20,7 @@ int main(int argc,char **argv) {
     assert(argc==2); std::string path=argv[1];
     std::set<std::string> ids;
     for(const auto &r:catalog()) { assert(ids.insert(r.id).second); assert(r.bytes<=8); assert(r.offset+r.bytes<=SaveSize); }
-    assert(catalog().size()==88);
+    assert(catalog().size()==97);
     Tracker tr; assert(tr.open(path)); Save s=fresh();
     assert(tr.sample(s.data(),s.size()).empty());
     const uint64_t shells20=(1ULL<<20)-1, shells40=(1ULL<<40)-1;
@@ -111,6 +111,13 @@ int main(int argc,char **argv) {
         Save dz=fresh(); put(dz,0x5384,1,2); dz[0x5dde]|=1;
         assert(!progress(catalog()[idx("LA-106")],dz.data()) && progress(catalog()[idx("LA-080")],dz.data()));
         put(dz,0x5384,0,2); assert(progress(catalog()[idx("LA-106")],dz.data()));
+        // Dungeon Cartographers: room bitmaps from a real save (Tail Cave 27 of 29, Bottle Grotto 30 of 32)
+        Save cg=fresh(); put(cg,0xe8,0x0e197d7d4e406060ULL); put(cg,0x108,0x3c7e5a427e247e00ULL);
+        assert(progress(catalog()[idx("LA-107")],cg.data())==27 && catalog()[idx("LA-107")].target==29);
+        assert(progress(catalog()[idx("LA-108")],cg.data())==30 && catalog()[idx("LA-108")].target==32);
+        cg[0x10c]|=0x18; assert(progress(catalog()[idx("LA-108")],cg.data())==32);  // 05D and 05E entered
+        for (const char *id : {"LA-107","LA-108","LA-109","LA-110","LA-111","LA-112","LA-113","LA-114","LA-115"})
+            assert(__builtin_popcountll(catalog()[idx(id)].mask)==(int)catalog()[idx(id)].target);
     }
     // Either fishing flag awards First Catch. The adjacent Rapids flag is a separate rule.
     Tracker activities; assert(activities.open(path + "-activities"));

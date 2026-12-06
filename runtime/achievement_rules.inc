@@ -79,6 +79,15 @@
     {"LA-093", "The Great Dungeon Collector", "Find every Map, Compass and Stone Beak in all 9 dungeons", 0x0, 1, 0x7ULL, 9, Rule::Dungeons, Badge::Dungeon, Section::Collection},
     {"LA-094", "Koholint Cartographer", "Visit every region of the island map", 0x5e40, 4, 0x7fffffULL, 23, Rule::Count, Badge::Moon, Section::Collection},  // UI_FieldMapTraverse_* (1024-1046, UiFieldMapMask)
     {"LA-095", "Teleport Guru", "Activate all 4 warp pedestals", 0x5578, 2, 0xfULL, 4, Rule::Count, Badge::Rapids, Section::Collection},  // warp points found (WarpPoint.gsheet index bits; 0-3 are the pedestals)
+    {"LA-107", "Tail Cave Cartographer", "Enter every room in Tail Cave", 0xe8, 8, 0x0e1d7f7d4e406060ULL, 29, Rule::Count, Badge::Dungeon, Section::Collection},  // the Lv01TailCave rooms in UiDungeonArea
+    {"LA-108", "Bottle Grotto Cartographer", "Enter every room in Bottle Grotto", 0x108, 8, 0x3c7e5a5a7e247e00ULL, 32, Rule::Count, Badge::Dungeon, Section::Collection},  // the Lv02BottleGrotto rooms in UiDungeonArea
+    {"LA-109", "Key Cavern Cartographer", "Enter every room in Key Cavern", 0x128, 8, 0xc6424642e64f0f6fULL, 31, Rule::Count, Badge::Dungeon, Section::Collection},  // the Lv03KeyCavern rooms in UiDungeonArea
+    {"LA-110", "Angler's Tunnel Cartographer", "Enter every room in Angler's Tunnel", 0x148, 8, 0x1b3f3f7e7e5a1801ULL, 35, Rule::Count, Badge::Dungeon, Section::Collection},  // the Lv04AnglersTunnel rooms in UiDungeonArea; its side-view rooms mark cell 01A
+    {"LA-111", "Catfish's Maw Cartographer", "Enter every room in Catfish's Maw", 0x168, 8, 0xf33b3f7be0fe783eULL, 42, Rule::Count, Badge::Dungeon, Section::Collection},  // the Lv05CatfishsMaw rooms in UiDungeonArea
+    {"LA-112", "Face Shrine Cartographer", "Enter every room in Face Shrine", 0x188, 8, 0x7e667effffdb813fULL, 46, Rule::Count, Badge::Dungeon, Section::Collection},  // the Lv06FaceShrine rooms in UiDungeonArea
+    {"LA-113", "Eagle's Tower Cartographer", "Enter every room in Eagle's Tower", 0x1a8, 8, 0x6fffff7f6fffff67ULL, 56, Rule::Count, Badge::Dungeon, Section::Collection},  // the Lv07EagleTower rooms in UiDungeonArea; its side-view rooms mark cell 01A
+    {"LA-114", "Turtle Rock Cartographer", "Enter every room in Turtle Rock", 0x1c8, 8, 0xffffff7e7effffdbULL, 58, Rule::Count, Badge::Dungeon, Section::Collection},  // the Lv08TurtleRock rooms in UiDungeonArea
+    {"LA-115", "Color Dungeon Cartographer", "Enter every room in the Color Dungeon", 0x208, 8, 0x3c3c3c7e66000000ULL, 22, Rule::Count, Badge::Dungeon, Section::Collection},  // the Lv10ClothesDungeon rooms in UiDungeonArea
     // Live (Missable): the boss's own defeat flag (its first level switch) turning on with Link unhurt since he entered
     // the room. The second switch is the intro's DemoClear flag.
     {"LA-096", "Moldorm Mutilator", "Defeat Moldorm without taking damage", 0x5e20, 1, 0x2ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv01TailCave"},  // DoorOpen_Btl_L01_04G_Boss (769)
