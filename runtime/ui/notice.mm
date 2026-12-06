@@ -340,11 +340,23 @@ void interface_draw(float scale) {
     opt_section("Interface");
     if (in_right) opt_mark_next();
     bool open = opt_link("Notifications", "Choose which notifications are shown.", on == nk ? L("All") : on ? L("Some") : L("None"));
+    // the right column holds the Notifications rows only while Notifications is the row chosen on the left (or the
+    // cursor is in them); another left row shows its description there instead (user 2026-12-06)
+    static bool show_kinds;
+    if (open || in_right || opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = true;
     if (focus_right < 0) focus_right = 0, opt_focus_item();
     if (open && !(ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left))) focus_right = 1;
     if (crashreport_available()) {  // (builds with crash reports only: runtime/crashreport.h)
         bool on = g_settings.crash_reports > 0;
         if (opt_toggle("Crash reporting", &on, false, crash_report_text())) crashreport_set(on);
+        if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false;
+    } else show_kinds = true;  // (Notifications the only row: as before)
+    if (!show_kinds && !in_right) {
+        opt_split();
+        opt_desc_text();
+        opt_split_end();
+        in_right = false;
+        return;
     }
     opt_split();
     opt_section("Notifications");
