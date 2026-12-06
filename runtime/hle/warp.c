@@ -782,6 +782,7 @@ void give_item_tick(Cpu *c, uint64_t frame) {
     { extern void weather_player_tick(Cpu *, uint64_t frame); weather_player_tick(c, frame); }  // (after doorjump: Link found)
     { extern void pot_regrow_tick(uint64_t frame); pot_regrow_tick(frame); }  // (after doorjump: Link found)
     { extern void souls_tick(uint64_t frame); souls_tick(frame); }  // (boss / mini-boss souls: runtime/hle/souls.c)
+    { extern void achievements_live_tick(uint64_t frame); achievements_live_tick(frame); }  // (after doorjump: Link found)
     { extern void triforce_tick(void); triforce_tick(); }  // (Triforce hunt: the get message's flags, triforce.c)
     { extern void hookshot_tour_tick(uint64_t frame); hookshot_tour_tick(frame); }
     { extern void flags_ext_tick(void); flags_ext_tick(); }  // (game thread: flag gets / sets happen here too)

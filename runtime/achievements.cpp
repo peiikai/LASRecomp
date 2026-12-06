@@ -14,6 +14,9 @@ unsigned progress(const Rule &r, const uint8_t *save) {
     if (r.mode == Rule::Hearts)
         return 3 + __builtin_popcountll(read_le(save + 0x5558, 2) & 0x1ff) +
                    __builtin_popcountll(read_le(save + 0x5550, 8) & 0xffffffffULL) / 4;
+    if (r.mode == Rule::Live) return 0;
+    if (r.mode == Rule::Deathless)
+        return (read_le(save + r.offset, r.bytes) & r.mask) == r.mask && !read_le(save + 0x5384, 2) ? 1 : 0;
     if (r.mode == Rule::Dungeons) {  // dungeons 1-8 (records 0, 2, ... 14) and the Color Dungeon (18) with all of r.mask
         unsigned n = 0;
         for (unsigned rec : {0, 2, 4, 6, 8, 10, 12, 14, 18}) n += (save[0xe0 + 0x10 * rec + 1] & r.mask) == r.mask;
@@ -27,7 +30,8 @@ unsigned progress(const Rule &r, const uint8_t *save) {
     return __builtin_popcountll(value);
 }
 static bool satisfied(const Rule &r, const uint8_t *s) {
-    return progress(r, s) >= ((r.mode == Rule::Equal || r.mode == Rule::Bits) ? 1 : r.target);
+    if (r.mode == Rule::Live) return false;
+    return progress(r, s) >= ((r.mode == Rule::Equal || r.mode == Rule::Bits || r.mode == Rule::Deathless) ? 1 : r.target);
 }
 const std::vector<Rule> &catalog() {
     static const std::vector<Rule> rules = {
@@ -38,7 +42,7 @@ const std::vector<Rule> &catalog() {
 void Tracker::baseline() { ready_ = false; }
 bool Tracker::open(const std::string &path) {
     path_ = path; error_.clear(); writable_ = false; ready_ = false; imported_ = false;
-    earned_.assign(catalog().size(), false); seen_ = earned_;
+    earned_.assign(catalog().size(), false); seen_ = earned_; order_.clear();
     FILE *f = fopen(path.c_str(), "rb");
     if (!f && errno != ENOENT) { error_ = "Cannot read achievement history"; return false; }
     if (f) {
@@ -50,7 +54,7 @@ bool Tracker::open(const std::string &path) {
             if (sscanf(line, "%31s %lld %c", id, &stamp, &extra) != 2 || stamp <= 0) continue;
             if (!strcmp(id, "IMPORTED")) { imported_ = true; continue; }
             for (size_t i = 0; i < catalog().size(); ++i)
-                if (!strcmp(id, catalog()[i].id)) earned_[i] = true;
+                if (!strcmp(id, catalog()[i].id) && !earned_[i]) earned_[i] = true, order_.push_back(i);
         }
         bool ok = !ferror(f);
         if (fclose(f)) ok = false;
@@ -74,7 +78,7 @@ bool Tracker::import_save(const uint8_t *save) {
     if (fclose(f)) ok = false;
     if (!ok) { error_ = "Cannot save achievement unlock"; return false; }
     for (size_t i = 0; i < catalog().size(); ++i)
-        if (satisfied(catalog()[i], save)) earned_[i] = true;
+        if (satisfied(catalog()[i], save) && !earned_[i]) earned_[i] = true, order_.push_back(i);
     imported_ = true;
     error_.clear();
     return true;
@@ -85,12 +89,17 @@ bool Tracker::reset() {
     if (!f || fclose(f)) { error_ = "Cannot save achievement unlock"; return false; }
     earned_.assign(catalog().size(), false);
     seen_ = earned_;
+    order_.clear();
     imported_ = false;
     ready_ = false;
     error_.clear();
     return true;
 }
 bool Tracker::unlocked(size_t i) const { return i < earned_.size() && earned_[i]; }
+bool Tracker::award(size_t i) {
+    if (!writable_ || i >= earned_.size() || earned_[i]) return false;
+    return record(i);
+}
 bool Tracker::record(size_t i) {
     FILE *f = fopen(path_.c_str(), "ab");
     if (!f) { error_ = "Cannot save achievement unlock"; return false; }
@@ -99,6 +108,7 @@ bool Tracker::record(size_t i) {
     if (fclose(f)) ok = false;
     if (!ok) { error_ = "Cannot save achievement unlock"; return false; }
     earned_[i] = true;
+    order_.push_back(i);
     error_.clear();
     return true;
 }
