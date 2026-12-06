@@ -21,6 +21,7 @@
 #include "osk.h"
 #include "pad_nav.h"
 #include "plastic.h"
+#include "notice.h"
 #include "mobile/touch_ui.h"
 #ifdef __APPLE__
 #include "imgui_impl_metal.h"
@@ -1601,16 +1602,16 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
     if (prelaunch) tabs[ntabs++] = {LN("System"), -1, true};
     static const char *names[] = {LN("Video"), LN("Audio"), LN("Save Editor"), LN("Randomizer"), LN("Warp"),
                                   LN("Cheats"), LN("Gameplay"), LN("Cosmetics"), PLAT_TOUCH ? LN("Controller") : LN("Controls"), LN("Quit"),
-                                  LN("Touch"), LN("General")};
+                                  LN("Touch"), LN("General"), LN("Interface")};
     // General, Controls, Video, Audio, Gameplay (ids stay: test hooks; General leads, after the start screen's System -
     // user 2026-11-11). Warp, Save Editor and Quit are the in-game menu bar's own entries (only usable in a save - user
     // 2026-11-03); the Randomizer is the bar's entry in game and its own row on the start screen (user 2026-11-09);
     // Cosmetics and Cheats are the bar's entries too, and not on the start screen (user 2026-11-11). Touch screens:
-    // Touch after General
+    // Touch after General. Interface after Gameplay (user 2026-12-06)
 #if PLAT_TOUCH
-    static const int order[] = {11, 10, 8, 0, 1, 6};
+    static const int order[] = {11, 10, 8, 0, 1, 6, 12};
 #else
-    static const int order[] = {11, 8, 0, 1, 6};
+    static const int order[] = {11, 8, 0, 1, 6, 12};
 #endif
     int keep_tab = g_tab;  // (one page alone: the Settings window's tab stays as it was)
     if (only != -1000) tabs[ntabs++] = {names[only], only, true}, g_tab = only;
@@ -1796,6 +1797,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
         case 5: cheats_draw(scale); break;
         case 6: difficulty_draw(scale); break;
         case 11: general_draw(scale); break;
+        case 12: interface_draw(scale); break;
         case 7: tab_cosmetics(); break;
         case 8: controls_tab_draw(scale); break;
 #if PLAT_TOUCH
@@ -2180,26 +2182,7 @@ static float hint_alpha(double now, bool open) {
     }
     if (t <= 0) return 0;
     if (!shown) shown = true, fprintf(stderr, "[menu] hint shown (%.2f s after the first frame)\n", kHintDelay + t);
-    float a = t < kHintIn ? t / kHintIn : t > kHintIn + kHintHold ? 1 - (t - kHintIn - kHintHold) / kHintOut : 1;
-    return a * a * (3 - 2 * a);  // (eased)
-}
-
-// a small controller outline (body, grips, d-pad, face buttons) in col, h tall, its left middle at p; returns its width
-static float hint_pad_icon(ImDrawList *dl, ImVec2 p, float h, ImU32 col, ImU32 hole) {
-    float w = h * 1.55f, r = h * 0.30f;
-    ImVec2 a(p.x, p.y - h * 0.36f), b(p.x + w, p.y + h * 0.22f);
-    dl->AddCircleFilled(ImVec2(a.x + r * 1.05f, p.y + h * 0.12f), r * 1.05f, col, 20);  // grips
-    dl->AddCircleFilled(ImVec2(b.x - r * 1.05f, p.y + h * 0.12f), r * 1.05f, col, 20);
-    dl->AddRectFilled(a, b, col, h * 0.28f);
-    float cx = a.x + w * 0.27f, cy = p.y - h * 0.08f, k = h * 0.15f, t = h * 0.055f;  // d-pad
-    dl->AddRectFilled(ImVec2(cx - k, cy - t), ImVec2(cx + k, cy + t), hole);
-    dl->AddRectFilled(ImVec2(cx - t, cy - k), ImVec2(cx + t, cy + k), hole);
-    float bx = b.x - w * 0.27f, br = h * 0.06f;  // face buttons
-    dl->AddCircleFilled(ImVec2(bx, cy - k * 0.8f), br, hole, 10);
-    dl->AddCircleFilled(ImVec2(bx, cy + k * 0.8f), br, hole, 10);
-    dl->AddCircleFilled(ImVec2(bx - k * 0.8f, cy), br, hole, 10);
-    dl->AddCircleFilled(ImVec2(bx + k * 0.8f, cy), br, hole, 10);
-    return w;
+    return notice_fade(t, kHintIn, kHintHold, kHintOut);  // (notice.h: eased in, held, eased out)
 }
 
 static void hint_draw(ImVec2 ds, float scale, float alpha) {
@@ -2254,7 +2237,7 @@ static void hint_draw(ImVec2 ds, float scale, float alpha) {
     ImU32 hole = ImGui::ColorConvertFloat4ToU32(hv);
     float x = a.x + padx, ty = a.y + (h - fs) * 0.5f - 1 * scale;
     for (const Seg &s : segs) {
-        if (s.icon) x += hint_pad_icon(dl, ImVec2(x, a.y + h * 0.5f + 1 * scale), ih, text, hole) + gap;
+        if (s.icon) x += notice_pad_icon(dl, ImVec2(x, a.y + h * 0.5f + 1 * scale), ih, text, hole) + gap;
         dl->AddText(font, fs, ImVec2(x, ty), text, s.s.c_str());
         if (s.bold) dl->AddText(font, fs, ImVec2(x + bold, ty), text, s.s.c_str());  // (the menu font has no bold)
         x += font->CalcTextSizeA(fs, FLT_MAX, 0, s.s.c_str()).x + (s.bold ? bold : 0);
@@ -2262,10 +2245,10 @@ static void hint_draw(ImVec2 ds, float scale, float alpha) {
 }
 
 // Whether menu_render draws anything: the menu, the keyboard, an overlay (FPS, inventory, tracker, chaos, race, a
-// pickup card, the d-pad cross, the touch controls, the menu hint).
+// pickup card, the d-pad cross, the touch controls, the menu hint, a device pop-up).
 static bool render_needed(bool open, bool kbd, bool inv, bool trk, bool trkd, bool chaos, bool race, bool flyin, bool dpad,
-                          bool touch, bool hint) {
-    return open || kbd || g_settings.show_fps || inv || trk || trkd || chaos || race || flyin || dpad || touch || hint;
+                          bool touch, bool hint, bool pops) {
+    return open || kbd || g_settings.show_fps || inv || trk || trkd || chaos || race || flyin || dpad || touch || hint || pops;
 }
 
 #ifdef __APPLE__
@@ -2288,6 +2271,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool dpad = !open && dpad_overlay_wanted();
     float hint_a = hint_alpha(SDL_GetTicksNS() / 1e9, open);  // (the menu hint after PLAY)
     bool hint = hint_a > 0;
+    notice_poll();  // (controllers that came or went: notice.mm)
+    bool pops = notice_wanted(open || kbd);  // (they wait under the menu)
 #ifdef __APPLE__
     plastic_perf_note(cb, open);  // (LARECOMP_UI_PERF test only)
 #else
@@ -2298,7 +2283,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     // (the stick / D-pad takes the thumb on the Movement row's preview only: on the others the panel may sit over it)
     touch_preview_play(PLAT_TOUCH && open && preview_active() && g_tab == 10 && g_settings.touch_mode != 2 &&
                        !strcmp(preview_label(), "Movement"));
-    if (!render_needed(open, kbd, inv, trk, trkd, chaos, race, flyin || achievement, dpad, touch, hint)) {
+    if (!render_needed(open, kbd, inv, trk, trkd, chaos, race, flyin || achievement, dpad, touch, hint, pops)) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         g_ov_same = 0;  // (shown again: built afresh first)
         return;
@@ -2327,7 +2312,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         // (only the FPS counter, the run timer and the d-pad cross; input only reaches ImGui while the menu or the name
         // entry is up)
         // (not the advanced overlay: it changes every frame)
-        if (!open && !kbd && !inv && !trk && !trkd && !chaos && !flyin && !achievement && !touch && !hint && !(g_settings.show_fps && g_settings.fps_advanced) &&
+        if (!open && !kbd && !inv && !trk && !trkd && !chaos && !flyin && !achievement && !touch && !hint && !pops && !(g_settings.show_fps && g_settings.fps_advanced) &&
             race_overlay_key(rk, sizeof rk)) {
             pthread_mutex_lock(&q_lock);
             bool events = !q_events.empty();
@@ -2428,6 +2413,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         inventory_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont());
     }
     if (hint) hint_draw(io.DisplaySize, scale, hint_a);
+    if (pops) notice_draw(io.DisplaySize, scale, g_menu_font ? g_menu_font : ImGui::GetFont());
     if (touch) touch_draw(ImGui::GetBackgroundDrawList(), io.DisplaySize.x, io.DisplaySize.y, g_font_big ? g_font_big : ImGui::GetFont(),
                           g_menu_font_big ? g_menu_font_big : ImGui::GetFont());
 
@@ -2556,8 +2542,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         }
     }
     // the pieces (and, the menu open over the game, the small copy of the game image they read): only with the menu, the
-    // name entry or the menu hint up
-    bool pieces = open || kbd || touch_title_box() || hint;
+    // name entry, the menu hint or a device pop-up up
+    bool pieces = open || kbd || touch_title_box() || hint || pops;
 #ifdef __APPLE__
     id<MTLTexture> scene = g_scene;
     g_scene = nil;

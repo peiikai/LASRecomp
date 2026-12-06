@@ -31,6 +31,7 @@
 #include "osk.h"
 #include "pad_nav.h"
 #include "plastic.h"
+#include "notice.h"
 #include "ios_export_ui.h"
 #include "live_preview.h"
 #include "menu.h"
@@ -3518,6 +3519,13 @@ extern "C" void launcher_run(const char *root) {
                 if (osk_up) menu_style_begin(osc), plastic_widgets(true), pieces = true;
                 osk_draw(g_font_menu, osc);
                 if (osk_up) plastic_widgets(false), menu_style_end();
+            }
+            // a controller that came or went: its pop-up over the start screen too (user 2026-12-06); not over its windows
+            // (Settings, the Randomizer...): they wait, as under the in-game menu
+            notice_poll();
+            if (notice_wanted(frame_page != MAIN)) {
+                notice_draw(ds, ds.y / 1080.0f * (PLAT_TOUCH && !plat_touch_tablet() ? 1.35f : 1.0f), g_font_menu);
+                pieces = true;
             }
             typed_before = ui_text_busy();
             menu_sfx_frame(frame_page != MAIN);
