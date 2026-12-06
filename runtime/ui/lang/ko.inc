@@ -2223,3 +2223,7 @@
 {"Device Notifications", "기기 알림"},
 {"A pop-up in the top right corner when a controller connects or disconnects.", "컨트롤러가 연결되거나 해제되면 오른쪽 위에 알림을 표시합니다."},
 {"Achievement Notifications", "업적 알림"},
+// Interface > Skip ReAwakening Menu (launcher.mm), and its update pop-up
+{"Skip ReAwakening Menu", "ReAwakening 메뉴 건너뛰기"},
+{"Goes straight into the game when you launch ReAwakening.", "ReAwakening을 실행하면 바로 게임이 시작됩니다."},
+{"Quit > Return to Launcher to update.", "종료 > 런처로 돌아가기에서 업데이트하세요."},

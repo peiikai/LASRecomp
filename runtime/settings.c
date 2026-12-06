@@ -244,6 +244,7 @@ static bool settings_apply(const char *key, const char *val) {
         for (int i = 0; i < N_FPS_CORNERS; i++)
             if (!strcmp(val, corners[i])) g_settings.show_fps = i;
     }
+    else if (!strcmp(key, "skip_menu")) g_settings.skip_menu = atoi(val) != 0;
     else if (!strcmp(key, "notify_devices")) g_settings.notify_devices = atoi(val) != 0;
     else if (!strcmp(key, "discord_presence")) g_settings.discord_presence = atoi(val) != 0;
     else if (!strcmp(key, "fps_advanced")) g_settings.fps_advanced = atoi(val) != 0;
@@ -594,6 +595,7 @@ static void write_settings(FILE *f) {
         fprintf(f, "fps_corner = %s\n", corners[c > 0 && c < N_FPS_CORNERS ? c : FPS_TOP_LEFT]);
         fprintf(f, "fps_advanced = %d\n", g_settings.fps_advanced);
     }
+    fprintf(f, "skip_menu = %d\n", g_settings.skip_menu);
     fprintf(f, "notify_devices = %d\n", g_settings.notify_devices);
     fprintf(f, "discord_presence = %d\n", g_settings.discord_presence);
     fprintf(f, "frame_interp = %d\n", g_settings.frame_interp);

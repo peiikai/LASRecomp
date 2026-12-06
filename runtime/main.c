@@ -581,6 +581,16 @@ int main(int argc, char **argv) {
         if ((skip_launcher && cli_play && !no_launcher && !getenv("LARECOMP_INPUT")) || getenv("LARECOMP_MENU_HINT"))
             menu_hint_arm();
     }
+    // Interface > Skip ReAwakening Menu: a plain launch only (not for launchers, --play / --game-files, tests): the
+    // first start screen then shows only its shader preparation, and plays (runtime/ui/launcher.mm)
+    {
+        const char *rl = getenv("RECOMPLAUNCHER");
+        if (!skip_launcher && !no_launcher && !(rl && *rl && strcmp(rl, "0")) && !(gf && *gf) &&
+            !getenv("LARECOMP_FORCE_LAUNCHER") && !getenv("LARECOMP_INPUT")) {
+            extern void launcher_allow_menu_skip(void);
+            launcher_allow_menu_skip();
+        }
+    }
     for (bool title = !skip_launcher;;) {
         if (title && no_launcher) {
             fprintf(stderr, "[main] LARECOMP_NO_LAUNCHER is set: not showing the start screen - exiting\n");

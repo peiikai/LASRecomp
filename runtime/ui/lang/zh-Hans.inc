@@ -2223,3 +2223,7 @@
 {"Device Notifications", "设备通知"},
 {"A pop-up in the top right corner when a controller connects or disconnects.", "手柄连接或断开时在右上角显示提示。"},
 {"Achievement Notifications", "成就通知"},
+// Interface > Skip ReAwakening Menu (launcher.mm), and its update pop-up
+{"Skip ReAwakening Menu", "跳过 ReAwakening 菜单"},
+{"Goes straight into the game when you launch ReAwakening.", "启动 ReAwakening 后直接进入游戏。"},
+{"Quit > Return to Launcher to update.", "退出 > 返回启动器 即可更新。"},
