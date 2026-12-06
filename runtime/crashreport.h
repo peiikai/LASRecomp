@@ -14,8 +14,9 @@ void crashreport_init(void);
 void crashreport_shutdown(void);
 // Built in and running: the consent window and the Settings row are shown only then.
 bool crashreport_available(void);
-// The one-time question: available, the player hasn't answered (crash_reports = -1), and not a RecompLauncher start
-// or a test run (LARECOMP_NO_LAUNCHER, LARECOMP_INPUT), which must never wait on a window.
+// The one-time question: available, the player hasn't answered (crash_reports = -1), and not a test run
+// (LARECOMP_NO_LAUNCHER, LARECOMP_INPUT), which must never wait on a window. RecompLauncher starts are asked too; its
+// headless --prepare never starts crash reports at all.
 bool crashreport_should_ask(void);
 // The player's answer (consent window, Settings row): saved in larecomp.ini and passed to sentry.
 void crashreport_set(bool on);

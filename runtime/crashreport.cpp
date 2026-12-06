@@ -300,8 +300,8 @@ void crashreport_on_crash(void) {}
 
 bool crashreport_should_ask(void) {
     if (!crashreport_available() || g_settings.crash_reports >= 0) return false;
-    const char *rl = getenv("RECOMPLAUNCHER"), *nl = getenv("LARECOMP_NO_LAUNCHER");
-    if (rl && *rl && strcmp(rl, "0")) return false;  // (RecompLauncher: never a window that waits; Settings has the row)
+    // (RecompLauncher starts are asked too - user 2026-12-06; its headless --prepare never starts crash reports)
+    const char *nl = getenv("LARECOMP_NO_LAUNCHER");
     if ((nl && *nl && strcmp(nl, "0")) || getenv("LARECOMP_INPUT")) return false;  // (test runs)
     return true;
 }
