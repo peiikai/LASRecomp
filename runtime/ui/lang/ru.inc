@@ -2193,6 +2193,12 @@
 {"Move to Trash", "Переместить в Корзину"},
 {"Keep it", "Оставить"},
 {"The old app couldn't be moved to the Trash. You can drag it there from Applications.", "Не удалось переместить старое приложение в Корзину. Его можно перетащить туда из «Программ»."},
+{"Crash reporting", "Отчёты о сбоях"},
+{"Sends a report to the developers when the game crashes. A report holds:", "Отправляет отчёт разработчикам, если игра аварийно завершается. Отчёт содержит:"},
+{"- Operating system version\n- CPU type\n- GPU and driver version\n- File paths (may include your account name)\n- Stack trace\n- The game's log", "- Версию операционной системы\n- Тип процессора\n- Видеокарту и версию драйвера\n- Пути к файлам (могут содержать имя учётной записи)\n- Трассировку стека\n- Журнал игры"},
+{"Send crash reports?", "Отправлять отчёты о сбоях?"},
+{"Enable", "Включить"},
+{"Disable", "Отключить"},
 // Interface > Notifications, the device pop-ups (notice.mm)
 {"Controller connected", "Контроллер подключён"},
 {"Controller disconnected", "Контроллер отключён"},

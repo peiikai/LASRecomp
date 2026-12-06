@@ -2193,6 +2193,12 @@
 {"Move to Trash", "Trasladar a la Papelera"},
 {"Keep it", "Conservarla"},
 {"The old app couldn't be moved to the Trash. You can drag it there from Applications.", "No se pudo trasladar la antigua app a la Papelera. Puedes arrastrarla allí desde Aplicaciones."},
+{"Crash reporting", "Informes de errores"},
+{"Sends a report to the developers when the game crashes. A report holds:", "Envía un informe a los desarrolladores cuando el juego se cierra por un error. Un informe incluye:"},
+{"- Operating system version\n- CPU type\n- GPU and driver version\n- File paths (may include your account name)\n- Stack trace\n- The game's log", "- Versión del sistema operativo\n- Tipo de CPU\n- GPU y versión del controlador\n- Rutas de archivos (pueden incluir el nombre de tu cuenta)\n- Traza de la pila\n- El registro del juego"},
+{"Send crash reports?", "¿Enviar informes de errores?"},
+{"Enable", "Activar"},
+{"Disable", "Desactivar"},
 // Interface > Notifications, the device pop-ups (notice.mm)
 {"Controller connected", "Mando conectado"},
 {"Controller disconnected", "Mando desconectado"},

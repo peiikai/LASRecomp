@@ -444,6 +444,7 @@ static void log_to_file_without_terminal(void) {
 
 void plat_cli_begin(void) { cli_keep_stderr(); }
 bool plat_cli_write(const char *s, size_t n) { return cli_write(s, n, g_log_path[0] != 0); }
+const char *plat_log_path(void) { return g_log_path; }
 bool plat_cli_tty(void) { return g_cli_isatty && g_log_path[0]; }
 
 #if defined(__x86_64__)
@@ -667,6 +668,10 @@ void plat_print_backtrace(void) {
     }
 }
 
+enum { N_CRASH_SIGS = 5 };
+static const int g_crash_sigs[N_CRASH_SIGS] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+static struct sigaction g_prev_action[N_CRASH_SIGS];  // (what was there before ours: crashpad's, or the default)
+
 static void crash_handler(int sig, siginfo_t *si, void *ctx) {
     ucontext_t *uc = ctx;
     static volatile int depth;
@@ -683,7 +688,29 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx) {
     if (rt_fault_watch(fa, pc)) return;
     char what[32];
     snprintf(what, sizeof what, "signal %d", sig);
-    rt_fault_report(what, fa, pc, lr);
+    rt_fault_describe(what, fa, pc, lr);
+    // Then the handler that was installed before ours - crashpad's, when crash reports are on (it writes the report
+    // and ends the process) - with the fault's own state. Otherwise (or if it returns): die of the same signal, back
+    // at the faulting instruction with the default action; a signal something sent (abort(), kill) is raised again.
+    for (int i = 0; i < N_CRASH_SIGS; i++) {
+        if (g_crash_sigs[i] != sig) continue;
+        struct sigaction *o = &g_prev_action[i];
+        if ((o->sa_flags & SA_SIGINFO) && o->sa_sigaction) o->sa_sigaction(sig, si, ctx);
+        else if (!(o->sa_flags & SA_SIGINFO) && o->sa_handler != SIG_DFL && o->sa_handler != SIG_IGN) o->sa_handler(sig);
+    }
+    signal(sig, SIG_DFL);
+    if (si->si_code <= 0 || sig == SIGABRT) raise(sig);
+}
+
+// A fatal error (rt_fatal_trace) about to abort(): the SIGABRT handler from before ours back (crashpad's, when crash
+// reports are on), so the abort reaches it
+void plat_fatal_handoff(void) {
+    for (int i = 0; i < N_CRASH_SIGS; i++)
+        if (g_crash_sigs[i] == SIGABRT) {
+            struct sigaction *o = &g_prev_action[i];
+            if ((o->sa_flags & SA_SIGINFO) ? o->sa_sigaction != NULL : (o->sa_handler != SIG_DFL && o->sa_handler != SIG_IGN))
+                sigaction(SIGABRT, o, NULL);
+        }
 }
 
 void plat_crash_handler_install(void) {
@@ -692,11 +719,11 @@ void plat_crash_handler_install(void) {
     struct sigaction sa = {0};
     sa.sa_sigaction = crash_handler;
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    sigaction(SIGSEGV, &sa, NULL);
-    sigaction(SIGBUS, &sa, NULL);
-    sigaction(SIGILL, &sa, NULL);
-    sigaction(SIGFPE, &sa, NULL);
-    sigaction(SIGABRT, &sa, NULL);
+    for (int i = 0; i < N_CRASH_SIGS; i++) {
+        struct sigaction old;
+        sigaction(g_crash_sigs[i], &sa, &old);
+        if (old.sa_sigaction != crash_handler) g_prev_action[i] = old;  // (installed again on a reboot: keep the first)
+    }
 }
 
 // ---- child processes

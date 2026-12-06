@@ -46,6 +46,7 @@ const char *touch_control_name(int i) {
 }
 
 Settings g_settings = {
+    .crash_reports = -1,
     .aspect = ASPECT_UNLOCKED,
     .hud_pos = PLAT_TOUCH ? HUD_EDGES : HUD_CENTERED,  // (phones and tablets: as before the setting, clear of the thumbs)
     .dyn_min = 540,
@@ -330,6 +331,7 @@ static bool settings_apply(const char *key, const char *val) {
     else if (!strcmp(key, "tracker_filters")) g_settings.tracker_filters = atoi(val);
     else if (!strcmp(key, "aspect_asked")) g_settings.aspect_asked = atoi(val) != 0;
     else if (!strcmp(key, "onedrive_kept")) g_settings.onedrive_kept = atoi(val) != 0;
+    else if (!strcmp(key, "crash_reports")) g_settings.crash_reports = atoi(val) > 0 ? 1 : atoi(val) == 0 ? 0 : -1;
     else if (!strcmp(key, "old_app_asked")) g_settings.old_app_asked = atoi(val) != 0;
     else if (!strcmp(key, "chaos_letters"))
         g_settings.chaos_letters = !strcmp(val, "off") ? CHAOS_LETTERS_OFF : !strcmp(val, "explored") ? CHAOS_LETTERS_EXPLORED : CHAOS_LETTERS_MAP;
@@ -644,6 +646,7 @@ static void write_settings(FILE *f) {
     fprintf(f, "aspect_asked = %d\n", g_settings.aspect_asked);
     fprintf(f, "onedrive_kept = %d\n", g_settings.onedrive_kept);
     fprintf(f, "old_app_asked = %d\n", g_settings.old_app_asked);
+    fprintf(f, "crash_reports = %d\n", g_settings.crash_reports);
     static const char *const letters[] = {"off", "explored", "map"};
     fprintf(f, "chaos_letters = %s\n", letters[g_settings.chaos_letters]);
     fprintf(f, "cheat_hearts = %d\ncheat_ammo = %d\ncheat_rupees = %d\n", g_settings.cheat_hearts, g_settings.cheat_ammo,

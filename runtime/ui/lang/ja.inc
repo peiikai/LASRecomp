@@ -2193,6 +2193,12 @@
 {"Move to Trash", "ゴミ箱に入れる"},
 {"Keep it", "残す"},
 {"The old app couldn't be moved to the Trash. You can drag it there from Applications.", "古いアプリをゴミ箱に入れられませんでした。アプリケーションフォルダからゴミ箱へドラッグできます。"},
+{"Crash reporting", "クラッシュレポート"},
+{"Sends a report to the developers when the game crashes. A report holds:", "ゲームがクラッシュしたとき、開発者にレポートを送信します。レポートの内容:"},
+{"- Operating system version\n- CPU type\n- GPU and driver version\n- File paths (may include your account name)\n- Stack trace\n- The game's log", "- OSのバージョン\n- CPUの種類\n- GPUとドライバーのバージョン\n- ファイルパス（アカウント名が含まれる場合があります）\n- スタックトレース\n- ゲームのログ"},
+{"Send crash reports?", "クラッシュレポートを送信しますか？"},
+{"Enable", "有効にする"},
+{"Disable", "無効にする"},
 // Interface > Notifications, the device pop-ups (notice.mm)
 {"Controller connected", "コントローラー接続"},
 {"Controller disconnected", "コントローラー切断"},

@@ -1,5 +1,6 @@
 // LAS Recomp entry: load modules, set up the kernel, run nn::init::Start on the main thread.
 #include <SDL3/SDL.h>
+#include "crashreport.h"
 #include "platform.h"
 #if defined(__ANDROID__) || PLAT_IOS
 #include <SDL3/SDL_main.h>  // (main() becomes SDL_main: SDL's activity runs it on Android, its UIApplication delegate on iOS)
@@ -558,6 +559,14 @@ int main(int argc, char **argv) {
 #else
     if (build_ios) { fprintf(stderr, "the iOS export isn't in this build of LAS Recomp\n"); return 1; }
 #endif
+    // opt-in crash reports (runtime/crashreport.h): before the game's crash handlers (boot), which run first and hand
+    // the crash on to it. The player's answer is in the settings.
+    settings_load();
+    crashreport_init();
+    if (crashreport_available()) {  // (ours from here on too, not only once the game boots: start screen crashes get
+        extern void crash_handler_install(void);  //  the log's crash text and the report's log copy)
+        crash_handler_install();
+    }
     // --play (no start screen): its shader preparation all the same, before the boot. Still running after a moment (the
     // first start, cold shader caches): the start screen with its bar, then the game. (Test runs: as before.)
     if (skip_launcher && !no_launcher && !getenv("LARECOMP_INPUT") && !build_ios) {

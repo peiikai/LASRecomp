@@ -142,6 +142,13 @@ jobs:
     runs-on: macos-15
     permissions:
       contents: write
+    # opt-in crash reports (runtime/crashreport.cpp): built in only when the SENTRY_DSN secret exists; reports
+    # need the player's yes. Debug symbols go up when SENTRY_AUTH_TOKEN (and the SENTRY_ORG / SENTRY_PROJECT
+    # variables) exist too.
+    env:
+      CRASH_REPORTS: ${{ secrets.SENTRY_DSN != '' && '1' || '' }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      SENTRY_ENV: nightly
     steps:
       - uses: actions/checkout@v4
         with:
@@ -168,10 +175,30 @@ jobs:
             build/deps
             !build/deps/src
           key: ${{ steps.deps.outputs.cache-primary-key }}
+      - name: Crash reports cache
+        id: sentry
+        if: env.CRASH_REPORTS == '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/sentry
+          key: sentry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: Crash reports (sentry-native)
+        if: env.CRASH_REPORTS == '1'
+        run: make deps-sentry
+      - uses: actions/cache/save@v4
+        if: env.CRASH_REPORTS == '1' && steps.sentry.outputs.cache-hit != 'true'
+        with:
+          path: build/sentry
+          key: ${{ steps.sentry.outputs.cache-primary-key }}
       - name: Compiler for the player's machine
         run: tools/fetch_zig.sh
       - name: App and disk image
         run: make -j"$(sysctl -n hw.ncpu)" dmg
+      - name: Debug symbols to Sentry
+        if: env.CRASH_REPORTS == '1'
+        continue-on-error: true  # (Sentry being down never stops a build)
+        env: { SENTRY_AUTH_TOKEN: '${{ secrets.SENTRY_AUTH_TOKEN }}', SENTRY_ORG: '${{ vars.SENTRY_ORG }}', SENTRY_PROJECT: '${{ vars.SENTRY_PROJECT }}' }
+        run: tools/sentry_symbols.sh build/mac15/lasrecomp build/mac15/crashpad_handler
       - name: No game code
         run: |
           A="build/ReAwakening.app"
@@ -261,6 +288,13 @@ jobs:
     defaults:
       run:
         shell: msys2 {0}
+    # opt-in crash reports (runtime/crashreport.cpp): built in only when the SENTRY_DSN secret exists; reports
+    # need the player's yes. Debug symbols go up when SENTRY_AUTH_TOKEN (and the SENTRY_ORG / SENTRY_PROJECT
+    # variables) exist too.
+    env:
+      CRASH_REPORTS: ${{ secrets.SENTRY_DSN != '' && '1' || '' }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      SENTRY_ENV: nightly
     steps:
       - name: LF line endings
         shell: pwsh
@@ -276,7 +310,7 @@ jobs:
           update: true
           install: make git curl tar xz diffutils zip unzip
           pacboy: clang:p lld:p binutils:p sdl3:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
-            vulkan-memory-allocator:p nasm:p
+            vulkan-memory-allocator:p nasm:p cmake:p ninja:p uasm:p
       - name: Nightly version
         env: { VERSION: '${{ needs.plan.outputs.version }}', STAMP: '${{ needs.plan.outputs.stamp }}' }
         run: tools/nightly_version.sh "$VERSION" "$STAMP"
@@ -297,10 +331,30 @@ jobs:
             build/deps-win
             !build/deps-win/src
           key: ${{ steps.deps.outputs.cache-primary-key }}
+      - name: Crash reports cache
+        id: sentry
+        if: env.CRASH_REPORTS == '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/sentry
+          key: sentry-${{ runner.os }}-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: Crash reports (sentry-native)
+        if: env.CRASH_REPORTS == '1'
+        run: make deps-sentry
+      - uses: actions/cache/save@v4
+        if: env.CRASH_REPORTS == '1' && steps.sentry.outputs.cache-hit != 'true'
+        with:
+          path: build/sentry
+          key: ${{ steps.sentry.outputs.cache-primary-key }}
       - name: Compiler for the player's machine
         run: tools/fetch_zig.sh
       - name: Zip
         run: make -j"$(nproc)" dist
+      - name: Debug symbols to Sentry
+        if: env.CRASH_REPORTS == '1'
+        continue-on-error: true  # (Sentry being down never stops a build)
+        env: { SENTRY_AUTH_TOKEN: '${{ secrets.SENTRY_AUTH_TOKEN }}', SENTRY_ORG: '${{ vars.SENTRY_ORG }}', SENTRY_PROJECT: '${{ vars.SENTRY_PROJECT }}' }
+        run: tools/sentry_symbols.sh build/win-release/lasrecomp.exe build/win-release/lasrecomp.pdb build/win-release/crashpad_handler.exe
       - name: No game files or generated C
         run: |
           D="build/dist/LAS Recomp"
@@ -399,6 +453,13 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.linux) }}
+    # opt-in crash reports (runtime/crashreport.cpp): built in only when the SENTRY_DSN secret exists; reports
+    # need the player's yes. Debug symbols go up when SENTRY_AUTH_TOKEN (and the SENTRY_ORG / SENTRY_PROJECT
+    # variables) exist too.
+    env:
+      CRASH_REPORTS: ${{ secrets.SENTRY_DSN != '' && matrix.arch == 'x86_64' && '1' || '' }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      SENTRY_ENV: nightly
     steps:
       - uses: actions/checkout@v4
         with:
@@ -412,8 +473,25 @@ jobs:
         with:
           path: build/linux/${{ matrix.arch }}/deps
           key: deps-linux-${{ matrix.arch }}-${{ hashFiles('tools/linux/build_deps.sh', 'tools/linux/Containerfile') }}
+      - name: Crash reports cache
+        id: sentry
+        if: env.CRASH_REPORTS == '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/linux/x86_64/sentry
+          key: sentry-linux-x86_64-${{ hashFiles('tools/build_sentry.sh', 'tools/linux/Containerfile') }}
       - name: AppImage
         run: make appimage ARCH=${{ matrix.arch }}
+      - name: Debug symbols to Sentry
+        if: env.CRASH_REPORTS == '1'
+        continue-on-error: true  # (Sentry being down never stops a build)
+        env: { SENTRY_AUTH_TOKEN: '${{ secrets.SENTRY_AUTH_TOKEN }}', SENTRY_ORG: '${{ vars.SENTRY_ORG }}', SENTRY_PROJECT: '${{ vars.SENTRY_PROJECT }}' }
+        run: tools/sentry_symbols.sh build/linux/x86_64/game/lasrecomp build/linux/x86_64/game/crashpad_handler
+      - uses: actions/cache/save@v4  # (tools/linux/package.sh built it in the container)
+        if: env.CRASH_REPORTS == '1' && steps.sentry.outputs.cache-hit != 'true'
+        with:
+          path: build/linux/x86_64/sentry
+          key: ${{ steps.sentry.outputs.cache-primary-key }}
       - uses: actions/cache/save@v4
         if: always() && steps.deps.outputs.cache-hit != 'true' && hashFiles(format('build/linux/{0}/deps/lib/libshaderc_shared.so*', matrix.arch)) != ''
         with:

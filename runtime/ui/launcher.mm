@@ -1248,6 +1248,8 @@ static void update_dialog(float s) {
     }
 }
 
+extern "C" bool crash_consent_popup(float s, ImFont *title);  // menu.mm
+
 // First PLAY ever, before the menu note: authentic 16:9 or the unlocked (fill the window) aspect ratio.
 static bool aspect_prompt(float s) {
     bool done = false;
@@ -3506,6 +3508,9 @@ extern "C" void launcher_run(const char *root) {
                 data_folder_popup(s);
                 notice_popup(s);
                 update_dialog(s);
+                // the one-time crash reports question (builds with them: runtime/crashreport.h), on whichever page
+                // comes first - before the game files setup too, so a crash there can be reported (user 2026-12-06)
+                if (!play) crash_consent_popup(s, g_font_menu);
                 plastic_widgets(false), menu_style_end();
             }
             ImGui::End();
