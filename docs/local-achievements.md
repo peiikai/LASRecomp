@@ -1,6 +1,6 @@
 # Local achievements (development)
 
-This branch adds 93 local achievements for vanilla Link's Awakening.
+This branch adds 75 local achievements for vanilla Link's Awakening.
 The five-shell unlock and the eight activity rules have been smoke-tested in gameplay on macOS/Metal. No account or network service is involved.
 
 ## Behavior
@@ -36,11 +36,11 @@ and a lock badge keeps the hidden story achievement a surprise.
 
 ## Implemented rules
 
-Stable IDs LA-001 through LA-093 are in `runtime/achievement_rules.inc`:
+Stable IDs from LA-001 to LA-093 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
 
-- Heart Pieces: 1, 4, 8, 12, 16, 20, 24, 28, 32.
-- Maximum hearts: 5, 8, 10, 12, 15, 18, 20.
-- Seashells: 1, then every 5 through 50.
+- Heart Pieces: 1, 16 and all 32.
+- Maximum hearts: 10 and 20.
+- Seashells: 1, 20, 40 and all 50.
 - Each figurine and all 10; each instrument and all 8; each song and all 3.
 - Eleven equipment acquisitions/upgrades.
 - Four trading-item acquisitions (current item, not proof of completing a particular quest event).

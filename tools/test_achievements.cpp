@@ -11,6 +11,7 @@ static Save fresh() { Save s{}; s[0]=14; s[8]=1; s[0x5388]='L'; return s; }
 static void put(Save &s,unsigned off,uint64_t n,unsigned bytes=8) {
     for(unsigned i=0;i<bytes;++i)s[off+i]=(n>>(8*i))&255;
 }
+static size_t idx(const char *id){for(size_t i=0;i<catalog().size();++i)if(!strcmp(catalog()[i].id,id))return i;assert(0);return 0;}
 static bool has(const std::vector<size_t>& got,const char *id) {
     for(auto i:got)if(!strcmp(catalog()[i].id,id))return true;
     return false;
@@ -19,14 +20,15 @@ int main(int argc,char **argv) {
     assert(argc==2); std::string path=argv[1];
     std::set<std::string> ids;
     for(const auto &r:catalog()) { assert(ids.insert(r.id).second); assert(r.bytes<=8); assert(r.offset+r.bytes<=SaveSize); }
-    assert(catalog().size()==93);
+    assert(catalog().size()==75);
     Tracker tr; assert(tr.open(path)); Save s=fresh();
     assert(tr.sample(s.data(),s.size()).empty());
-    put(s,0x5548,31);auto got=tr.sample(s.data(),s.size());
-    assert(got.size()==2 && has(got,"LA-017") && has(got,"LA-018"));
+    const uint64_t shells20=(1ULL<<20)-1, shells40=(1ULL<<40)-1;
+    put(s,0x5548,shells20);auto got=tr.sample(s.data(),s.size());
+    assert(got.size()==2 && has(got,"LA-017") && has(got,"LA-021"));
     assert(tr.sample(s.data(),s.size()).empty());
     // Returning to an earlier save cannot earn the same unlock again.
-    put(s,0x5548,0);tr.sample(s.data(),s.size());put(s,0x5548,31);
+    put(s,0x5548,0);tr.sample(s.data(),s.size());put(s,0x5548,shells20);
     assert(tr.sample(s.data(),s.size()).empty());
     Tracker restarted;assert(restarted.open(path));
     Save blank=fresh();restarted.sample(blank.data(),blank.size());
@@ -37,12 +39,13 @@ int main(int argc,char **argv) {
     put(s,0x5548,0);tr.sample(s.data(),s.size());put(s,0x5548,(1ULL<<50)-1);
     assert(tr.sample(s.data(),s.size()).empty());
     s[8]=2;put(s,0x5548,0);assert(tr.sample(s.data(),s.size()).empty());
-    put(s,0x5548,1023);got=tr.sample(s.data(),s.size());assert(got.size()==1 && has(got,"LA-019"));
+    put(s,0x5548,shells40);got=tr.sample(s.data(),s.size());assert(got.size()==1 && has(got,"LA-025"));
     // Unused bits and health refills are not collectibles.
-    put(s,0x5548,1023|(1ULL<<63));put(s,0x5550,1ULL<<63);put(s,0x5544,80,2);
+    put(s,0x5548,shells40|(1ULL<<63));put(s,0x5550,1ULL<<63);put(s,0x5544,80,2);
     assert(tr.sample(s.data(),s.size()).empty());
-    put(s,0x5550,15);got=tr.sample(s.data(),s.size());assert(has(got,"LA-001")&&has(got,"LA-002"));
-    put(s,0x5558,1,2);got=tr.sample(s.data(),s.size());assert(has(got,"LA-010"));
+    put(s,0x5550,0xffff);got=tr.sample(s.data(),s.size());assert(got.size()==2&&has(got,"LA-001")&&has(got,"LA-005"));
+    put(s,0x5558,3,2);assert(tr.sample(s.data(),s.size()).empty());  // 9 hearts
+    put(s,0x5558,7,2);got=tr.sample(s.data(),s.size());assert(got.size()==1&&has(got,"LA-012"));
     // A fairy in a bottle isn't a new bottle; ownership bits are the source.
     s[0x5580]=7;assert(tr.sample(s.data(),s.size()).empty());
     put(s,0x5568,0xe000,4);got=tr.sample(s.data(),s.size());assert(got.size()==3&&has(got,"LA-072"));
@@ -57,11 +60,11 @@ int main(int argc,char **argv) {
     writefail.sample(blank.data(),blank.size());assert(writefail.sample(s.data(),s.size()).empty());
     assert(!writefail.error().empty());
     // A torn append doesn't swallow a later, complete record.
-    {std::ofstream f(path,std::ios::app);f<<"LA-020 123";}
-    Tracker torn;assert(torn.open(path));assert(!torn.unlocked(19));
+    {std::ofstream f(path,std::ios::app);f<<"LA-027 123";}
+    Tracker torn;assert(torn.open(path));assert(!torn.unlocked(idx("LA-027")));
     torn.sample(blank.data(),blank.size());put(blank,0x5568,1,4);
     assert(has(torn.sample(blank.data(),blank.size()),"LA-052"));
-    Tracker reread;assert(reread.open(path));assert(reread.unlocked(51));
+    Tracker reread;assert(reread.open(path));assert(reread.unlocked(idx("LA-052")));
     // Every catalog entry must be reachable from a fresh live baseline.
     for (size_t i=0; i<catalog().size(); ++i) {
         const Rule &r=catalog()[i];
@@ -80,7 +83,6 @@ int main(int argc,char **argv) {
     }
     // The new kinds: a value at least the target, all 9 dungeons' items, and a Bits rule's second flag.
     {
-        auto idx=[](const char *id){for(size_t i=0;i<catalog().size();++i)if(!strcmp(catalog()[i].id,id))return i;assert(0);return (size_t)0;};
         Save k=fresh(); put(k,0x5540,998,4); assert(progress(catalog()[idx("LA-092")],k.data())==998);
         Tracker kinds; assert(kinds.open(path+"-kinds")); kinds.sample(k.data(),k.size());
         put(k,0x5540,1500,4); got=kinds.sample(k.data(),k.size()); assert(got.size()==1&&has(got,"LA-092"));
@@ -109,21 +111,22 @@ int main(int argc,char **argv) {
         // arms it again.
         std::string ip=path+".import"; remove(ip.c_str());
         Tracker im; assert(im.open(ip) && !im.imported());
-        Save a=fresh(); put(a,0x5548,31);  // 5 shells
+        const size_t s1=idx("LA-017"), s20=idx("LA-021"), s40=idx("LA-025");
+        Save a=fresh(); put(a,0x5548,(1ULL<<20)-1);  // 20 shells
         assert(im.sample(a.data(),a.size()).empty());
-        assert(im.imported() && im.unlocked(16) && im.unlocked(17) && !im.unlocked(18));
-        Save b=fresh(); b[8]=2; put(b,0x5548,0x7fff);  // another playthrough with 15 shells: not imported
-        assert(im.sample(b.data(),b.size()).empty() && !im.unlocked(18));
-        Tracker again; assert(again.open(ip) && again.imported() && again.unlocked(17) && !again.unlocked(18));
-        assert(again.reset() && !again.imported() && !again.unlocked(17));
-        assert(again.sample(b.data(),b.size()).empty() && again.unlocked(18) && again.unlocked(19));
-        Tracker last; assert(last.open(ip) && last.imported() && last.unlocked(19));
+        assert(im.imported() && im.unlocked(s1) && im.unlocked(s20) && !im.unlocked(s40));
+        Save b=fresh(); b[8]=2; put(b,0x5548,(1ULL<<40)-1);  // another playthrough with 40 shells: not imported
+        assert(im.sample(b.data(),b.size()).empty() && !im.unlocked(s40));
+        Tracker again; assert(again.open(ip) && again.imported() && again.unlocked(s20) && !again.unlocked(s40));
+        assert(again.reset() && !again.imported() && !again.unlocked(s20));
+        assert(again.sample(b.data(),b.size()).empty() && again.unlocked(s40) && again.unlocked(s20));
+        Tracker last; assert(last.open(ip) && last.imported() && last.unlocked(s20));
         // Reset while a save is open: held until the next load, then that save is imported.
         assert(last.sample(b.data(),b.size()).empty());
         last.hold_import(true); assert(last.reset());
-        last.baseline(); assert(last.sample(b.data(),b.size()).empty() && !last.imported() && !last.unlocked(18));
+        last.baseline(); assert(last.sample(b.data(),b.size()).empty() && !last.imported() && !last.unlocked(s40));
         last.hold_import(false); last.baseline();
-        assert(last.sample(b.data(),b.size()).empty() && last.imported() && last.unlocked(18));
+        assert(last.sample(b.data(),b.size()).empty() && last.imported() && last.unlocked(s40));
         remove(ip.c_str());
     }
     puts("Achievement tests passed: import, reset, thresholds, deduplication, reloads, persistence, masks and I/O errors.");
