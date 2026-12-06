@@ -68,6 +68,7 @@ bool save_editor_took_back(void);  // save_editor.mm (the same)
 bool warp_tab_took_back(void);  // warp_tab.mm (the same)
 #include "../input_bind.h"
 #include "../livesplit.h"
+#include "../crashreport.h"
 #include "../paths.h"
 #include "../platform.h"
 #if PLAT_TOUCH
@@ -1136,6 +1137,58 @@ static void notice_take(void) {
     if (!g_open.load()) set_open(true), g_notice_closes = true;
     g_page = -1;  // (over the bar)
 }
+// Crash reports (runtime/crashreport.h): what a report holds - the consent question and the Settings row (difficulty.mm)
+extern "C" const char *crash_report_text(void) {
+    static char t[1200];
+    snprintf(t, sizeof t, "%s\n%s", L("Sends a report to the developers when the game crashes. A report holds:"),
+             L("- Operating system version\n- CPU type\n- GPU and driver version\n- File paths (may include your account "
+               "name)\n- Stack trace\n- The game's log"));
+    return t;
+}
+
+// The one-time question, while the player hasn't answered (crashreport_should_ask): on the start screen when it
+// opens, in game when the menu first opens (it never waits in front of the game). title: the heading's font. True
+// when answered.
+extern "C" bool crash_consent_popup(float s, ImFont *title) {
+    if (crashreport_should_ask() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) ImGui::OpenPopup("##crashreports");
+    ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.8f, 760 * s), 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * s, 28 * s));
+    bool open = ImGui::BeginPopupModal("##crashreports", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PopStyleVar();
+    if (!open) return false;
+    ImGui::PushTextWrapPos(0);
+    if (title) ImGui::PushFont(title);
+    ImGui::TextColored(plastic_col(plastic_theme().title), "%s", L("Send crash reports?"));
+    if (title) ImGui::PopFont();
+    ImGui::Spacing();
+    ImGui::TextUnformatted(crash_report_text());
+    ImGui::Spacing();
+    ImGui::TextColored(plastic_col(plastic_theme().text_dim), "%s", L("You can change this any time in Settings."));
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 14 * s));
+    float bw = 300 * s, gap = 20 * s;
+    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
+    int pick = -1;
+    // LARECOMP_CRASH_CONSENT_TEST=enable / disable (test): presses that button a few frames after the window opens
+    static const char *test = getenv("LARECOMP_CRASH_CONSENT_TEST");
+    static int frames;
+    bool auto_press = test && ++frames == 20;
+    if (ImGui::Button(L("Enable"), ImVec2(bw, 44 * s)) || (auto_press && !strcmp(test, "enable"))) pick = 1;
+    ImGui::SameLine(0, gap);
+    ImGui::SetItemDefaultFocus();
+    if (ImGui::Button(L("Disable"), ImVec2(bw, 44 * s)) || (auto_press && !strcmp(test, "disable"))) pick = 0;
+    if (pick >= 0) {
+        menu_sfx_play(MENU_SFX_DECIDE);
+        crashreport_set(pick == 1);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    return pick >= 0;
+}
+
 static void notice_popup(float scale) {
     if (g_notice.empty()) return;
     if (!ImGui::IsPopupOpen("##notice")) ImGui::OpenPopup("##notice");
@@ -2376,7 +2429,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     } else if (open) {
         // A page open: the bar goes up and the page has the whole screen (user 2026-11-03); B brings the bar down again
         int page = g_page.load();
-        if (page < 0) bar_draw(io, scale), ask_popup(scale), notice_popup(scale);
+        if (page < 0) bar_draw(io, scale), ask_popup(scale), notice_popup(scale), crash_consent_popup(scale, g_menu_font_big);
         else g_bar_t0 = -1;
         static int shown = -1;  // (a page just opened takes ImGui's focus)
         if (page < 0) shown = -1;

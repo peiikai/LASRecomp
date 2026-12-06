@@ -2195,6 +2195,12 @@
 {"Move to Trash", "丟到垃圾桶"},
 {"Keep it", "保留"},
 {"The old app couldn't be moved to the Trash. You can drag it there from Applications.", "無法將舊 App 丟到垃圾桶。你可以從「應用程式」將它拖到垃圾桶。"},
+{"Crash reporting", "當機報告"},
+{"Sends a report to the developers when the game crashes. A report holds:", "遊戲當機時向開發者傳送報告。報告包含："},
+{"- Operating system version\n- CPU type\n- GPU and driver version\n- File paths (may include your account name)\n- Stack trace\n- The game's log", "- 作業系統版本\n- CPU 類型\n- GPU 與驅動程式版本\n- 檔案路徑（可能包含你的帳號名稱）\n- 堆疊追蹤\n- 遊戲記錄檔"},
+{"Send crash reports?", "要傳送當機報告嗎？"},
+{"Enable", "啟用"},
+{"Disable", "停用"},
 // Interface > Notifications, the device pop-ups (notice.mm)
 {"Controller connected", "控制器已連接"},
 {"Controller disconnected", "控制器已中斷連接"},

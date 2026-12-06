@@ -155,8 +155,15 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx) {
     if (rt_fault_watch(fa, pc)) return;
     char what[32];
     snprintf(what, sizeof what, "signal %d", sig);
-    rt_fault_report(what, fa, pc, lr);
+    rt_fault_describe(what, fa, pc, lr);
+    // Then die of the same signal: back to the faulting instruction with the default action, so the process ends
+    // with the crash's own state (crashpad, when crash reports are on, takes it from there: EXC_CRASH). A signal
+    // something sent (abort(), kill) is raised again instead - returning would carry on.
+    signal(sig, SIG_DFL);
+    if (si->si_code <= 0 || sig == SIGABRT) raise(sig);
 }
+
+void plat_fatal_handoff(void) {}
 
 void plat_crash_handler_install(void) {
     stack_t ss = {.ss_sp = malloc(1 << 20), .ss_size = 1 << 20};

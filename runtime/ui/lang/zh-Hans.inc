@@ -2195,6 +2195,12 @@
 {"Move to Trash", "移到废纸篓"},
 {"Keep it", "保留"},
 {"The old app couldn't be moved to the Trash. You can drag it there from Applications.", "无法将旧应用移到废纸篓。你可以从“应用程序”中将它拖到废纸篓。"},
+{"Crash reporting", "崩溃报告"},
+{"Sends a report to the developers when the game crashes. A report holds:", "游戏崩溃时向开发者发送报告。报告包含："},
+{"- Operating system version\n- CPU type\n- GPU and driver version\n- File paths (may include your account name)\n- Stack trace\n- The game's log", "- 操作系统版本\n- CPU 类型\n- GPU 和驱动程序版本\n- 文件路径（可能包含你的账户名）\n- 堆栈跟踪\n- 游戏日志"},
+{"Send crash reports?", "发送崩溃报告？"},
+{"Enable", "启用"},
+{"Disable", "停用"},
 // Interface > Notifications, the device pop-ups (notice.mm)
 {"Controller connected", "手柄已连接"},
 {"Controller disconnected", "手柄已断开"},

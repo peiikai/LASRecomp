@@ -203,6 +203,40 @@ OSFLAGS  += -DLARECOMP_DYN_BASE
 DYNFLAG  := -DLARECOMP_DYN_BASE
 endif
 
+# Opt-in crash reports (runtime/crashreport.cpp): CRASH_REPORTS=1 links sentry-native from SENTRY (`make deps-sentry`,
+# tools/build_sentry.sh) and puts its crashpad_handler next to the program. SENTRY_DSN: where reports go (CI: the
+# repository secret; tests can give one at run time instead, LARECOMP_SENTRY_DSN). SENTRY_ENV: the reports'
+# environment (release, nightly). macOS, Windows x64 and Linux x86-64 only; elsewhere, or without CRASH_REPORTS=1,
+# crash reports are compiled out.
+SENTRY     ?= $(CURDIR)/build/sentry
+SENTRY_DSN ?=
+SENTRY_ENV ?= development
+CR_OK := $(if $(filter macos,$(PLATFORM)),1,$(if $(filter linux,$(PLATFORM)),$(if $(filter x86_64,$(ARCH)),1),$(if $(filter windows,$(PLATFORM)),$(if $(filter-out aarch64,$(WINARCH)),1))))
+ifeq ($(CRASH_REPORTS)$(CR_OK),11)
+GIT_BRANCH ?= $(or $(GITHUB_REF_NAME),$(shell git rev-parse --abbrev-ref HEAD 2>/dev/null),unknown)
+CR_FLAGS := -DLARECOMP_SENTRY=1 -DSENTRY_BUILD_STATIC=1 -I$(SENTRY)/include -DLARECOMP_SENTRY_DSN='"$(SENTRY_DSN)"' \
+            -DLARECOMP_SENTRY_ENV='"$(SENTRY_ENV)"' -DLARECOMP_GIT_BRANCH='"$(GIT_BRANCH)"'
+CR_HANDLER := $(dir $(EXE))crashpad_handler$(if $(filter windows,$(PLATFORM)),.exe)
+# Windows: crashpad's WER module beside it too - fast-fail crashes (stack overruns, __fastfail) skip the unhandled-
+# exception filter and reach crashpad only through Windows Error Reporting
+CR_WER := $(if $(filter windows,$(PLATFORM)),$(dir $(EXE))crashpad_wer.dll)
+LDFLAGS += -L$(SENTRY)/lib -lsentry -lcrashpad_client -lcrashpad_mpack -lcrashpad_util -lmini_chromium
+ifeq ($(PLATFORM),macos)
+LDFLAGS += -lcurl -lbsm -framework IOKit -framework Security -framework ApplicationServices
+else ifeq ($(PLATFORM),linux)
+LDFLAGS += -lunwind  # (sentry-native's own copy, built with it: its stack walking)
+else ifeq ($(PLATFORM),windows)
+LDFLAGS += -lwinhttp -ldbghelp -lversion -lshlwapi -lsynchronization  # (crashpad: WaitOnAddress)
+endif
+endif
+# (the flags as a file: crashreport.o is compiled again when they change)
+CR_STAMP := $(B)/crashreport.flags
+$(shell mkdir -p $(B) && echo '$(CR_FLAGS)' | cmp -s - $(CR_STAMP) || echo '$(CR_FLAGS)' > $(CR_STAMP))
+$(B)/rt/crashreport.o: CXXFLAGS += $(CR_FLAGS)
+$(B)/rt/crashreport.o: $(CR_STAMP)
+deps-sentry:
+	MACOS_MIN=$(APP_MIN) tools/build_sentry.sh
+
 # GAMELIB_ID: what the game code library is built from (the generator, the headers it is compiled against, the
 # flags). A library with another id is rebuilt by the start screen, never loaded.
 GAMELIB_SRCS := runtime/game_addresses/versions.h $(wildcard runtime/game_addresses/patches_v*.h) \
@@ -231,6 +265,16 @@ RT_OBJ   := $(patsubst runtime/%.cpp,$(B)/rt/%.o,$(patsubst runtime/%.c,$(B)/rt/
 PATHMAP  := -ffile-prefix-map=$(CURDIR)=. $(if $(filter windows,$(PLATFORM)),-ffile-prefix-map=$(shell cygpath -m '$(CURDIR)')=.)
 RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(EXPORTFLAG) $(DEPINC) $(OSFLAGS) $(PATHMAP)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(EXPORTFLAG) $(DEPINC) $(PATHMAP) $(DYNFLAG)
+
+# Windows with crash reports: CodeView debug info in a .pdb beside the exe, which CI uploads to Sentry
+# (tools/sentry_symbols.sh) so reports name functions; the release package doesn't ship it
+ifneq ($(CR_HANDLER),)
+ifeq ($(PLATFORM),windows)
+RTFLAGS  += -gcodeview
+CXXFLAGS += -gcodeview
+LDFLAGS  += -Wl,--pdb=$(B)/lasrecomp.pdb
+endif
+endif
 
 all: $(EXE) $(if $(GEN_SRC),$(GAMELIB))
 
@@ -300,10 +344,20 @@ $(B)/rt/%.o: runtime/%.m $(RT_HDRS)
 # linked to a temp file, then renamed over: a copy of the game still running keeps its (old) file - relinking in
 # place gets running copies killed by macOS (code signature of the changed pages). The temp file keeps the real name
 # (in a folder of its own): on Windows the import library records the name the game code library loads it by.
-$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MINIZ_OBJ)
+$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MINIZ_OBJ) | $(CR_HANDLER) $(CR_WER)
 	@mkdir -p $(dir $@)link
 	$(CXX) -o $(dir $@)link/$(notdir $@) $^ $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
+
+ifneq ($(CR_HANDLER),)
+$(CR_HANDLER): $(SENTRY)/bin/$(notdir $(CR_HANDLER))
+	@mkdir -p $(dir $@)
+	cp -f $< $@
+ifneq ($(CR_WER),)
+$(CR_WER): $(CR_HANDLER)
+	cp -f $$(ls $(SENTRY)/bin/crashpad_wer.dll $(SENTRY)/lib/crashpad_wer.dll 2>/dev/null | head -1) $@
+endif
+endif
 
 # its id file (<library>.id) says what it was built from without loading it (runtime/gamelib.c)
 $(GAMELIB): $(GEN_OBJ) | $(EXE)
@@ -426,6 +480,7 @@ dist:
 	! nm $(WIN_B)/lasrecomp.exe | grep ' f_70' >/dev/null  # (no game code inside)
 	rm -rf build/dist && mkdir -p "$(DIST)/gamelib-src"
 	cp $(WIN_B)/lasrecomp.exe $(WIN_B)/lasrecomp.dll.a "$(DIST)/"
+	if [ -f $(WIN_B)/crashpad_handler.exe ]; then cp $(WIN_B)/crashpad_handler.exe $(WIN_B)/crashpad_wer.dll "$(DIST)/"; fi  # (crash reports: CRASH_REPORTS=1)
 	tools/zig_slim.sh $(strip $(filter-out -Iruntime,$(GENFLAGS)))  # (zig with its runtime built ahead of time)
 	cp -R build/zig-slim "$(DIST)/zig"
 	cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gamelib_entry.c "$(DIST)/gamelib-src/"
@@ -438,7 +493,7 @@ dist:
 	cp third_party/fonts/DejaVu/LICENSE "$(DIST)/DejaVu-LICENSE.txt"
 	cp README.md LICENSE THIRD-PARTY-NOTICES.txt "$(DIST)/"  # (the bundled components' licence texts: tools/notices.py)
 	cp tools/recomplauncher.json "$(DIST)/"  # (launchers read it next to the program: docs/debug-hooks.md "Command line")
-	PATH="$(CURDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/lasrecomp.exe | awk '(/ucrt64/ || /clangarm64/ || /deps-win/) && !/vulkan-1/ {print $$3}' | sort -u | \
+	PATH="$(CURDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/lasrecomp.exe $$(ls $(WIN_B)/crashpad_handler.exe $(WIN_B)/crashpad_wer.dll 2>/dev/null) | awk '(/ucrt64/ || /clangarm64/ || /deps-win/) && !/vulkan-1/ {print $$3}' | sort -u | \
 	    xargs -I{} cp -u {} "$(DIST)/"
 	! ls "$(DIST)" | grep -iE 'x264|x265|xvid|postproc'  # (no GPL codec libraries in the release)
 	# (no path of this machine inside: build/deps-win, debug info, zig's runtime. Not on CI: its paths name no one)

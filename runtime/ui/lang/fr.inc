@@ -2195,6 +2195,12 @@
 {"Move to Trash", "Placer dans la corbeille"},
 {"Keep it", "La garder"},
 {"The old app couldn't be moved to the Trash. You can drag it there from Applications.", "L'ancienne app n'a pas pu être placée dans la corbeille. Tu peux l'y glisser depuis Applications."},
+{"Crash reporting", "Rapports de plantage"},
+{"Sends a report to the developers when the game crashes. A report holds:", "Envoie un rapport aux développeurs quand le jeu plante. Un rapport contient :"},
+{"- Operating system version\n- CPU type\n- GPU and driver version\n- File paths (may include your account name)\n- Stack trace\n- The game's log", "- Version du système d'exploitation\n- Type de processeur\n- GPU et version du pilote\n- Chemins de fichiers (peuvent contenir le nom de ton compte)\n- Trace de la pile\n- Le journal du jeu"},
+{"Send crash reports?", "Envoyer les rapports de plantage ?"},
+{"Enable", "Activer"},
+{"Disable", "Désactiver"},
 // Interface > Notifications, the device pop-ups (notice.mm)
 {"Controller connected", "Manette connectée"},
 {"Controller disconnected", "Manette déconnectée"},
