@@ -562,6 +562,13 @@ int main(int argc, char **argv) {
         extern void launcher_autoplay(void);
         if (!launcher_play_prepare(root)) skip_launcher = false, launcher_autoplay();
     }
+    {   // how to open the menu: a notice over the game after PLAY (runtime/ui/menu.mm; the start screen's PLAY arms it
+        // too). --play and --game-files skip that PLAY; test runs don't show it unless LARECOMP_MENU_HINT=1.
+        extern void menu_hint_arm(void);
+        bool cli_play = (pe && *pe && strcmp(pe, "0")) || (gf && *gf);
+        if ((skip_launcher && cli_play && !no_launcher && !getenv("LARECOMP_INPUT")) || getenv("LARECOMP_MENU_HINT"))
+            menu_hint_arm();
+    }
     for (bool title = !skip_launcher;;) {
         if (title && no_launcher) {
             fprintf(stderr, "[main] LARECOMP_NO_LAUNCHER is set: not showing the start screen - exiting\n");
