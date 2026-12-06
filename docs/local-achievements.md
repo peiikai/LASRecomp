@@ -36,7 +36,7 @@ and a lock badge keeps the hidden story achievement a surprise.
 
 ## Implemented rules
 
-Stable IDs from LA-001 to LA-106 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
+Stable IDs from LA-001 to LA-115 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
 
 - Heart Pieces: 1, 16 and all 32.
 - Maximum hearts: 10 and 20.
@@ -76,7 +76,7 @@ counts while held. Dungeon room visits are not in the save, so the per-dungeon m
 tracker and come later.
 
 Open **Achievements** from the ReAwakening menu to see the total unlocked. Tabs at the top (Recent, then the categories
-Story, Collection, Challenge and Misc; L / R or Q / E switch them) pick what is listed. Recent lists every earned
+Story, Collection, Challenge, Misc and Missable; L / R or Q / E switch them) pick what is listed. Recent lists every earned
 achievement, newest first. Each rule's category follows its badge in its row. Each
 achievement is a card the controller cursor can move through.
 When a vanilla save is loaded, collection goals show current progress in that save. The final story achievement
