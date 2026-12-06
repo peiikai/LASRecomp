@@ -1829,35 +1829,6 @@ static void bar_entry(ImDrawList *dl, float x, float y, float w, float ph, float
                 sel ? pt.text_sel : pt.text, name);
 }
 
-// The bar as a picture at the cursor, as wide as width at most, Settings lit: the start screen's note on opening the
-// menu (launcher.mm menu_tip) shows what opens. In the current font, shrunk to fit.
-void menu_bar_picture(float width, float scale) {
-    float fs = ImGui::GetFontSize(), natural = 0;
-    for (int e = 0; e < BAR_CLOSE; e++) natural += ImGui::CalcTextSize(L(g_bar_names[e])).x + (2 * 22 + 10) * scale;
-    natural += 2 * 30 * scale + fs + 20 * scale;  // (the frame's insets and the X)
-    float k = fminf(1.0f, width / natural), s = scale * k, w = natural * k;
-    fs *= k;
-    float in = 30 * s, ph = fs + 20 * s, pad = 22 * s, gap = 10 * s, bh = ph + 2 * in;
-    ImVec2 a = ImGui::GetCursorScreenPos();
-    a.x += (width - w) * 0.5f;
-    ImGui::Dummy(ImVec2(width, bh));
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    plastic_panel(dl, a, ImVec2(a.x + w, a.y + bh), s);
-    float x = a.x + in, y = a.y + in;
-    for (int e = 0; e < BAR_CLOSE; e++) {
-        float ew = ImGui::CalcTextSize(L(g_bar_names[e])).x * k + 2 * pad;
-        bar_entry(dl, x, y, ew, ph, pad, fs, e == BAR_SETTINGS, false, L(g_bar_names[e]), s);
-        x += ew + gap;
-    }
-    // the close X (as plastic_close_button draws it)
-    const PlasticTheme &pt = plastic_theme();
-    float bx = ph, m = bx * 0.32f, th = 2.6f * s * 1.5f, dy = -1 * s;
-    ImVec2 p(a.x + w - in - bx, y);
-    plastic_pill(dl, p, ImVec2(p.x + bx, p.y + bx), bx * 0.5f, pt.row, 6 * s, 1.0f, s, false);
-    dl->AddLine(ImVec2(p.x + m, p.y + m + dy), ImVec2(p.x + bx - m, p.y + bx - m + dy), pt.text, th);
-    dl->AddLine(ImVec2(p.x + bx - m, p.y + m + dy), ImVec2(p.x + m, p.y + bx - m + dy), pt.text, th);
-}
-
 static double g_bar_t0 = -1;  // when the bar began to drop (-1: not shown - the menu is closed or a page is open)
 static void bar_draw(ImGuiIO &io, float scale) {
     const PlasticTheme &pt = plastic_theme();
@@ -2126,11 +2097,105 @@ static void perf_overlay(float scale) {
     ImGui::PopStyleVar(3);
 }
 
+// ---- the menu hint (user 2026-12-06): every PLAY, once the game is up, a small notice at the top centre - "Press F1
+// or [pad] Home to open menu" - fades in, stays a few seconds and fades out. In the menu's look (a pill in the theme's
+// colours and rim, the menu's font). It replaced the start screen's popup. The controller part only with a controller
+// connected, named after the player's own shortcut and their controller's family. Opening the menu ends it.
+static std::atomic<bool> g_hint_armed{false};
+static double g_hint_t0 = -1;  // (render thread) the first overlay frame after PLAY; -1: none to show
+static const float kHintDelay = 1.5f, kHintIn = 0.35f, kHintHold = 4.0f, kHintOut = 0.6f;
+extern "C" void menu_hint_arm(void) { g_hint_armed.store(true); }  // launcher.mm, at PLAY
+extern "C" bool input_gamepad_connected(void);                      // hle/input.c
+extern "C" char g_window_shot_request[256];  // (hle/hookshot.c, test: the next frame saved there)
+
+// the notice's opacity now (0: not shown); also starts / ends it
+static float hint_alpha(double now, bool open) {
+    static bool shown;
+    if (g_hint_armed.exchange(false)) g_hint_t0 = now, shown = false;
+    if (g_hint_t0 < 0) return 0;
+    float t = (float)(now - g_hint_t0) - kHintDelay;
+    if (open || t >= kHintIn + kHintHold + kHintOut) {  // (open: the player found the menu)
+        if (shown) fprintf(stderr, "[menu] hint %s after %.2f s\n", open ? "closed by the menu" : "gone", t);
+        g_hint_t0 = -1;
+        return 0;
+    }
+    {   // (test: LARECOMP_MENU_HINT_SHOTS=<dir> - the window halfway in, shown, halfway out and gone)
+        static const char *dir = getenv("LARECOMP_MENU_HINT_SHOTS");
+        static const float at[] = {kHintIn * 0.5f, kHintIn + kHintHold * 0.5f, kHintIn + kHintHold + kHintOut * 0.5f,
+                                   kHintIn + kHintHold + kHintOut - 0.02f};
+        static int next;
+        if (dir && next < 4 && t >= at[next] && !g_window_shot_request[0])
+            snprintf(g_window_shot_request, sizeof g_window_shot_request, "%s/hint_%d_%.2fs.png", dir, next, t), next++;
+    }
+    if (t <= 0) return 0;
+    if (!shown) shown = true, fprintf(stderr, "[menu] hint shown (%.2f s after the first frame)\n", kHintDelay + t);
+    return notice_fade(t, kHintIn, kHintHold, kHintOut);  // (notice.h: eased in, held, eased out)
+}
+
+static void hint_draw(ImVec2 ds, float scale, float alpha) {
+    // the controller's shortcut (the first one set), in its family's words
+    const char *pt = getenv("LARECOMP_PAD_TYPE");  // (test: a family, or none)
+    bool pad = pt ? strcmp(pt, "none") != 0 : input_gamepad_connected();
+    char padname[64] = "";
+    if (pad) {
+        int fam = bind_label_family();
+        for (int i = 0; i < BIND_MENU_COUNT && !padname[0]; i++) {
+            int x = g_bind_menu[i][0], y = g_bind_menu[i][1];
+            if (x < 0) continue;
+            if (y < 0) snprintf(padname, sizeof padname, "%s", L(bind_pad_label(x, fam)));
+            else snprintf(padname, sizeof padname, "%s + %s", L(bind_pad_label(x, fam)), L(bind_pad_label(y, fam)));
+        }
+    }
+    if (PLAT_TOUCH && !padname[0]) return;  // (phones and tablets: the screen's own menu button)
+    // the line in pieces: plain text, and the %s parts in bold (the key; the pad icon and its button)
+    const char *fmt = !padname[0] ? L("Press %s to open menu") : PLAT_TOUCH ? L("Press %s to open menu")
+                                                                            : L("Press %s or %s to open menu");
+    const char *args[2] = {PLAT_TOUCH ? padname : "F1", padname};
+    bool icon[2] = {PLAT_TOUCH, true};
+    struct Seg { std::string s; bool bold, icon; };
+    std::vector<Seg> segs;
+    int n = 0;
+    for (const char *p = fmt; *p;) {
+        const char *q = strstr(p, "%s");
+        if (!q) { segs.push_back({p, false, false}); break; }
+        if (q > p) segs.push_back({std::string(p, q - p), false, false});
+        if (n < 2) segs.push_back({args[n], true, icon[n]}), n++;
+        p = q + 2;
+    }
+
+    const PlasticTheme &th = plastic_theme();
+    ImFont *font = g_menu_font ? g_menu_font : ImGui::GetFont();
+    float fs = 36 * scale, bold = fmaxf(1.8f * scale, 0.9f), ih = fs * 0.78f, gap = fs * 0.22f;
+    float tw = 0;
+    for (const Seg &s : segs) {
+        if (s.icon) tw += ih * 1.55f + gap;
+        tw += font->CalcTextSizeA(fs, FLT_MAX, 0, s.s.c_str()).x + (s.bold ? bold : 0);
+    }
+    float padx = fs * 0.85f, h = fs * 1.75f, y = 28 * scale;
+    ImVec2 a((ds.x - tw) * 0.5f - padx, y), b((ds.x + tw) * 0.5f + padx, y + h);
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImVec4 fill = th.panel;
+    fill.w = 0.94f * alpha;
+    plastic_pill(dl, a, b, h * 0.5f, fill, 6 * scale, 0.6f, scale, false);
+    int ai = (int)(alpha * 255);
+    ImU32 text = (th.text & ~IM_COL32_A_MASK) | (ImU32)ai << IM_COL32_A_SHIFT;
+    ImVec4 hv = th.panel;  // (the icon's d-pad and buttons: holes in the pill's colour)
+    hv.w = alpha;
+    ImU32 hole = ImGui::ColorConvertFloat4ToU32(hv);
+    float x = a.x + padx, ty = a.y + (h - fs) * 0.5f - 1 * scale;
+    for (const Seg &s : segs) {
+        if (s.icon) x += notice_pad_icon(dl, ImVec2(x, a.y + h * 0.5f + 1 * scale), ih, text, hole) + gap;
+        dl->AddText(font, fs, ImVec2(x, ty), text, s.s.c_str());
+        if (s.bold) dl->AddText(font, fs, ImVec2(x + bold, ty), text, s.s.c_str());  // (the menu font has no bold)
+        x += font->CalcTextSizeA(fs, FLT_MAX, 0, s.s.c_str()).x + (s.bold ? bold : 0);
+    }
+}
+
 // Whether menu_render draws anything: the menu, the keyboard, an overlay (FPS, inventory, tracker, chaos, race, a
-// pickup card, the d-pad cross, the touch controls, a device pop-up).
+// pickup card, the d-pad cross, the touch controls, the menu hint, a device pop-up).
 static bool render_needed(bool open, bool kbd, bool inv, bool trk, bool trkd, bool chaos, bool race, bool flyin, bool dpad,
-                          bool touch, bool pops) {
-    return open || kbd || g_settings.show_fps || inv || trk || trkd || chaos || race || flyin || dpad || touch || pops;
+                          bool touch, bool hint, bool pops) {
+    return open || kbd || g_settings.show_fps || inv || trk || trkd || chaos || race || flyin || dpad || touch || hint || pops;
 }
 
 #ifdef __APPLE__
@@ -2151,6 +2216,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool flyin = pickup_flyin_wanted() && !open;  // (a silent pickup's card)
     bool achievement = achievements_overlay_wanted(open, kbd);
     bool dpad = !open && dpad_overlay_wanted();
+    float hint_a = hint_alpha(SDL_GetTicksNS() / 1e9, open);  // (the menu hint after PLAY)
+    bool hint = hint_a > 0;
     notice_poll();  // (controllers that came or went: notice.mm)
     bool pops = notice_wanted(open || kbd);  // (they wait under the menu)
 #ifdef __APPLE__
@@ -2163,7 +2230,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     // (the stick / D-pad takes the thumb on the Movement row's preview only: on the others the panel may sit over it)
     touch_preview_play(PLAT_TOUCH && open && preview_active() && g_tab == 10 && g_settings.touch_mode != 2 &&
                        !strcmp(preview_label(), "Movement"));
-    if (!render_needed(open, kbd, inv, trk, trkd, chaos, race, flyin || achievement, dpad, touch, pops)) {
+    if (!render_needed(open, kbd, inv, trk, trkd, chaos, race, flyin || achievement, dpad, touch, hint, pops)) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         g_ov_same = 0;  // (shown again: built afresh first)
         return;
@@ -2192,7 +2259,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         // (only the FPS counter, the run timer and the d-pad cross; input only reaches ImGui while the menu or the name
         // entry is up)
         // (not the advanced overlay: it changes every frame)
-        if (!open && !kbd && !inv && !trk && !trkd && !chaos && !flyin && !achievement && !touch && !pops && !(g_settings.show_fps && g_settings.fps_advanced) &&
+        if (!open && !kbd && !inv && !trk && !trkd && !chaos && !flyin && !achievement && !touch && !hint && !pops && !(g_settings.show_fps && g_settings.fps_advanced) &&
             race_overlay_key(rk, sizeof rk)) {
             pthread_mutex_lock(&q_lock);
             bool events = !q_events.empty();
@@ -2292,6 +2359,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     if (inv) {
         inventory_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont());
     }
+    if (hint) hint_draw(io.DisplaySize, scale, hint_a);
     if (pops) notice_draw(io.DisplaySize, scale, g_menu_font ? g_menu_font : ImGui::GetFont());
     if (touch) touch_draw(ImGui::GetBackgroundDrawList(), io.DisplaySize.x, io.DisplaySize.y, g_font_big ? g_font_big : ImGui::GetFont(),
                           g_menu_font_big ? g_menu_font_big : ImGui::GetFont());
@@ -2421,8 +2489,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         }
     }
     // the pieces (and, the menu open over the game, the small copy of the game image they read): only with the menu, the
-    // name entry or a device pop-up up
-    bool pieces = open || kbd || touch_title_box() || pops;
+    // name entry, the menu hint or a device pop-up up
+    bool pieces = open || kbd || touch_title_box() || hint || pops;
 #ifdef __APPLE__
     id<MTLTexture> scene = g_scene;
     g_scene = nil;
