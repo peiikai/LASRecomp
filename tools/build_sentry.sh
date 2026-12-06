@@ -3,7 +3,8 @@
 # Static libraries plus the crashpad_handler program into build/sentry (SENTRY_PREFIX overrides). Only CRASH_REPORTS=1
 # builds (CI, with the SENTRY_DSN secret) link it; the rest compile crash reports out.
 # macOS (arm64, MACOS_MIN, default 15.0), Linux x86-64, Windows x64 (MSYS2 UCRT64 clang).
-# Needs: cmake, ninja, a C++ compiler; Linux: libcurl's headers (libcurl4-openssl-dev, for crashpad_handler only).
+# Needs: cmake, ninja, a C++ compiler; Linux: libcurl's headers (libcurl4-openssl-dev, for crashpad_handler only);
+# Windows: uasm (MSYS2 UCRT64 package).
 # Skipped when built already.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,7 +27,9 @@ args=(-G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX="$P"
       -DCMAKE_C_FLAGS="-ffile-prefix-map=$S/src=sentry-native" -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$S/src=sentry-native")
 case "$(uname -s)" in
     Darwin) args+=(-DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOS_MIN:-15.0}" -DCMAKE_OSX_ARCHITECTURES=arm64) ;;
-    MINGW*|MSYS*) args+=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DSENTRY_TRANSPORT=winhttp) ;;
+    # (MinGW: crashpad's .asm files need uasm, as sentry-native's toolchains/msys2.cmake sets; MSYS2 package uasm)
+    MINGW*|MSYS*) args+=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_ASM_MASM_COMPILER=uasm
+                         -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DSENTRY_TRANSPORT=winhttp) ;;
     # (Linux: no in-process transport - crash reports go up from crashpad_handler, the only part that loads the
     #  system's libcurl, so the game itself never needs it)
     *) args+=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DSENTRY_TRANSPORT=none) ;;

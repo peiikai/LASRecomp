@@ -587,7 +587,7 @@ jobs:
           update: true
           install: make git python curl tar xz unzip
           pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
-            vulkan-memory-allocator:p cmake:p ninja:p
+            vulkan-memory-allocator:p cmake:p ninja:p uasm:p
       - name: App builds
         run: make -j"$(nproc)" build/lasrecomp.exe
       # opt-in crash reports (runtime/crashreport.cpp): the CRASH_REPORTS=1 build release / nightly CI makes when the

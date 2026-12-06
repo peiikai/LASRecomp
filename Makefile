@@ -220,6 +220,8 @@ CR_HANDLER := $(dir $(EXE))crashpad_handler$(if $(filter windows,$(PLATFORM)),.e
 LDFLAGS += -L$(SENTRY)/lib -lsentry -lcrashpad_client -lcrashpad_mpack -lcrashpad_util -lmini_chromium
 ifeq ($(PLATFORM),macos)
 LDFLAGS += -lcurl -lbsm -framework IOKit -framework Security -framework ApplicationServices
+else ifeq ($(PLATFORM),linux)
+LDFLAGS += -lunwind  # (sentry-native's own copy, built with it: its stack walking)
 else ifeq ($(PLATFORM),windows)
 LDFLAGS += -lwinhttp -ldbghelp -lversion -lshlwapi
 endif
