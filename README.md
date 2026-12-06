@@ -165,6 +165,8 @@ GetMoreRam. More on the iOS app is there too.
   mirror mode and faster walking.
 - Cosmetics: colours for Link, the grass, water, walls and more, weather (looks only), and Game Boy style filters.
 - Optional run timer, with LiveSplit support.
+- Discord Rich Presence: shows "Playing ReAwakening" on your Discord profile. On by default; turn it off in
+  Settings > Interface > Enable Discord Rich Presence. It only talks to the Discord app on your computer.
 
 ## Building from source
 
@@ -333,6 +335,8 @@ none of their files are used):
   Linux (CC0, `third_party/monocypher/LICENCE.md`)
 - [yyjson](https://github.com/ibireme/yyjson) by YaoYuan - reads and writes randomizer seed files (MIT,
   `third_party/yyjson/LICENSE`)
+- [borealis](https://github.com/encounter/borealis) by Luke Street - its Discord IPC client, adapted for Discord Rich
+  Presence (MIT, `licenses/borealis.txt`)
 - [rgbcx](https://github.com/richgel999/bc7enc) by Richard Geldreich, Jr. - compresses the randomizer's recoloured chest
   and title logo textures (MIT or public domain, `third_party/rgbcx/LICENSE`)
 - [Sparkle](https://sparkle-project.org) - the macOS app's updater (MIT, `Contents/Resources/Sparkle-LICENSE.txt` in the app)

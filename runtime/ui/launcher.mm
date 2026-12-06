@@ -31,6 +31,8 @@
 #include "osk.h"
 #include "pad_nav.h"
 #include "plastic.h"
+#include "notice.h"
+#include "../discord.h"
 #include "ios_export_ui.h"
 #include "live_preview.h"
 #include "menu.h"
@@ -2330,7 +2332,15 @@ static void load_fonts(void) {
     // the title in Hylia Serif (Omni Jacala, free, not for profit: third_party/fonts/HyliaSerif)
     char hylia[1024];
     if (rt_resource("HyliaSerifBeta-Regular.otf", "third_party/fonts/HyliaSerif/HyliaSerifBeta-Regular.otf", hylia, sizeof hylia))
-        if (ImFont *f = io.Fonts->AddFontFromFileTTF(hylia, 150, NULL, title_ranges)) g_font_title = f;
+    {  // big (about Dusklight's title size, user 2026-12-06), so only the title's letters go in the atlas
+        static ImVector<ImWchar> letters;
+        if (letters.empty()) {
+            ImFontGlyphRangesBuilder b;
+            b.AddText("ReAwakening");
+            b.BuildRanges(&letters);
+        }
+        if (ImFont *f = io.Fonts->AddFontFromFileTTF(hylia, 255, NULL, letters.Data)) g_font_title = f;
+    }
 }
 
 // --game-files <folder> (runtime/main.c, LARECOMP_GAME_FILES): the data folder's game files (root) are the same version
@@ -2446,6 +2456,8 @@ extern "C" void launcher_run(const char *root) {
     g_root = root;
     g_start_screen = 1;
     menu_sfx_set_game_dir(root);
+    discord_poke();  // (Discord Rich Presence: starts in the background, never waits)
+    discord_set_scene(DISCORD_START_SCREEN);
 #if LARECOMP_IOSEXPORT
     ios_export_wire();
 #endif
@@ -2937,10 +2949,11 @@ extern "C" void launcher_run(const char *root) {
             ImGui::PushFont(g_font_title);
             if (page == MAIN) {  // gold to orange, shadowed (not behind the Settings / System windows)
                 const char *t = "ReAwakening";
-                ImVec2 p = ImGui::GetCursorScreenPos();
-                text_fx(ImGui::GetWindowDrawList(), ImGui::GetFont(), ImGui::GetFontSize(), p, IM_COL32(255, 232, 120, 255),
+                ImVec2 p = ImGui::GetCursorScreenPos(), sz = ImGui::CalcTextSize(t);
+                float fit = (ds.x - p.x - fmaxf(30 * s, safe_r)) / sz.x, k = fit < 1 ? fit : 1;  // (narrow screens)
+                text_fx(ImGui::GetWindowDrawList(), ImGui::GetFont(), ImGui::GetFontSize() * k, p, IM_COL32(255, 232, 120, 255),
                         IM_COL32(255, 138, 48, 255), t, 3 * s);
-                ImGui::Dummy(ImGui::CalcTextSize(t));
+                ImGui::Dummy(ImVec2(sz.x * k, sz.y * k));
             }
             ImGui::PopFont();
             ImGui::SetCursorPos(ImVec2(x0, 285 * s));
@@ -3505,6 +3518,13 @@ extern "C" void launcher_run(const char *root) {
                 if (osk_up) menu_style_begin(osc), plastic_widgets(true), pieces = true;
                 osk_draw(g_font_menu, osc);
                 if (osk_up) plastic_widgets(false), menu_style_end();
+            }
+            // a controller that came or went: its pop-up over the start screen too (user 2026-12-06); not over its windows
+            // (Settings, the Randomizer...): they wait, as under the in-game menu
+            notice_poll();
+            if (notice_wanted(frame_page != MAIN)) {
+                notice_draw(ds, ds.y / 1080.0f * (PLAT_TOUCH && !plat_touch_tablet() ? 1.35f : 1.0f), g_font_menu);
+                pieces = true;
             }
             typed_before = ui_text_busy();
             menu_sfx_frame(frame_page != MAIN);

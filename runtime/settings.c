@@ -59,6 +59,8 @@ Settings g_settings = {
     .rumble_strength = 100,
     .controller_light = true,
     .show_fps = FPS_OFF,
+    .notify_devices = true,
+    .discord_presence = true,
     .fps_corner = FPS_TOP_LEFT,
     .touch_opacity = 0.6f,
     .touch_edit_button = true,
@@ -241,6 +243,8 @@ static bool settings_apply(const char *key, const char *val) {
         for (int i = 0; i < N_FPS_CORNERS; i++)
             if (!strcmp(val, corners[i])) g_settings.show_fps = i;
     }
+    else if (!strcmp(key, "notify_devices")) g_settings.notify_devices = atoi(val) != 0;
+    else if (!strcmp(key, "discord_presence")) g_settings.discord_presence = atoi(val) != 0;
     else if (!strcmp(key, "fps_advanced")) g_settings.fps_advanced = atoi(val) != 0;
     else if (!strcmp(key, "fps_corner")) {
         static const char *const corners[] = {"off", "top_left", "top_right", "bottom_left", "bottom_right"};
@@ -588,6 +592,8 @@ static void write_settings(FILE *f) {
         fprintf(f, "fps_corner = %s\n", corners[c > 0 && c < N_FPS_CORNERS ? c : FPS_TOP_LEFT]);
         fprintf(f, "fps_advanced = %d\n", g_settings.fps_advanced);
     }
+    fprintf(f, "notify_devices = %d\n", g_settings.notify_devices);
+    fprintf(f, "discord_presence = %d\n", g_settings.discord_presence);
     fprintf(f, "frame_interp = %d\n", g_settings.frame_interp);
 #ifdef __APPLE__
     fprintf(f, "metal_hud = %d\n", g_settings.metal_hud);
