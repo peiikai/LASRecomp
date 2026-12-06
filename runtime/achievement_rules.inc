@@ -78,3 +78,4 @@
     {"LA-092", "Rupee Hoarder", "Hold 9999 Rupees at once", 0x5540, 4, 0xffffffffULL, 9999, Rule::AtLeast, Badge::Prize, Section::Misc},
     {"LA-093", "The Great Dungeon Collector", "Find every Map, Compass and Stone Beak in all 9 dungeons", 0x0, 1, 0x7ULL, 9, Rule::Dungeons, Badge::Dungeon, Section::Collection},
     {"LA-094", "Koholint Cartographer", "Visit every region of the island map", 0x5e40, 4, 0x7fffffULL, 23, Rule::Count, Badge::Moon, Section::Collection},  // UI_FieldMapTraverse_* (1024-1046, UiFieldMapMask)
+    {"LA-095", "Teleport Guru", "Activate all 4 warp pedestals", 0x5578, 2, 0xfULL, 4, Rule::Count, Badge::Rapids, Section::Collection},  // warp points found (WarpPoint.gsheet index bits; 0-3 are the pedestals)

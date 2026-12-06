@@ -126,6 +126,7 @@ body, update them too, then fix the header CRC.
 | Key items, instruments | 0x556C | u32 bits | see below | C |
 | Seashell Sensor | 0x556E | u8 | bit 0 | C |
 | Bottles | 0x5580 | u8 bits | bit n: bottle n holds a fairy | C |
+| Warp points | 0x5578 | u16 bits | bit n: `WarpPoint.gsheet` point n activated (0-3 pedestals, 4-9 Manbo spots and holes) | V |
 | Golden Leaves | 0x5582 | u8 bits | bits 0-4, one per leaf | V |
 | Position, rotation | 0x5584 | f32s | | U |
 | Figurines | 0x55A8 | u32 bits | 0x1 Chain Chomp, 0x2 Goomba, 0x4 Spiny, 0x8 Boo, 0x10 Cheep Cheep, 0x20 Blooper, 0x40 Shy Guy, 0x80 Piranha Plant, 0x100 Pokey, 0x200 BowWow | C |
