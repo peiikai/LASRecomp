@@ -19,7 +19,9 @@ void discord_set_scene(int scene) { (void)scene; }
 #else
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN  // (the Windows build passes it too)
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #else
 #include <errno.h>
