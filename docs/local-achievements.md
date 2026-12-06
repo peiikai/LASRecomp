@@ -1,6 +1,6 @@
 # Local achievements (development)
 
-This branch adds 75 local achievements for vanilla Link's Awakening.
+This branch adds 76 local achievements for vanilla Link's Awakening.
 The five-shell unlock and the eight activity rules have been smoke-tested in gameplay on macOS/Metal. No account or network service is involved.
 
 ## Behavior
@@ -36,7 +36,7 @@ and a lock badge keeps the hidden story achievement a surprise.
 
 ## Implemented rules
 
-Stable IDs from LA-001 to LA-093 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
+Stable IDs from LA-001 to LA-094 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
 
 - Heart Pieces: 1, 16 and all 32.
 - Maximum hearts: 10 and 20.
@@ -48,6 +48,7 @@ Stable IDs from LA-001 to LA-093 are in `runtime/achievement_rules.inc`. IDs tha
 - Thirteen from the RetroAchievements set (LA-081 to LA-093): the Shield from Tarin, the Sleepy Toadstool, the
   first Magic Powder, the Tail Key, all 5 dungeon keys, buying Bombs, Secret Medicine, the Shovel and the Bow,
   reviving the Flying Rooster, the Southern Face Shrine mural, 9999 Rupees, and every Map, Compass and Stone Beak.
+- Koholint Cartographer (LA-094): every one of the island map's 23 regions visited (the map's own region flags).
 
 Many titles come from the RetroAchievements set for Link's Awakening DX by Spaghety, SporyTike and others
 (https://retroachievements.org/game/5371). Achievements that match one of theirs use its title. The game's
