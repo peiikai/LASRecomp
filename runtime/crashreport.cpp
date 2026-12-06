@@ -62,7 +62,10 @@ extern "C" const char *rt_data_root(void);      // runtime/paths.h
 extern "C" const char *plat_log_path(void);     // runtime/platform/<os>.c: lasrecomp.log ("" when none)
 extern "C" void rt_fatal_trace(void);
 
-static bool g_on;                     // sentry_init succeeded
+static bool g_ready;                  // built in, a DSN and crashpad_handler: the question and the Settings row show
+static bool g_on;                     // sentry_init succeeded: only once the player said yes (user 2026-12-06 - with no
+                                      // or no answer crashpad never runs, so no crash dump is ever written)
+static char g_dsn[300], g_handler[1100], g_db[1100];
 static char g_log[1100];              // the log the report copies
 static char g_copy[1100];             // the copy (in the database folder): the report's attachment
 static char g_home[2][600];           // the home folder as the log may spell it (Windows: \ and /)
@@ -85,6 +88,16 @@ static void find_log(void) {
     struct stat st;
     ssize_t n = readlink("/proc/self/fd/2", path, sizeof path - 1);
     if (n > 0 && !fstat(2, &st) && S_ISREG(st.st_mode)) path[n] = 0, snprintf(g_log, sizeof g_log, "%s", path);
+#elif defined(_WIN32)
+    HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
+    wchar_t w[1024];
+    if (h && h != INVALID_HANDLE_VALUE && GetFileType(h) == FILE_TYPE_DISK) {
+        DWORD n = GetFinalPathNameByHandleW(h, w, 1024, FILE_NAME_NORMALIZED);
+        if (n > 0 && n < 1024) {
+            const wchar_t *p = wcsncmp(w, L"\\\\?\\", 4) ? w : w + 4;  // (without the \\?\ prefix)
+            WideCharToMultiByte(CP_UTF8, 0, p, -1, g_log, sizeof g_log, NULL, NULL);
+        }
+    }
 #endif
 }
 
@@ -134,70 +147,78 @@ static void *crash_test_thread(void *arg) {
     return NULL;
 }
 
-void crashreport_init(void) {
-    if (g_on) return;
-    const char *en = getenv("LARECOMP_SENTRY_ENABLED");
-    if (en && *en && !truthy(en)) { fprintf(stderr, "[crashreport] off (LARECOMP_SENTRY_ENABLED)\n"); return; }
-    const char *dsn = getenv("LARECOMP_SENTRY_DSN");
-    if (!dsn || !*dsn) dsn = LARECOMP_SENTRY_DSN;
-    if (!*dsn) { fprintf(stderr, "[crashreport] not set up in this build\n"); return; }
-
-    char exe[1024], handler[1100], db[1100];
-    if (!plat_exe_path(exe, sizeof exe)) return;
-    char *slash = strrchr(exe, '/');
-#ifdef _WIN32
-    char *bs = strrchr(exe, '\\');
-    if (!slash || (bs && bs > slash)) slash = bs;
-    snprintf(handler, sizeof handler, "%.*s/crashpad_handler.exe", slash ? (int)(slash - exe) : 1, slash ? exe : ".");
-#else
-    snprintf(handler, sizeof handler, "%.*s/crashpad_handler", slash ? (int)(slash - exe) : 1, slash ? exe : ".");
-#endif
-    struct stat st;
-    if (stat(handler, &st)) { fprintf(stderr, "[crashreport] off: no crashpad_handler next to the program\n"); return; }
-    snprintf(db, sizeof db, "%s/cache", rt_data_root());
-    make_dir(db);
-    snprintf(db, sizeof db, "%s/cache/crashreports", rt_data_root());
-    make_dir(db);
-    snprintf(g_copy, sizeof g_copy, "%s/lasrecomp.log", db);
-    remove(g_copy);  // (an earlier crash's copy: never attached to this run's report)
-    find_log();
-    find_home();
-
+// sentry-native and crashpad up: only with the player's yes
+static bool start(void) {
+    if (g_on) return true;
     const char *env = getenv("LARECOMP_SENTRY_ENVIRONMENT");
     if (!env || !*env) env = LARECOMP_SENTRY_ENV;
     const char *ver = larecomp_version();
     std::string release = std::string("reawakening@") + ver;
     const char *kind = !strncmp(ver, "nightly-", 8) ? "nightly" : !strncmp(ver, "test-", 5) ? "test" : env;
-
+    make_dir(g_db);
     sentry_options_t *o = sentry_options_new();
-    if (!o) return;
-    sentry_options_set_dsn(o, dsn);
+    if (!o) return false;
+    sentry_options_set_dsn(o, g_dsn);
     sentry_options_set_release(o, release.c_str());
     sentry_options_set_environment(o, env);
     sentry_options_set_debug(o, truthy(getenv("LARECOMP_SENTRY_DEBUG")));
-    sentry_options_set_require_user_consent(o, 1);
+    sentry_options_set_require_user_consent(o, 1);  // (given right after: started only for a yes)
     sentry_options_set_auto_session_tracking(o, 0);  // (crash reports only: no per-launch session pings)
     sentry_options_set_max_breadcrumbs(o, 0);
     sentry_options_set_cache_keep(o, 1);
 #ifdef _WIN32
-    sentry_options_set_handler_pathw(o, wide(handler).c_str());
-    sentry_options_set_database_pathw(o, wide(db).c_str());
+    sentry_options_set_handler_pathw(o, wide(g_handler).c_str());
+    sentry_options_set_database_pathw(o, wide(g_db).c_str());
     if (g_log[0]) sentry_options_add_attachmentw(o, wide(g_copy).c_str());
 #else
-    sentry_options_set_handler_path(o, handler);
-    sentry_options_set_database_path(o, db);
+    sentry_options_set_handler_path(o, g_handler);
+    sentry_options_set_database_path(o, g_db);
     if (g_log[0]) sentry_options_add_attachment(o, g_copy);
 #endif
-    if (sentry_init(o) != 0) { fprintf(stderr, "[crashreport] sentry_init failed\n"); return; }
+    if (sentry_init(o) != 0) { fprintf(stderr, "[crashreport] sentry_init failed\n"); return false; }
     g_on = true;
+    sentry_user_consent_give();
     sentry_set_tag("git_branch", LARECOMP_GIT_BRANCH);
     sentry_set_tag("build_type", kind);
-    // the setting is the one place the answer lives: sentry's own copy follows it
-    if (g_settings.crash_reports > 0) sentry_user_consent_give();
-    else if (g_settings.crash_reports == 0) sentry_user_consent_revoke();
-    else sentry_user_consent_reset();
-    fprintf(stderr, "[crashreport] ready (%s, %s; sending: %s)\n", release.c_str(), env,
-            g_settings.crash_reports > 0 ? "yes" : g_settings.crash_reports == 0 ? "no" : "not asked yet");
+    // ours first again (crashpad's handlers went in on top when it started after them: Linux signal handlers,
+    // Windows' unhandled-exception filter), handing the crash on to crashpad's
+    plat_crash_handler_install();
+    fprintf(stderr, "[crashreport] sending crash reports (%s, %s)\n", release.c_str(), env);
+    return true;
+}
+
+void crashreport_init(void) {
+    if (g_ready) return;
+    const char *en = getenv("LARECOMP_SENTRY_ENABLED");
+    if (en && *en && !truthy(en)) { fprintf(stderr, "[crashreport] off (LARECOMP_SENTRY_ENABLED)\n"); return; }
+    const char *dsn = getenv("LARECOMP_SENTRY_DSN");
+    if (!dsn || !*dsn) dsn = LARECOMP_SENTRY_DSN;
+    if (!*dsn) { fprintf(stderr, "[crashreport] not set up in this build\n"); return; }
+    snprintf(g_dsn, sizeof g_dsn, "%s", dsn);
+
+    char exe[1024];
+    if (!plat_exe_path(exe, sizeof exe)) return;
+    char *slash = strrchr(exe, '/');
+#ifdef _WIN32
+    char *bs = strrchr(exe, '\\');
+    if (!slash || (bs && bs > slash)) slash = bs;
+    snprintf(g_handler, sizeof g_handler, "%.*s/crashpad_handler.exe", slash ? (int)(slash - exe) : 1, slash ? exe : ".");
+#else
+    snprintf(g_handler, sizeof g_handler, "%.*s/crashpad_handler", slash ? (int)(slash - exe) : 1, slash ? exe : ".");
+#endif
+    struct stat st;
+    if (stat(g_handler, &st)) { fprintf(stderr, "[crashreport] off: no crashpad_handler next to the program\n"); return; }
+    char cache[1100];
+    snprintf(cache, sizeof cache, "%s/cache", rt_data_root());
+    make_dir(cache);
+    snprintf(g_db, sizeof g_db, "%s/crashreports", cache);
+    snprintf(g_copy, sizeof g_copy, "%s/lasrecomp.log", g_db);
+    remove(g_copy);  // (an earlier crash's copy: never attached to this run's report)
+    find_log();
+    find_home();
+    g_ready = true;
+    if (g_settings.crash_reports > 0) start();
+    else fprintf(stderr, "[crashreport] built in; not sending (%s)\n", g_settings.crash_reports == 0 ? "turned off" : "not asked yet");
 
     static char test[64];
     const char *t = getenv("LARECOMP_CRASH_TEST");
@@ -212,15 +233,18 @@ void crashreport_shutdown(void) {
     if (g_on) sentry_close(), g_on = false;
 }
 
-bool crashreport_available(void) { return g_on; }
+bool crashreport_available(void) { return g_ready; }
 
+// Yes: crashpad starts now. No: nothing more is sent; crashpad (already running from a yes earlier this session) stays
+// until the game quits, with the consent taken back - stopping it under the handlers chained to it isn't safe - and
+// doesn't start next time.
 void crashreport_set(bool on) {
     g_settings.crash_reports = on ? 1 : 0;
     settings_save();
-    if (!g_on) return;
-    if (on) sentry_user_consent_give();
-    else sentry_user_consent_revoke();
-    fprintf(stderr, "[crashreport] sending crash reports: %s\n", on ? "yes" : "no");
+    if (!g_ready) return;
+    if (on) start();
+    else if (g_on) sentry_user_consent_revoke();
+    fprintf(stderr, "[crashreport] crash reports: %s\n", on ? "yes" : "no");
 }
 
 // ---- the crash: the log copied for the report, the home folder written as ~ (plain file calls, a static buffer)
@@ -268,7 +292,7 @@ static void copy_scrubbed(int in, int out, long long from, long long to) {
 }
 
 void crashreport_on_crash(void) {
-    if (!g_on || !g_log[0] || g_settings.crash_reports <= 0) return;
+    if (!g_on || !g_log[0] || g_settings.crash_reports <= 0) return;  // (no yes: no copy either)
     fflush(stderr);
     int in = open(g_log, O_RDONLY | O_BINARY);
     if (in < 0) return;

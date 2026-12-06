@@ -217,6 +217,9 @@ GIT_BRANCH ?= $(or $(GITHUB_REF_NAME),$(shell git rev-parse --abbrev-ref HEAD 2>
 CR_FLAGS := -DLARECOMP_SENTRY=1 -DSENTRY_BUILD_STATIC=1 -I$(SENTRY)/include -DLARECOMP_SENTRY_DSN='"$(SENTRY_DSN)"' \
             -DLARECOMP_SENTRY_ENV='"$(SENTRY_ENV)"' -DLARECOMP_GIT_BRANCH='"$(GIT_BRANCH)"'
 CR_HANDLER := $(dir $(EXE))crashpad_handler$(if $(filter windows,$(PLATFORM)),.exe)
+# Windows: crashpad's WER module beside it too - fast-fail crashes (stack overruns, __fastfail) skip the unhandled-
+# exception filter and reach crashpad only through Windows Error Reporting
+CR_WER := $(if $(filter windows,$(PLATFORM)),$(dir $(EXE))crashpad_wer.dll)
 LDFLAGS += -L$(SENTRY)/lib -lsentry -lcrashpad_client -lcrashpad_mpack -lcrashpad_util -lmini_chromium
 ifeq ($(PLATFORM),macos)
 LDFLAGS += -lcurl -lbsm -framework IOKit -framework Security -framework ApplicationServices
@@ -341,7 +344,7 @@ $(B)/rt/%.o: runtime/%.m $(RT_HDRS)
 # linked to a temp file, then renamed over: a copy of the game still running keeps its (old) file - relinking in
 # place gets running copies killed by macOS (code signature of the changed pages). The temp file keeps the real name
 # (in a folder of its own): on Windows the import library records the name the game code library loads it by.
-$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MINIZ_OBJ) | $(CR_HANDLER)
+$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MINIZ_OBJ) | $(CR_HANDLER) $(CR_WER)
 	@mkdir -p $(dir $@)link
 	$(CXX) -o $(dir $@)link/$(notdir $@) $^ $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
@@ -350,6 +353,10 @@ ifneq ($(CR_HANDLER),)
 $(CR_HANDLER): $(SENTRY)/bin/$(notdir $(CR_HANDLER))
 	@mkdir -p $(dir $@)
 	cp -f $< $@
+ifneq ($(CR_WER),)
+$(CR_WER): $(CR_HANDLER)
+	cp -f $$(ls $(SENTRY)/bin/crashpad_wer.dll $(SENTRY)/lib/crashpad_wer.dll 2>/dev/null | head -1) $@
+endif
 endif
 
 # its id file (<library>.id) says what it was built from without loading it (runtime/gamelib.c)
@@ -473,7 +480,7 @@ dist:
 	! nm $(WIN_B)/lasrecomp.exe | grep ' f_70' >/dev/null  # (no game code inside)
 	rm -rf build/dist && mkdir -p "$(DIST)/gamelib-src"
 	cp $(WIN_B)/lasrecomp.exe $(WIN_B)/lasrecomp.dll.a "$(DIST)/"
-	if [ -f $(WIN_B)/crashpad_handler.exe ]; then cp $(WIN_B)/crashpad_handler.exe "$(DIST)/"; fi  # (crash reports: CRASH_REPORTS=1)
+	if [ -f $(WIN_B)/crashpad_handler.exe ]; then cp $(WIN_B)/crashpad_handler.exe $(WIN_B)/crashpad_wer.dll "$(DIST)/"; fi  # (crash reports: CRASH_REPORTS=1)
 	tools/zig_slim.sh $(strip $(filter-out -Iruntime,$(GENFLAGS)))  # (zig with its runtime built ahead of time)
 	cp -R build/zig-slim "$(DIST)/zig"
 	cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gamelib_entry.c "$(DIST)/gamelib-src/"
@@ -486,7 +493,7 @@ dist:
 	cp third_party/fonts/DejaVu/LICENSE "$(DIST)/DejaVu-LICENSE.txt"
 	cp README.md LICENSE THIRD-PARTY-NOTICES.txt "$(DIST)/"  # (the bundled components' licence texts: tools/notices.py)
 	cp tools/recomplauncher.json "$(DIST)/"  # (launchers read it next to the program: docs/debug-hooks.md "Command line")
-	PATH="$(CURDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/lasrecomp.exe $$(ls $(WIN_B)/crashpad_handler.exe 2>/dev/null) | awk '(/ucrt64/ || /clangarm64/ || /deps-win/) && !/vulkan-1/ {print $$3}' | sort -u | \
+	PATH="$(CURDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/lasrecomp.exe $$(ls $(WIN_B)/crashpad_handler.exe $(WIN_B)/crashpad_wer.dll 2>/dev/null) | awk '(/ucrt64/ || /clangarm64/ || /deps-win/) && !/vulkan-1/ {print $$3}' | sort -u | \
 	    xargs -I{} cp -u {} "$(DIST)/"
 	! ls "$(DIST)" | grep -iE 'x264|x265|xvid|postproc'  # (no GPL codec libraries in the release)
 	# (no path of this machine inside: build/deps-win, debug info, zig's runtime. Not on CI: its paths name no one)

@@ -600,7 +600,7 @@ jobs:
       - name: App builds with crash reports (sentry-native)
         run: |
           make deps-sentry
-          make -j"$(nproc)" build/cr/lasrecomp.exe B=build/cr CRASH_REPORTS=1 && test -x build/cr/crashpad_handler.exe && test -f build/cr/lasrecomp.pdb
+          make -j"$(nproc)" build/cr/lasrecomp.exe B=build/cr CRASH_REPORTS=1 && test -x build/cr/crashpad_handler.exe && test -f build/cr/crashpad_wer.dll && test -f build/cr/lasrecomp.pdb
       - name: Build cache and resume tests
         run: |
           python3 tools/test_build_cache.py

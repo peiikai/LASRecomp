@@ -878,12 +878,28 @@ void plat_fatal_handoff(void) {
     if (g_prev_filter && crashreport_available()) RaiseException(LAS_FATAL_EXCEPTION, EXCEPTION_NONCONTINUABLE, 0, NULL);
 }
 
+// abort() (std::terminate, a failed assert): the crash text in the log as for any crash, then the handler from before
+// ours - sentry's, when crash reports are on, which hands it to crashpad. (rt_fatal_trace's own abort() comes with
+// SIGABRT at its default: described already.)
+static void (*g_prev_abort)(int);
+static void abort_handler(int sig) {
+    static volatile LONG depth;
+    if (InterlockedIncrement(&depth) > 1) return;  // (the report itself aborting)
+    rt_fault_describe("abort()", 0, 0, 0);
+    void (*prev)(int) = g_prev_abort;
+    if (prev && prev != SIG_DFL && prev != SIG_IGN) prev(sig);
+}
+
+// Again after crashpad starts mid-session (crash reports turned on: runtime/crashreport.cpp) - its filter and abort
+// handler went in on top of ours - so ours run first and hand on to them.
 void plat_crash_handler_install(void) {
     ULONG guarantee = 64 << 10;  // room for the report after a stack overflow
     SetThreadStackGuarantee(&guarantee);
-    if (g_report_crashes) return;
     g_report_crashes = true;
-    g_prev_filter = SetUnhandledExceptionFilter(unhandled_filter);
+    LPTOP_LEVEL_EXCEPTION_FILTER prev = SetUnhandledExceptionFilter(unhandled_filter);
+    if (prev != unhandled_filter) g_prev_filter = prev;
+    void (*prev_abort)(int) = signal(SIGABRT, abort_handler);
+    if (prev_abort != abort_handler && prev_abort != SIG_ERR) g_prev_abort = prev_abort;
 }
 
 // ---- POSIX shims (win_compat.h)
