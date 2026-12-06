@@ -88,7 +88,6 @@ typedef struct {
     int tracker_filters; // its filter bar (runtime/ui/tracker_overlay.mm bits), -1 = the defaults; no menu row
     int chaos_letters;   // CHAOS_LETTERS_*: room-shuffle doorway letters on the dungeon map
     bool aspect_asked;   // the start screen's one-time "authentic 16:9 or unlocked?" question was answered
-    bool menu_tip_seen;  // the start screen's one-time "how to open the menu" note was shown (first PLAY ever)
     bool onedrive_kept;  // the start screen's OneDrive warning (Windows) was answered with Keep here
     bool old_app_asked;  // macOS: the start screen's "move the old LAS Recomp.app to the Trash?" was answered
     // cheats (runtime/ui/cheats.mm), applied every frame while a save is loaded
