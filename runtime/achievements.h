@@ -16,9 +16,12 @@ struct Rule {
     unsigned offset, bytes;
     uint64_t mask;
     unsigned target;
-    enum Mode { Count, Bits, Equal, Hearts } mode;
+    enum Mode { Count, Bits, Equal, Hearts, AtLeast, Dungeons } mode;
     Badge badge;
     Section section;
+    // Bits only: also met when all of alt_mask is set at alt_offset (for a flag the game clears later)
+    unsigned alt_offset = 0;
+    uint64_t alt_mask = 0;
 };
 const std::vector<Rule> &catalog();
 unsigned progress(const Rule &rule, const uint8_t *save);

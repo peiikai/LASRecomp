@@ -19,7 +19,7 @@ int main(int argc,char **argv) {
     assert(argc==2); std::string path=argv[1];
     std::set<std::string> ids;
     for(const auto &r:catalog()) { assert(ids.insert(r.id).second); assert(r.bytes<=8); assert(r.offset+r.bytes<=SaveSize); }
-    assert(catalog().size()==80);
+    assert(catalog().size()==93);
     Tracker tr; assert(tr.open(path)); Save s=fresh();
     assert(tr.sample(s.data(),s.size()).empty());
     put(s,0x5548,31);auto got=tr.sample(s.data(),s.size());
@@ -69,13 +69,29 @@ int main(int argc,char **argv) {
         Save probe=fresh(); single.sample(probe.data(),probe.size());
         uint64_t value=0;
         if(r.mode==Rule::Hearts) { put(probe,0x5558,0x1ff,2);put(probe,0x5550,0xffffffff); }
+        else if(r.mode==Rule::Dungeons) { for(unsigned rec:{0,2,4,6,8,10,12,14,18}) probe[0xe0+0x10*rec+1]=(uint8_t)r.mask; }
         else {
             if(r.mode==Rule::Bits)value=r.mask;
-            else if(r.mode==Rule::Equal)value=r.target;
+            else if(r.mode==Rule::Equal||r.mode==Rule::AtLeast)value=r.target;
             else { unsigned left=r.target;for(unsigned b=0;b<64 && left;++b)if(r.mask&(1ULL<<b)){value|=1ULL<<b;--left;}assert(left==0); }
             put(probe,r.offset,value,r.bytes);
         }
         assert(has(single.sample(probe.data(),probe.size()),r.id));
+    }
+    // The new kinds: a value at least the target, all 9 dungeons' items, and a Bits rule's second flag.
+    {
+        auto idx=[](const char *id){for(size_t i=0;i<catalog().size();++i)if(!strcmp(catalog()[i].id,id))return i;assert(0);return (size_t)0;};
+        Save k=fresh(); put(k,0x5540,998,4); assert(progress(catalog()[idx("LA-092")],k.data())==998);
+        Tracker kinds; assert(kinds.open(path+"-kinds")); kinds.sample(k.data(),k.size());
+        put(k,0x5540,1500,4); got=kinds.sample(k.data(),k.size()); assert(got.size()==1&&has(got,"LA-092"));
+        for(unsigned rec:{0,2,4,6,8,10,12,14}) k[0xe0+0x10*rec+1]=0xf;
+        k[0xe0+0x10*16+1]=7;  // (record 16 is not a dungeon)
+        assert(progress(catalog()[idx("LA-093")],k.data())==8 && kinds.sample(k.data(),k.size()).empty());
+        k[0xe0+0x10*18+1]=3; assert(kinds.sample(k.data(),k.size()).empty());
+        k[0xe0+0x10*18+1]=7; got=kinds.sample(k.data(),k.size()); assert(got.size()==1&&has(got,"LA-093"));
+        k[0x5de4]=0x80; got=kinds.sample(k.data(),k.size());  // GetMagicPowder: the Toadstool was found and traded
+        assert(got.size()==2&&has(got,"LA-082")&&has(got,"LA-083"));
+        put(k,0x556c,0x7c,4); got=kinds.sample(k.data(),k.size()); assert(got.size()==2&&has(got,"LA-084")&&has(got,"LA-085"));
     }
     // Either fishing flag awards First Catch. The adjacent Rapids flag is a separate rule.
     Tracker activities; assert(activities.open(path + "-activities"));

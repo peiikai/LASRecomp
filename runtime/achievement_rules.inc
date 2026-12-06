@@ -10,11 +10,11 @@
     {"LA-009", "Heart Pieces: 32", "Collect 32 Heart Pieces", 0x5550, 8, 0xffffffffULL, 32, Rule::Count, Badge::Heart, Section::Collection},
     {"LA-010", "Heart of an Adventurer: 5", "Reach 5 maximum hearts", 0x0, 1, 0x0ULL, 5, Rule::Hearts, Badge::Heart, Section::Collection},
     {"LA-011", "Heart of an Adventurer: 8", "Reach 8 maximum hearts", 0x0, 1, 0x0ULL, 8, Rule::Hearts, Badge::Heart, Section::Collection},
-    {"LA-012", "Heart of an Adventurer: 10", "Reach 10 maximum hearts", 0x0, 1, 0x0ULL, 10, Rule::Hearts, Badge::Heart, Section::Collection},
+    {"LA-012", "I Have Half A Heart", "Reach 10 maximum hearts", 0x0, 1, 0x0ULL, 10, Rule::Hearts, Badge::Heart, Section::Collection},
     {"LA-013", "Heart of an Adventurer: 12", "Reach 12 maximum hearts", 0x0, 1, 0x0ULL, 12, Rule::Hearts, Badge::Heart, Section::Collection},
     {"LA-014", "Heart of an Adventurer: 15", "Reach 15 maximum hearts", 0x0, 1, 0x0ULL, 15, Rule::Hearts, Badge::Heart, Section::Collection},
     {"LA-015", "Heart of an Adventurer: 18", "Reach 18 maximum hearts", 0x0, 1, 0x0ULL, 18, Rule::Hearts, Badge::Heart, Section::Collection},
-    {"LA-016", "Heart of an Adventurer: 20", "Reach 20 maximum hearts", 0x0, 1, 0x0ULL, 20, Rule::Hearts, Badge::Heart, Section::Collection},
+    {"LA-016", "Awaken My Heart", "Reach 20 maximum hearts", 0x0, 1, 0x0ULL, 20, Rule::Hearts, Badge::Heart, Section::Collection},
     {"LA-017", "Shell Seeker: 1", "Collect your first Secret Seashell", 0x5548, 8, 0x3ffffffffffffULL, 1, Rule::Count, Badge::Shell, Section::Collection},
     {"LA-018", "Shell Seeker: 5", "Collect 5 Secret Seashells", 0x5548, 8, 0x3ffffffffffffULL, 5, Rule::Count, Badge::Shell, Section::Collection},
     {"LA-019", "Shell Seeker: 10", "Collect 10 Secret Seashells", 0x5548, 8, 0x3ffffffffffffULL, 10, Rule::Count, Badge::Shell, Section::Collection},
@@ -25,7 +25,7 @@
     {"LA-024", "Shell Seeker: 35", "Collect 35 Secret Seashells", 0x5548, 8, 0x3ffffffffffffULL, 35, Rule::Count, Badge::Shell, Section::Collection},
     {"LA-025", "Shell Seeker: 40", "Collect 40 Secret Seashells", 0x5548, 8, 0x3ffffffffffffULL, 40, Rule::Count, Badge::Shell, Section::Collection},
     {"LA-026", "Shell Seeker: 45", "Collect 45 Secret Seashells", 0x5548, 8, 0x3ffffffffffffULL, 45, Rule::Count, Badge::Shell, Section::Collection},
-    {"LA-027", "Shell Seeker: 50", "Collect 50 Secret Seashells", 0x5548, 8, 0x3ffffffffffffULL, 50, Rule::Count, Badge::Shell, Section::Collection},
+    {"LA-027", "Shell Collection", "Collect 50 Secret Seashells", 0x5548, 8, 0x3ffffffffffffULL, 50, Rule::Count, Badge::Shell, Section::Collection},
     {"LA-028", "Chain Chomp", "Collect the Chain Chomp figurine", 0x55a8, 4, 0x1ULL, 1, Rule::Bits, Badge::Figurine, Section::Collection},
     {"LA-029", "Goomba", "Collect the Goomba figurine", 0x55a8, 4, 0x2ULL, 1, Rule::Bits, Badge::Figurine, Section::Collection},
     {"LA-030", "Spiny", "Collect the Spiny figurine", 0x55a8, 4, 0x4ULL, 1, Rule::Bits, Badge::Figurine, Section::Collection},
@@ -37,46 +37,61 @@
     {"LA-036", "Pokey", "Collect the Pokey figurine", 0x55a8, 4, 0x100ULL, 1, Rule::Bits, Badge::Figurine, Section::Collection},
     {"LA-037", "BowWow", "Collect the BowWow figurine", 0x55a8, 4, 0x200ULL, 1, Rule::Bits, Badge::Figurine, Section::Collection},
     {"LA-038", "Everybody's Here", "Collect all 10 figurines", 0x55a8, 4, 0x3ffULL, 10, Rule::Count, Badge::Figurine, Section::Collection},
-    {"LA-039", "Full Moon Cello", "Obtain Full Moon Cello", 0x556c, 4, 0x80ULL, 1, Rule::Bits, Badge::Music, Section::Story},
-    {"LA-040", "Conch Horn", "Obtain Conch Horn", 0x556c, 4, 0x100ULL, 1, Rule::Bits, Badge::Music, Section::Story},
-    {"LA-041", "Sea Lily's Bell", "Obtain Sea Lily's Bell", 0x556c, 4, 0x200ULL, 1, Rule::Bits, Badge::Music, Section::Story},
-    {"LA-042", "Surf Harp", "Obtain Surf Harp", 0x556c, 4, 0x400ULL, 1, Rule::Bits, Badge::Music, Section::Story},
-    {"LA-043", "Wind Marimba", "Obtain Wind Marimba", 0x556c, 4, 0x800ULL, 1, Rule::Bits, Badge::Music, Section::Story},
-    {"LA-044", "Coral Triangle", "Obtain Coral Triangle", 0x556c, 4, 0x1000ULL, 1, Rule::Bits, Badge::Music, Section::Story},
-    {"LA-045", "Evening Calm Organ", "Obtain Evening Calm Organ", 0x556c, 4, 0x2000ULL, 1, Rule::Bits, Badge::Music, Section::Story},
-    {"LA-046", "Thunder Drum", "Obtain Thunder Drum", 0x556c, 4, 0x4000ULL, 1, Rule::Bits, Badge::Music, Section::Story},
+    {"LA-039", "Tail Cello", "Obtain Full Moon Cello", 0x556c, 4, 0x80ULL, 1, Rule::Bits, Badge::Music, Section::Story},
+    {"LA-040", "Bottle Horn", "Obtain Conch Horn", 0x556c, 4, 0x100ULL, 1, Rule::Bits, Badge::Music, Section::Story},
+    {"LA-041", "Cavern Bell", "Obtain Sea Lily's Bell", 0x556c, 4, 0x200ULL, 1, Rule::Bits, Badge::Music, Section::Story},
+    {"LA-042", "Angler's Harp", "Obtain Surf Harp", 0x556c, 4, 0x400ULL, 1, Rule::Bits, Badge::Music, Section::Story},
+    {"LA-043", "Catfish's Marimba", "Obtain Wind Marimba", 0x556c, 4, 0x800ULL, 1, Rule::Bits, Badge::Music, Section::Story},
+    {"LA-044", "Face Triangle", "Obtain Coral Triangle", 0x556c, 4, 0x1000ULL, 1, Rule::Bits, Badge::Music, Section::Story},
+    {"LA-045", "Tower Organ", "Obtain Evening Calm Organ", 0x556c, 4, 0x2000ULL, 1, Rule::Bits, Badge::Music, Section::Story},
+    {"LA-046", "Turtle Drum", "Obtain Thunder Drum", 0x556c, 4, 0x4000ULL, 1, Rule::Bits, Badge::Music, Section::Story},
     {"LA-047", "The Whole Orchestra", "Obtain all 8 instruments", 0x556c, 4, 0x7f80ULL, 8, Rule::Count, Badge::Music, Section::Story},
     {"LA-048", "Ballad of the Wind Fish", "Learn Ballad of the Wind Fish", 0x555b, 1, 0x1ULL, 1, Rule::Bits, Badge::Music, Section::Misc},
     {"LA-049", "Manbo's Mambo", "Learn Manbo's Mambo", 0x555b, 1, 0x2ULL, 1, Rule::Bits, Badge::Music, Section::Misc},
     {"LA-050", "Frog's Song of Soul", "Learn Frog's Song of Soul", 0x555b, 1, 0x4ULL, 1, Rule::Bits, Badge::Music, Section::Misc},
-    {"LA-051", "Island Songbook", "Learn all 3 songs", 0x555b, 1, 0x7ULL, 3, Rule::Count, Badge::Music, Section::Misc},
-    {"LA-052", "Sword", "Obtain Sword", 0x5568, 4, 0x1ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
-    {"LA-053", "Roc's Feather", "Obtain Roc's Feather", 0x5568, 4, 0x200ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
-    {"LA-054", "Power Bracelet", "Obtain Power Bracelet", 0x5568, 4, 0x400ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
-    {"LA-055", "Pegasus Boots", "Obtain Pegasus Boots", 0x5568, 4, 0x800ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
-    {"LA-056", "Flippers", "Obtain Flippers", 0x556c, 4, 0x1ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
-    {"LA-057", "Hookshot", "Obtain Hookshot", 0x5568, 4, 0x10ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
-    {"LA-058", "Magic Rod", "Obtain Magic Rod", 0x5568, 4, 0x40ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
-    {"LA-059", "Boomerang", "Obtain Boomerang", 0x5568, 4, 0x20ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
-    {"LA-060", "Sword Upgrade", "Upgrade your Sword", 0x555c, 1, 0x1ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
-    {"LA-061", "Mirror Shield", "Obtain Mirror Shield", 0x555c, 1, 0x2ULL, 1, Rule::Bits, Badge::Shield, Section::Collection},
-    {"LA-062", "Power Bracelet Upgrade", "Upgrade your Power Bracelet", 0x555c, 1, 0x4ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
+    {"LA-051", "Music Man", "Learn all 3 songs", 0x555b, 1, 0x7ULL, 3, Rule::Count, Badge::Music, Section::Misc},
+    {"LA-052", "Welcome Back Old Friend", "Obtain Sword", 0x5568, 4, 0x1ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
+    {"LA-053", "As Light as a Feather", "Obtain Roc's Feather", 0x5568, 4, 0x200ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
+    {"LA-054", "Brace Yourself", "Obtain Power Bracelet", 0x5568, 4, 0x400ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
+    {"LA-055", "Speedy Linkalez", "Obtain Pegasus Boots", 0x5568, 4, 0x800ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
+    {"LA-056", "A License for Swimming", "Obtain Flippers", 0x556c, 4, 0x1ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
+    {"LA-057", "Hooked on You", "Obtain Hookshot", 0x5568, 4, 0x10ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
+    {"LA-058", "You're a Wizzrobe Link!", "Obtain Magic Rod", 0x5568, 4, 0x40ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
+    {"LA-059", "Washed Up Retriever", "Obtain Boomerang", 0x5568, 4, 0x20ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
+    {"LA-060", "By the Power of Seashells!", "Upgrade your Sword", 0x555c, 1, 0x1ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
+    {"LA-061", "Right Back At Ya!", "Obtain Mirror Shield", 0x555c, 1, 0x2ULL, 1, Rule::Bits, Badge::Shield, Section::Collection},
+    {"LA-062", "Going... Even Further Beyond!", "Upgrade your Power Bracelet", 0x555c, 1, 0x4ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
     {"LA-063", "A Ribbon for BowWow", "Trade the Yoshi Doll for the Ribbon", 0x555a, 1, 0xffULL, 2, Rule::Equal, Badge::Trade, Section::Misc},
     {"LA-064", "Bananas", "Obtain Bananas", 0x555a, 1, 0xffULL, 4, Rule::Equal, Badge::Trade, Section::Misc},
     {"LA-065", "Mermaid's Scale", "Obtain Mermaid's Scale", 0x555a, 1, 0xffULL, 13, Rule::Equal, Badge::Trade, Section::Misc},
-    {"LA-066", "Magnifying Lens", "Obtain Magnifying Lens", 0x555a, 1, 0xffULL, 14, Rule::Equal, Badge::Trade, Section::Misc},
-    {"LA-067", "More Magic", "Obtain the Magic Powder capacity upgrade", 0x555c, 1, 0x8ULL, 1, Rule::Bits, Badge::Upgrade, Section::Collection},
-    {"LA-068", "More Bombs", "Obtain the Bomb capacity upgrade", 0x555c, 1, 0x10ULL, 1, Rule::Bits, Badge::Upgrade, Section::Collection},
-    {"LA-069", "More Arrows", "Obtain the Arrow capacity upgrade", 0x555c, 1, 0x20ULL, 1, Rule::Bits, Badge::Upgrade, Section::Collection},
+    {"LA-066", "Inspector Link Is on the Case!", "Obtain Magnifying Lens", 0x555a, 1, 0xffULL, 14, Rule::Equal, Badge::Trade, Section::Misc},
+    {"LA-067", "More Powder!", "Obtain the Magic Powder capacity upgrade", 0x555c, 1, 0x8ULL, 1, Rule::Bits, Badge::Upgrade, Section::Collection},
+    {"LA-068", "More Bombs!", "Obtain the Bomb capacity upgrade", 0x555c, 1, 0x10ULL, 1, Rule::Bits, Badge::Upgrade, Section::Collection},
+    {"LA-069", "More Arrows!", "Obtain the Arrow capacity upgrade", 0x555c, 1, 0x20ULL, 1, Rule::Bits, Badge::Upgrade, Section::Collection},
     {"LA-070", "Bottled Up: 1", "Obtain your first fairy bottle", 0x5568, 4, 0xe000ULL, 1, Rule::Count, Badge::Bottle, Section::Collection},
     {"LA-071", "Bottled Up: 2", "Obtain 2 fairy bottles", 0x5568, 4, 0xe000ULL, 2, Rule::Count, Badge::Bottle, Section::Collection},
     {"LA-072", "Bottled Up: 3", "Obtain 3 fairy bottles", 0x5568, 4, 0xe000ULL, 3, Rule::Count, Badge::Bottle, Section::Collection},
     // GlobalFlags.gsheet indices, checked against the game's event flows.
     {"LA-073", "Color Below", "Meet the Color Dungeon guards", 0x5de3, 1, 0x01, 1, Rule::Bits, Badge::Dungeon, Section::Story},  // Lv10VisitClear (280)
-    {"LA-074", "A Splash of Color", "Claim the Fairy Queen's reward", 0x5ded, 1, 0x10, 1, Rule::Bits, Badge::Dungeon, Section::Story},  // Lv10DungeonClear (364)
+    {"LA-074", "New Clothes!", "Claim the Fairy Queen's reward", 0x5ded, 1, 0x10, 1, Rule::Bits, Badge::Dungeon, Section::Story},  // Lv10DungeonClear (364)
     {"LA-075", "First Catch", "Land a small or big fish at the pond", 0x5dee, 1, 0x30, 1, Rule::Count, Badge::Fish, Section::Challenge},  // SmallFishFirstGet / BigFishFirstGet (372/373)
     {"LA-076", "A Fish Tale", "Earn the 150 cm fishing reward", 0x5de8, 1, 0x08, 1, Rule::Bits, Badge::Fish, Section::Challenge},  // 150cmFirstGet (323)
     {"LA-077", "Trendy Treasure", "Win the Yoshi Doll at the Trendy Game", 0x555a, 1, 0xff, 1, Rule::Equal, Badge::Prize, Section::Challenge},
     {"LA-078", "Dungeon Designer", "Clear Dampe's first Chamber Dungeon challenge", 0x5df2, 1, 0x01, 1, Rule::Bits, Badge::Dungeon, Section::Challenge},  // PanelCharengeClear01 (400)
     {"LA-079", "Rapid Rider", "Earn the one-minute Rapids Ride reward", 0x5de8, 1, 0x40, 1, Rule::Bits, Badge::Rapids, Section::Challenge},  // 1minGaul (326)
-    {"LA-080", "Wake-Up Call", "Defeat the final Nightmare and awaken the Wind Fish", 0x5dde, 1, 0x01, 1, Rule::Bits, Badge::Moon, Section::Story},  // ShadowClear (240)
+    {"LA-080", "It Was All A Dream", "Defeat the final Nightmare and awaken the Wind Fish", 0x5dde, 1, 0x01, 1, Rule::Bits, Badge::Moon, Section::Story},  // ShadowClear (240)
+    // RetroAchievements titles (Link's Awakening DX set by Spaghety, SporyTike and others), checked against the game's
+    // event flows and in game.
+    {"LA-081", "Starting Defensively", "Get the Shield from Tarin", 0x5de0, 1, 0x4ULL, 1, Rule::Bits, Badge::Shield, Section::Collection},  // ShieldGet (258)
+    {"LA-082", "Super... Link?", "Find the Sleepy Toadstool in the Mysterious Forest", 0x556c, 4, 0x8000ULL, 1, Rule::Bits, Badge::Trade, Section::Collection, 0x5de4, 0x80ULL},  // the Toadstool, or GetMagicPowder (295) once it is traded
+    {"LA-083", "A Witch's Secret", "Get Magic Powder for the first time", 0x5de4, 1, 0x80ULL, 1, Rule::Bits, Badge::Upgrade, Section::Collection},  // GetMagicPowder (295)
+    {"LA-084", "Beyond the Mirage", "Get the Tail Key", 0x556c, 4, 0x4ULL, 1, Rule::Bits, Badge::Dungeon, Section::Story},  // kept after use
+    {"LA-085", "The Keymaster", "Get all 5 dungeon keys", 0x556c, 4, 0x7cULL, 5, Rule::Count, Badge::Dungeon, Section::Story},
+    {"LA-086", "Bombs, You Want Some?", "Buy Bombs at the Town Tool Shop", 0x5df1, 1, 0x8ULL, 1, Rule::Bits, Badge::Prize, Section::Collection},  // ShopBuyBomb (395)
+    {"LA-087", "Crazy Tracy's Secret Medicine", "Buy Secret Medicine from Crazy Tracy", 0x556c, 4, 0x2ULL, 1, Rule::Bits, Badge::Bottle, Section::Collection},  // (used up on a fall: earned while held)
+    {"LA-088", "Diggy Diggy Hole", "Buy the Shovel", 0x5dee, 1, 0x1ULL, 1, Rule::Bits, Badge::Prize, Section::Collection},  // ScoopGet (368)
+    {"LA-089", "An Expensive Piece of Wood", "Buy the Bow", 0x5dee, 1, 0x2ULL, 1, Rule::Bits, Badge::Prize, Section::Collection},  // BowGet (369)
+    {"LA-090", "Pet Sematary", "Revive the Flying Rooster", 0x555d, 1, 0xffULL, 4, Rule::Equal, Badge::Trade, Section::Story},  // companion 4
+    {"LA-091", "Now You Know the Truth", "Read the mural in the Southern Face Shrine", 0x5de5, 1, 0x1ULL, 1, Rule::Bits, Badge::Moon, Section::Story},  // SlateEventClear (296)
+    {"LA-092", "Rupee Hoarder", "Hold 999 Rupees at once", 0x5540, 4, 0xffffffffULL, 999, Rule::AtLeast, Badge::Prize, Section::Misc},
+    {"LA-093", "The Great Dungeon Collector", "Find every Map, Compass and Stone Beak in all 9 dungeons", 0x0, 1, 0x7ULL, 9, Rule::Dungeons, Badge::Dungeon, Section::Collection},

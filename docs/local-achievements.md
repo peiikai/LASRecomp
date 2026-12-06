@@ -1,6 +1,6 @@
 # Local achievements (development)
 
-This branch adds 80 local achievements for vanilla Link's Awakening.
+This branch adds 93 local achievements for vanilla Link's Awakening.
 The five-shell unlock and the eight activity rules have been smoke-tested in gameplay on macOS/Metal. No account or network service is involved.
 
 ## Behavior
@@ -29,14 +29,14 @@ widens into a banner, holds for reading, then narrows and fades. Whole letters d
 the inner edge reaches them. Popups queue and wait while the ReAwakening menu or keyboard is open.
 
 Nothing is awarded while the ReAwakening menu is open, since it holds the save editor. Tracking takes a new baseline
-when the menu closes, so save-editor changes do not unlock anything. The Cheats page only refills health,
-ammo and rupees, which no achievement uses.
+when the menu closes, so save-editor changes do not unlock anything. The Cheats page refills health, ammo and
+rupees. Rupee Hoarder is the only rule on rupees: the tracker doesn't see rupees while Infinite rupees is on.
 The menu and popup share original badges for each achievement category. Locked badges use muted colors,
 and a lock badge keeps the hidden story achievement a surprise.
 
 ## Implemented rules
 
-Stable IDs LA-001 through LA-080 are in `runtime/achievement_rules.inc`:
+Stable IDs LA-001 through LA-093 are in `runtime/achievement_rules.inc`:
 
 - Heart Pieces: 1, 4, 8, 12, 16, 20, 24, 28, 32.
 - Maximum hearts: 5, 8, 10, 12, 15, 18, 20.
@@ -45,9 +45,19 @@ Stable IDs LA-001 through LA-080 are in `runtime/achievement_rules.inc`:
 - Eleven equipment acquisitions/upgrades.
 - Four trading-item acquisitions (current item, not proof of completing a particular quest event).
 - Three capacity upgrades and owning 1, 2 and 3 bottles.
+- Thirteen from the RetroAchievements set (LA-081 to LA-093): the Shield from Tarin, the Sleepy Toadstool, the
+  first Magic Powder, the Tail Key, all 5 dungeon keys, buying Bombs, Secret Medicine, the Shovel and the Bow,
+  reviving the Flying Rooster, the Southern Face Shrine mural, 999 Rupees, and every Map, Compass and Stone Beak.
+
+Many titles come from the RetroAchievements set for Link's Awakening DX by Spaghety, SporyTike and others
+(https://retroachievements.org/game/5371). Achievements that match one of theirs use its title. The game's
+flags behind them come from `GlobalFlags.gsheet` and were checked against the event flows that set them. The
+Sleepy Toadstool is gone once traded, so that rule also accepts the first Magic Powder flag. Secret Medicine
+counts while held. Dungeon room visits are not in the save, so the per-dungeon map achievements need the live
+tracker and come later.
 
 Open **Achievements** from the ReAwakening menu to see the total unlocked. Tabs at the top (Story, Collection, Challenge,
-Misc; L / R or Q / E switch them) pick the category. Each rule's category is the last field of its row. Each
+Misc; L / R or Q / E switch them) pick the category. Each rule's category follows its badge in its row. Each
 achievement is a card the controller cursor can move through.
 When a vanilla save is loaded, collection goals show current progress in that save. The final story achievement
 stays hidden until earned. Randomizer sessions

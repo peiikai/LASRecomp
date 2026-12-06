@@ -294,6 +294,10 @@ without touching the installed game, your game files or your saves.
   Android ports our Android app is built from
 - iOS: **[@ky1vstar](https://github.com/ky1vstar)** - the game on iPhone and iPad (#238)
 
+**Achievement titles** - many achievement titles come from the
+[RetroAchievements set for Link's Awakening DX](https://retroachievements.org/game/5371) by Spaghety, SporyTike and
+others.
+
 Thanks also to everyone who reports issues and tests builds. Your logs and screenshots find most of the bugs.
 
 **LAS-Randomizer** - the randomizer at the heart of this project's randomizer features, ported to C++ in

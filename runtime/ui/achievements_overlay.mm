@@ -96,6 +96,9 @@ extern "C" bool achievements_overlay_wanted(bool menu_open, bool kbd) {
                 } else ++it;
             }
         }
+        // Infinite rupees keeps 9999: Rupee Hoarder (the only rule on rupees) can't be earned that way. Turning it
+        // off is done in the menu, whose closing takes a new baseline, so the rupees left over don't count either.
+        if (g_settings.cheat_rupees) memset(save.data() + 0x5540, 0, 4);
         for (size_t id : tracker.sample(save.data(), save.size())) {
             pending.push_back(id);
             LOG("[achievements] unlocked %s\n", achievements::catalog()[id].id);
@@ -377,7 +380,8 @@ extern "C" void achievements_menu_draw(void) {
             const char *desc = hidden ? "" : rule.description;
             char count[32] = "";
             if (!unlocked && show_progress && rule.target > 1 &&
-                (rule.mode == achievements::Rule::Count || rule.mode == achievements::Rule::Hearts))
+                (rule.mode == achievements::Rule::Count || rule.mode == achievements::Rule::Hearts ||
+                 rule.mode == achievements::Rule::AtLeast || rule.mode == achievements::Rule::Dungeons))
                 snprintf(count, sizeof count, "%u / %u", std::min(achievements::progress(rule, save.data()), rule.target),
                          rule.target);
             float dh = *desc ? ImGui::GetFont()->CalcTextSizeA(dfs, FLT_MAX, text_w, desc).y : 0;
