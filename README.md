@@ -155,8 +155,8 @@ GetMoreRam. More on the iOS app is there too.
 - Sharper shadows, ambient occlusion and Frame Generation, each optional.
 - Shaders are prepared ahead of time, so new areas don't stutter.
 - In-game menu: F1, or Home or Minus + Plus on a controller.
-- Keyboard, controller and touch controls, with every button remappable and a touch layout editor. Button prompts
-  match your controller (Xbox, PlayStation or Nintendo).
+- Keyboard, controller and touch controls, with every button remappable (mouse buttons too) and a touch layout
+  editor. Button prompts match your controller (Xbox, PlayStation or Nintendo).
 - Controller rumble, and the light bar on PlayStation controllers shows Link's health.
 - Stereo or 5.1 surround sound.
 - Play in English, Japanese, Spanish, French, German, Italian, Dutch, Russian, Korean or Chinese (Simplified or
