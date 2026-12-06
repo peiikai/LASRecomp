@@ -91,6 +91,7 @@ typedef struct {
     int tracker_filters; // its filter bar (runtime/ui/tracker_overlay.mm bits), -1 = the defaults; no menu row
     int chaos_letters;   // CHAOS_LETTERS_*: room-shuffle doorway letters on the dungeon map
     bool aspect_asked;   // the start screen's one-time "authentic 16:9 or unlocked?" question was answered
+    bool popups_asked;   // the start screen's one-time "show achievement popups?" question was answered
     bool onedrive_kept;  // the start screen's OneDrive warning (Windows) was answered with Keep here
     int crash_reports;   // send crash reports (runtime/crashreport.h): -1 not asked yet, 0 no, 1 yes
     bool old_app_asked;  // macOS: the start screen's "move the old LAS Recomp.app to the Trash?" was answered

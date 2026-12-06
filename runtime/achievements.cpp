@@ -14,9 +14,16 @@ unsigned progress(const Rule &r, const uint8_t *save) {
     if (r.mode == Rule::Hearts)
         return 3 + __builtin_popcountll(read_le(save + 0x5558, 2) & 0x1ff) +
                    __builtin_popcountll(read_le(save + 0x5550, 8) & 0xffffffffULL) / 4;
+    if (r.mode == Rule::Dungeons) {  // dungeons 1-8 (records 0, 2, ... 14) and the Color Dungeon (18) with all of r.mask
+        unsigned n = 0;
+        for (unsigned rec : {0, 2, 4, 6, 8, 10, 12, 14, 18}) n += (save[0xe0 + 0x10 * rec + 1] & r.mask) == r.mask;
+        return n;
+    }
     uint64_t value = read_le(save + r.offset, r.bytes) & r.mask;
     if (r.mode == Rule::Equal) return value == r.target ? 1 : 0;
-    if (r.mode == Rule::Bits) return value == r.mask ? 1 : 0;
+    if (r.mode == Rule::Bits)
+        return value == r.mask || (r.alt_mask && (read_le(save + r.alt_offset, 8) & r.alt_mask) == r.alt_mask) ? 1 : 0;
+    if (r.mode == Rule::AtLeast) return value > 0xffffffffULL ? 0xffffffffU : (unsigned)value;
     return __builtin_popcountll(value);
 }
 static bool satisfied(const Rule &r, const uint8_t *s) {

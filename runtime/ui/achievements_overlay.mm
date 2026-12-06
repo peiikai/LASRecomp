@@ -96,6 +96,9 @@ extern "C" bool achievements_overlay_wanted(bool menu_open, bool kbd) {
                 } else ++it;
             }
         }
+        // Infinite rupees keeps 9999: Rupee Hoarder (the only rule on rupees) can't be earned that way. Turning it
+        // off is done in the menu, whose closing takes a new baseline, so the rupees left over don't count either.
+        if (g_settings.cheat_rupees) memset(save.data() + 0x5540, 0, 4);
         for (size_t id : tracker.sample(save.data(), save.size())) {
             pending.push_back(id);
             LOG("[achievements] unlocked %s\n", achievements::catalog()[id].id);
@@ -347,12 +350,18 @@ extern "C" void achievements_menu_draw(void) {
                     sel || hot ? pt.text_sel : pt.text, L(names[k]));
     }
 
+    {   // the share unlocked at the row's right: a trophy and a percentage (100% only with every one)
+        char pct[16];
+        snprintf(pct, sizeof pct, "%u%%", total ? earned * 100 / total : 0);
+        float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x, icon = fs * 1.2f;
+        float row_y = ImGui::GetItemRectMin().y, mid = row_y + th * 0.5f - scale;
+        ImVec2 ts = ImGui::CalcTextSize(pct);
+        dl->AddText(ImVec2(right - 8 * scale - ts.x, mid - ts.y * 0.5f), pt.title, pct);
+        draw_badge(dl, Badge::Prize, ImVec2(right - 8 * scale - ts.x - 6 * scale - icon * 0.5f, mid), icon,
+                   pt.title);
+    }
     ImGui::Dummy(ImVec2(0, 4 * scale));
     if (!tracker.error().empty()) ImGui::TextWrapped("%s", L(tracker.error().c_str()));
-    char summary[96];
-    snprintf(summary, sizeof summary, L("%u of %u unlocked"), earned, total);
-    ImGui::ProgressBar((float)earned / total, ImVec2(-FLT_MIN, 0), summary);
-    ImGui::Dummy(ImVec2(0, 4 * scale));
 
     // Only display counters when there is a vanilla save in play. History is available from the title screen too.
     std::array<uint8_t, achievements::SaveSize> save;
@@ -377,7 +386,8 @@ extern "C" void achievements_menu_draw(void) {
             const char *desc = hidden ? "" : rule.description;
             char count[32] = "";
             if (!unlocked && show_progress && rule.target > 1 &&
-                (rule.mode == achievements::Rule::Count || rule.mode == achievements::Rule::Hearts))
+                (rule.mode == achievements::Rule::Count || rule.mode == achievements::Rule::Hearts ||
+                 rule.mode == achievements::Rule::AtLeast || rule.mode == achievements::Rule::Dungeons))
                 snprintf(count, sizeof count, "%u / %u", std::min(achievements::progress(rule, save.data()), rule.target),
                          rule.target);
             float dh = *desc ? ImGui::GetFont()->CalcTextSizeA(dfs, FLT_MAX, text_w, desc).y : 0;
