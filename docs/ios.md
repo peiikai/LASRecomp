@@ -126,8 +126,8 @@ What is still open or worth knowing. Fixed items are in git history.
   before. Which A14-A16 and M1 / M2 devices have it is not measured; nobody has confirmed an M1 iPad yet.
   - The game's textures (every BNTX, all mips): 16 824 BC textures, 3.66 GB. BC5 1.6 GB (4275, 3969 of them snorm
     normal maps), BC4 1.17 GB (7843 masks), BC1 0.8 GB (3946), BC3 82 MB, BC7 8.5 MB. No texture has an ASTC twin.
-    An overworld scene holds ~350 textures, 190-260 of them BC; the game loads per area and frees on leaving, and the CPU never writes a
-    BC texture after loading it (only texpatch does, re-encoding to BC before upload).
+    An overworld scene holds ~350 textures, 190-260 of them BC; the game loads per area and frees on leaving, and the
+    CPU never writes a BC texture after loading it (only texpatch does, re-encoding to BC before upload).
   - Branch `ios-bc-decode` (not merged) decodes BC to RGBA8 at upload (`runtime/nvn/bcdec.c`, within 1 of the Apple
     GPU's decoder). Correct; RGBA8 is ~6x the game's mix, which takes the overworld's 40-60 MB of BC to 220-340 MB.
     With the Android port's BC4 -> R8 and BC5 -> RG8 snorm it is 115-190 MB (iPhone 13 mini: 53 MB -> 162 MB), which
