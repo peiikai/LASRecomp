@@ -85,7 +85,8 @@ int main(int argc,char **argv) {
     {
         Save k=fresh(); put(k,0x5540,998,4); assert(progress(catalog()[idx("LA-092")],k.data())==998);
         Tracker kinds; assert(kinds.open(path+"-kinds")); kinds.sample(k.data(),k.size());
-        put(k,0x5540,1500,4); got=kinds.sample(k.data(),k.size()); assert(got.size()==1&&has(got,"LA-092"));
+        put(k,0x5540,1500,4); assert(kinds.sample(k.data(),k.size()).empty());
+        put(k,0x5540,9999,4); got=kinds.sample(k.data(),k.size()); assert(got.size()==1&&has(got,"LA-092"));
         for(unsigned rec:{0,2,4,6,8,10,12,14}) k[0xe0+0x10*rec+1]=0xf;
         k[0xe0+0x10*16+1]=7;  // (record 16 is not a dungeon)
         assert(progress(catalog()[idx("LA-093")],k.data())==8 && kinds.sample(k.data(),k.size()).empty());

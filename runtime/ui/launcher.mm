@@ -1258,6 +1258,7 @@ static bool aspect_prompt(float s) {
     ImGui::PopStyleVar();
     static bool popups_page = false;  // (page 2: the achievement popups, after the aspect pick)
     if (open) {  // (in the menus' look, as the data folder's question: the caller turns the pieces on)
+        if (ImGui::IsWindowAppearing()) popups_page = g_settings.aspect_asked;  // (only popups left to ask)
         ImGui::PushFont(g_font_small);
         ImGui::PushFont(g_font_menu);
         ImGui::PushTextWrapPos(0);
@@ -1272,7 +1273,6 @@ static bool aspect_prompt(float s) {
         ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
         int pick = -1;
         static bool focus_next = false;  // (the new page's first button takes the focus)
-        if (ImGui::IsWindowAppearing()) popups_page = false;
         if (focus_next) ImGui::SetKeyboardFocusHere(), focus_next = false;
         else ImGui::SetItemDefaultFocus();
         if (!popups_page) {
@@ -1289,7 +1289,7 @@ static bool aspect_prompt(float s) {
             if (ImGui::Button(L("Show popups"), ImVec2(bw, 44 * s))) pick = 1;
             if (pick >= 0) {
                 g_settings.achievement_popups = pick == 1;
-                g_settings.aspect_asked = true;
+                g_settings.aspect_asked = g_settings.popups_asked = true;
                 settings_save();
                 ImGui::CloseCurrentPopup();
                 popups_page = false;
@@ -2551,6 +2551,7 @@ extern "C" void launcher_run(const char *root) {
             g_notice = std::string(L("Some of ReAwakening's files aren't on this iPhone. They download as the game reads "
                                      "them, so it may be very slow or close.")) + "\n\n" + L(KEEP_DOWNLOADED);
         if (pg && !strcmp(pg + 1, "aspect")) g_settings.aspect_asked = false, g_aspect_test = true;
+        if (pg && !strcmp(pg + 1, "popups")) g_settings.popups_asked = false, g_aspect_test = true;
     }
 
     static int runs;  // (test: =once - only the first time, so a "Title screen" reboot lands on the start screen)
@@ -3061,7 +3062,7 @@ extern "C" void launcher_run(const char *root) {
                 // first start ever: the aspect ratio question, then the game
                 if (g_play_pending && status.empty()) pressed = true, g_play_pending = false;
                 if (pressed) {
-                    if (!g_settings.aspect_asked) ImGui::OpenPopup("##aspect");
+                    if (!g_settings.aspect_asked || !g_settings.popups_asked) ImGui::OpenPopup("##aspect");
                     else play = true;
                 }
                 if (g_aspect_test) ImGui::OpenPopup("##aspect"), g_aspect_test = false;

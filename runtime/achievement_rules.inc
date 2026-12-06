@@ -43,7 +43,7 @@
     {"LA-060", "By the Power of Seashells!", "Upgrade your Sword", 0x555c, 1, 0x1ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
     {"LA-061", "Right Back At Ya!", "Obtain Mirror Shield", 0x555c, 1, 0x2ULL, 1, Rule::Bits, Badge::Shield, Section::Collection},
     {"LA-062", "Going... Even Further Beyond!", "Upgrade your Power Bracelet", 0x555c, 1, 0x4ULL, 1, Rule::Bits, Badge::Sword, Section::Collection},
-    {"LA-063", "A Ribbon for BowWow", "Trade the Yoshi Doll for the Ribbon", 0x555a, 1, 0xffULL, 2, Rule::Equal, Badge::Trade, Section::Misc},
+    {"LA-063", "Such a Pretty Ribbon", "Obtain the Ribbon", 0x555a, 1, 0xffULL, 2, Rule::Equal, Badge::Trade, Section::Misc},
     {"LA-064", "Bananas", "Obtain Bananas", 0x555a, 1, 0xffULL, 4, Rule::Equal, Badge::Trade, Section::Misc},
     {"LA-065", "Mermaid's Scale", "Obtain Mermaid's Scale", 0x555a, 1, 0xffULL, 13, Rule::Equal, Badge::Trade, Section::Misc},
     {"LA-066", "Inspector Link Is on the Case!", "Obtain Magnifying Lens", 0x555a, 1, 0xffULL, 14, Rule::Equal, Badge::Trade, Section::Misc},
@@ -75,5 +75,5 @@
     {"LA-089", "An Expensive Piece of Wood", "Buy the Bow", 0x5dee, 1, 0x2ULL, 1, Rule::Bits, Badge::Prize, Section::Collection},  // BowGet (369)
     {"LA-090", "Pet Sematary", "Revive the Flying Rooster", 0x555d, 1, 0xffULL, 4, Rule::Equal, Badge::Trade, Section::Story},  // companion 4
     {"LA-091", "Now You Know the Truth", "Read the mural in the Southern Face Shrine", 0x5de5, 1, 0x1ULL, 1, Rule::Bits, Badge::Moon, Section::Story},  // SlateEventClear (296)
-    {"LA-092", "Rupee Hoarder", "Hold 999 Rupees at once", 0x5540, 4, 0xffffffffULL, 999, Rule::AtLeast, Badge::Prize, Section::Misc},
+    {"LA-092", "Rupee Hoarder", "Hold 9999 Rupees at once", 0x5540, 4, 0xffffffffULL, 9999, Rule::AtLeast, Badge::Prize, Section::Misc},
     {"LA-093", "The Great Dungeon Collector", "Find every Map, Compass and Stone Beak in all 9 dungeons", 0x0, 1, 0x7ULL, 9, Rule::Dungeons, Badge::Dungeon, Section::Collection},

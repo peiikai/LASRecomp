@@ -109,7 +109,7 @@ body, update them too, then fix the header CRC.
 |---|---|---|---|---|
 | Current level | 0x54C0 | char[0x40] | for example `Field`; bytes after the null are leftovers | V |
 | Room / spawn | 0x5500 | char[0x40] | | U |
-| Rupees | 0x5540 | u32 | 0-999 | V |
+| Rupees | 0x5540 | u32 | 0-9999 | V |
 | Current health | 0x5544 | s16 | quarter hearts; keep at or under max. 0 loads as 3 to 10 hearts depending on max | V |
 | Secret Seashells | 0x5548 | u64 bits | one bit per shell location, bits 0-49; count = bits set | V |
 | Heart pieces | 0x5550 | u64 bits | one bit per piece location, bits 0-31 | V |

@@ -47,7 +47,7 @@ Stable IDs from LA-001 to LA-093 are in `runtime/achievement_rules.inc`. IDs tha
 - Three capacity upgrades and owning 1, 2 and 3 bottles.
 - Thirteen from the RetroAchievements set (LA-081 to LA-093): the Shield from Tarin, the Sleepy Toadstool, the
   first Magic Powder, the Tail Key, all 5 dungeon keys, buying Bombs, Secret Medicine, the Shovel and the Bow,
-  reviving the Flying Rooster, the Southern Face Shrine mural, 999 Rupees, and every Map, Compass and Stone Beak.
+  reviving the Flying Rooster, the Southern Face Shrine mural, 9999 Rupees, and every Map, Compass and Stone Beak.
 
 Many titles come from the RetroAchievements set for Link's Awakening DX by Spaghety, SporyTike and others
 (https://retroachievements.org/game/5371). Achievements that match one of theirs use its title. The game's
