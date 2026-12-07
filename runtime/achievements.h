@@ -24,9 +24,15 @@ struct Rule {
     // Bits only: also met when all of alt_mask is set at alt_offset (for a flag the game clears later)
     unsigned alt_offset = 0;
     uint64_t alt_mask = 0;
-    // Live only: the level the fight is in; its flag (offset / mask) turning on with Link unhurt since entering his
-    // room earns it
+    // Live only: the level the challenge is in. Its flag (offset / mask, and alt_offset / alt_mask when set) turning
+    // on during an attempt earns it. An attempt starts when Link enters a room, or the level when whole_level is set.
     const char *level = nullptr;
+    bool whole_level = false;
+    bool unhurt = true;         // no health lost during the attempt
+    uint32_t no_equip = 0;      // item bits (0x5568 numbering) never put on X or Y during the attempt
+    bool fresh = false;         // the flag was off when the attempt started (everything in one visit)
+    unsigned unless_offset = 0;  // not earned while any of unless_mask is set there
+    uint64_t unless_mask = 0;
 };
 const std::vector<Rule> &catalog();
 unsigned progress(const Rule &rule, const uint8_t *save);

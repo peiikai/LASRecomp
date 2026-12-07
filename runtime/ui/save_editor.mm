@@ -489,7 +489,9 @@ extern "C" void save_editor_frame(uint64_t frame) {
         LOG("[save] test: maxed out\n");
     }
     static long poke_done;  // LARECOMP_POKE_SAVE=off=val,...: write live-save bytes (hex offsets) once after load
-    if (!poke_done && loaded() && ENV("LARECOMP_POKE_SAVE") && frame > 2600) {
+                            // (LARECOMP_POKE_SAVE_AT=<frame>: at that frame instead of 2600)
+    static long poke_at = ENV("LARECOMP_POKE_SAVE_AT") ? atol(ENV("LARECOMP_POKE_SAVE_AT")) : 2600;
+    if (!poke_done && loaded() && ENV("LARECOMP_POKE_SAVE") && (long)frame > poke_at) {
         poke_done = 1;
         for (const char *p = ENV("LARECOMP_POKE_SAVE"); *p;) {
             unsigned off = 0, val = 0;
