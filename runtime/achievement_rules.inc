@@ -107,6 +107,18 @@
     {"LA-132", "Date Night - All Is Not Well", "Jump into the well with Marin", ACH_EV_WELL_MARIN, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     {"LA-133", "Money over Troubled Water", "Collect 100 Rupees on one raft ride", ACH_EV_RAFT_RUPEES, 0, 0, 1, Rule::Event, Badge::Rapids, Section::Challenge},
     {"LA-134", "The Confusing Owl Statues", "Read all nine owl statues outside the dungeons in one session", ACH_EV_OWLS, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-135", "The Talking Timber", "Talk to a talking tree", ACH_EV_TALKING_TREE, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-136", "Advice From the Dead", "Talk to the skull in Yarna Desert", ACH_EV_DESERT_SKULL, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-137", "Kiki vs. Bow-Wow", "Chase off Kiki the Monkey with Bow-Wow", ACH_EV_KIKI_BOWWOW, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
+    {"LA-138", "That Awful Beast!", "Have Richard turn you away for bringing Bow-Wow", ACH_EV_RICHARD_BOWWOW, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
+    {"LA-139", "Dust to Dust", "Sprinkle Magic Powder on the Ghost's grave", ACH_EV_DUST, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-140", "The Goodest of Metal Doges", "Collect a treasure Bow-Wow digs up", ACH_EV_METAL_DOGE, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
+    {"LA-141", "Date Night - This Girl's a Pro!", "Watch Marin play the Trendy Game", ACH_EV_MARIN_CRANE, 0, 0, 1, Rule::Event, Badge::Prize, Section::Missable},
+    {"LA-142", "Closing Shop For the Day", "Win everything in the Trendy Game and ask for more", ACH_EV_SHOP_CLOSED, 0, 0, 1, Rule::Event, Badge::Prize, Section::Misc},
+    {"LA-143", "That Hippo Yelled At Me", "Hear everything the hippo in Animal Village says without leaving the house", ACH_EV_HIPPO, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-144", "Date Night - Gotta Be Strong For Your Woman", "See all of Marin's reactions as you leave a dungeon in one session", ACH_EV_MARIN_WORRY, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
+    {"LA-145", "Date Night - Women Love Bad Boys", "See all of Marin's lines for breaking pots, opening drawers and hitting cuccos in one session", ACH_EV_BAD_BOYS, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
+    {"LA-146", "Date Night - A Walk on the Beach", "Read Marin's note, find her at the beach and take her to the cliff in one session", ACH_EV_BEACH_DATE, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     // Live (Missable): the boss's own defeat flag (its first level switch) turning on with Link unhurt since he entered
     // the room. The second switch is the intro's DemoClear flag.
     {"LA-096", "Moldorm Mutilator", "Defeat Moldorm without taking damage", 0x5e20, 1, 0x2ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv01TailCave"},  // DoorOpen_Btl_L01_04G_Boss (769)

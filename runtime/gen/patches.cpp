@@ -690,6 +690,7 @@ PatchSet build_patches(const std::string &version_key) {
     hook("EFFECT_BONE_SITE", 0xf9402ac0, {"EFFECT_BONE_SKIP"});  // a bone-following effect without its bone (#349)
     hook("TEXT_RATE_SITE", 0xb9028408, {});                    // a message pane's text step (#681)
     hook("TEXT_SNAP_SITE", 0x540002cb, {});                    // message text short of the page's end (#681)
+    hook("MSG_LABEL_SITE", 0xaa0303e8, {});                    // a message looked up by its label (achievements)
     return ps;
 }
 

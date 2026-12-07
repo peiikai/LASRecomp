@@ -13,6 +13,18 @@ enum {
     ACH_EV_WELL_MARIN,    // into Mabe's well with Marin
     ACH_EV_RAFT_RUPEES,   // 100 Rupees on one raft ride
     ACH_EV_OWLS,          // all nine overworld owl statues read in one session
+    ACH_EV_TALKING_TREE,  // the talking trees (message labels from here on: ach_events.c kMsgSets)
+    ACH_EV_DESERT_SKULL,  // the skull in Yarna Desert
+    ACH_EV_KIKI_BOWWOW,   // Bow-Wow chases off Kiki
+    ACH_EV_RICHARD_BOWWOW,  // Richard won't have Bow-Wow in his house
+    ACH_EV_DUST,          // Magic Powder on the Ghost's grave
+    ACH_EV_METAL_DOGE,    // Bow-Wow digs up a treasure
+    ACH_EV_MARIN_CRANE,   // Marin plays the Trendy Game
+    ACH_EV_SHOP_CLOSED,   // the Trendy Game owner closes for the day
+    ACH_EV_HIPPO,         // all the hippo's lines in one visit
+    ACH_EV_MARIN_WORRY,   // all of Marin's dungeon-exit lines in one session
+    ACH_EV_BAD_BOYS,      // Marin's pot, drawer and cucco lines in one session
+    ACH_EV_BEACH_DATE,    // Marin's note, the beach and the cliff in one session
 };
 #ifdef __cplusplus
 extern "C" {

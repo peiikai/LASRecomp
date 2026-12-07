@@ -1064,6 +1064,9 @@ EFFECT_BONE_SITE = A.EFFECT_BONE_SITE
 # timer as before.
 TEXT_RATE_SITE = A.TEXT_RATE_SITE  # str w8, [x0, #0x284]
 TEXT_SNAP_SITE = A.TEXT_SNAP_SITE  # b.lt: the frame is short of the page's end
+# A message looked up by its label (main+0x10aaf40: x1 the message manager, x2 / x3 the label and its length, e.g.
+# "TalkingTree" of Npc:TalkingTree), as a message window opens: local achievements for dialogue (ach_events.c).
+MSG_LABEL_SITE = A.MSG_LABEL_SITE  # mov x8, x3
 
 # ---- hook sites: the instruction stays as it is; just before it the runtime's rt_hook (runtime/hle/hooks.c) is asked
 # what to do - 0 run it, 1 the hook did it all, 2.. jump to the site's first.. target (each a label in its function).
@@ -1110,4 +1113,5 @@ HOOKS = {
     EFFECT_BONE_SITE: (0xf9402ac0, (A.EFFECT_BONE_SKIP,), 'ldr x0, [x22, #0x50]: a bone-following effect without its bone, at the actor instead (#349)'),
     TEXT_RATE_SITE: (0xb9028408, (), 'str w8, [x0, #0x284]: a message pane\'s text step, set as a window opens (#681)'),
     TEXT_SNAP_SITE: (0x540002cb, (), 'b.lt: message text short of the page\'s end, Instant shows it all (#681)'),
+    MSG_LABEL_SITE: (0xaa0303e8, (), 'mov x8, x3: a message looked up by its label (achievements)'),
 }

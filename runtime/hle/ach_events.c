@@ -370,6 +370,75 @@ static void level_tick(const char *lv, uint64_t frame, bool first) {
     strlcpy(prev, lv, sizeof prev);
 }
 
+// Dialogue achievements, by the labels of the messages shown (msbt labels, as the event flows name them after the
+// file's "Name:"): any one of a set; all of a set's groups in one session; or all in one visit to the level
+enum { MSG_ANY, MSG_SESSION, MSG_VISIT };
+typedef struct {
+    int ev, scope;
+    const char *what;
+    const char *const *labels;  // ("Lv4MarinBeach*": any label starting so)
+    const uint8_t *group;       // each label's group (MSG_SESSION / MSG_VISIT; all groups needed)
+    int n, groups;
+    uint32_t got;
+    char level[32];
+} MsgSet;
+static const char *const kTree[] = {"TalkingTree", "TalkingTree2"};
+static const char *const kSkull[] = {"TalkingDesertScull"};
+static const char *const kKiki[] = {"KiKiVSBowwow"};
+static const char *const kRichard[] = {"RichardHateBowwow1", "RichardHateBowwow2"};
+static const char *const kGrave[] = {"GhostGrave"};  // (GhostsGrave.bfevfl: only its powder entry shows it)
+static const char *const kDig[] = {"BowwowDigHole"};
+static const char *const kMarinCrane[] = {"WantPlayGameMarin2"};  // (Link lets her play: GameShopOwner.bfevfl)
+static const char *const kClosed[] = {"CloseGameShop"};
+static const char *const kHippo[] = {"Hippo", "AngryHippo1", "AngryHippo2"};
+static const uint8_t kHippoG[] = {0, 1, 2};
+static const char *const kWorry[] = {"MarineWorry1", "MarineWorry2", "MarineWorry3", "MarineWorry4"};
+static const uint8_t kWorryG[] = {0, 1, 2, 3};
+static const char *const kBadBoy[] = {"MarinBreakPot1", "MarinBreakPot2", "MarinCheckDresser", "MarinaAttackCocco1", "MarinAttackCocco2"};
+static const uint8_t kBadBoyG[] = {0, 1, 2, 3, 4};
+static const char *const kBeach[] = {"MarinLetter", "Lv4MarinBeach*", "MarinCapeDate1"};
+static const uint8_t kBeachG[] = {0, 1, 2};
+static MsgSet kMsgSets[] = {
+    {ACH_EV_TALKING_TREE, MSG_ANY, "a talking tree", kTree, NULL, 2, 1},
+    {ACH_EV_DESERT_SKULL, MSG_ANY, "the desert's skull", kSkull, NULL, 1, 1},
+    {ACH_EV_KIKI_BOWWOW, MSG_ANY, "Kiki chased off by Bow-Wow", kKiki, NULL, 1, 1},
+    {ACH_EV_RICHARD_BOWWOW, MSG_ANY, "Richard and Bow-Wow", kRichard, NULL, 2, 1},
+    {ACH_EV_DUST, MSG_ANY, "powder on the Ghost's grave", kGrave, NULL, 1, 1},
+    {ACH_EV_METAL_DOGE, MSG_ANY, "Bow-Wow digs up a treasure", kDig, NULL, 1, 1},
+    {ACH_EV_MARIN_CRANE, MSG_ANY, "Marin plays the Trendy Game", kMarinCrane, NULL, 1, 1},
+    {ACH_EV_SHOP_CLOSED, MSG_ANY, "the Trendy Game closes", kClosed, NULL, 1, 1},
+    {ACH_EV_HIPPO, MSG_VISIT, "the hippo's lines", kHippo, kHippoG, 3, 3},
+    {ACH_EV_MARIN_WORRY, MSG_SESSION, "Marin's dungeon-exit lines", kWorry, kWorryG, 4, 4},
+    {ACH_EV_BAD_BOYS, MSG_SESSION, "Marin's pot, drawer and cucco lines", kBadBoy, kBadBoyG, 5, 5},
+    {ACH_EV_BEACH_DATE, MSG_SESSION, "Marin's note, the beach and the cliff", kBeach, kBeachG, 3, 3},
+};
+
+// A message looked up by its label as its window opens (hooks.c MSG_LABEL_SITE): "TalkingTree" for Npc:TalkingTree
+void ach_events_message(uint64_t label, uint64_t len) {
+    if (!label || len == 0 || len > 63) return;
+    char lb[64];
+    memcpy(lb, (const void *)(uintptr_t)label, len);
+    lb[len] = 0;
+    if (g_log) LOG("[achievements] live: f%llu message %s in %s %s\n", (unsigned long long)renderer_present_count(), lb, level_name(), g_cell);
+    for (size_t i = 0; i < sizeof kMsgSets / sizeof *kMsgSets; i++) {
+        MsgSet *m = &kMsgSets[i];
+        for (int k = 0; k < m->n; k++) {
+            const char *want = m->labels[k];
+            size_t wl = strlen(want);
+            bool hit = want[wl - 1] == '*' ? !strncmp(lb, want, wl - 1) : !strcmp(lb, want);
+            if (!hit) continue;
+            if (m->scope == MSG_VISIT && strcmp(m->level, level_name())) m->got = 0;  // (a new visit)
+            if (m->scope == MSG_VISIT) strlcpy(m->level, level_name(), sizeof m->level);
+            uint32_t all = m->scope == MSG_ANY ? 1 : (1u << m->groups) - 1;
+            uint32_t before = m->got;
+            m->got |= m->scope == MSG_ANY ? 1 : 1u << m->group[k];
+            if (g_log && m->got != before && m->scope != MSG_ANY)
+                LOG("[achievements] live: %s %d of %d\n", m->what, __builtin_popcount(m->got), m->groups);
+            if (m->got == all && before != all) raise_event(m->ev, m->what);
+        }
+    }
+}
+
 // An actor's event request (hooks.c ACTOR_EVENT_SITE, through quick_pickup.c): the actor and its event's name
 void ach_events_actor_event(uint64_t actor, const char *event, size_t len) {
     if (!heap_ptr(actor, 0x400)) return;
@@ -408,6 +477,7 @@ void ach_events_tick(Cpu *c, uint64_t frame) {
     if (g_fresh) {
         hp_was = hp, g_beetles_in = g_swamp_in = g_ghini.in = g_pols.in = false;
         g_fairies = 0, g_owls = 0, g_ghost_house = g_ghost_grave = false, g_ocarina_at = 0;
+        for (size_t i = 0; i < sizeof kMsgSets / sizeof *kMsgSets; i++) kMsgSets[i].got = 0;
     }
     {  // (the Ocarina's button: X or Y, whichever holds item bit 12)
         const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
