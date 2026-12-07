@@ -82,8 +82,7 @@ Many titles come from the RetroAchievements set for Link's Awakening DX by Spagh
 (https://retroachievements.org/game/5371). Achievements that match one of theirs use its title. The game's
 flags behind them come from `GlobalFlags.gsheet` and were checked against the event flows that set them. The
 Sleepy Toadstool is gone once traded, so that rule also accepts the first Magic Powder flag. Secret Medicine
-counts while held. Dungeon room visits are not in the save, so the per-dungeon map achievements need the live
-tracker and come later.
+counts while held.
 
 Open **Achievements** from the ReAwakening menu to see the total unlocked. Tabs at the top (Recent, then the categories
 Story, Collection, Challenge, Misc and Missable; L / R or Q / E switch them) pick what is listed. Recent lists every earned
