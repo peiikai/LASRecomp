@@ -255,7 +255,9 @@ All of these write to the log (`lasrecomp.log` in the data folder, or the run's 
 | `LARECOMP_LOG_LEVELREQ` | 1 | Log each level change request (level and spawn point). |
 | `LARECOMP_LOG_LINK` | frames | Log Link's position every N frames. |
 | `LARECOMP_LOG_FLAGS` | 1 | Log event flag changes in the loaded save. |
-| `LARECOMP_ACH_LIVE_LOG` | 1 | Log the live achievement tracker: each room Link enters (level, cell, health), each hit, the file's death count, and why a rule whose flag came on was not earned. |
+| `LARECOMP_ACH_LIVE_LOG` | 1 | Log the live achievement tracker: each room Link enters (level, cell, health), each hit, the file's death count, and why a rule whose flag came on was not earned. Also the event challenges: each watched enemy defeated, the swamp attempt and what spoiled it, Bomb Arrows in Master Stalfos's room. |
+| `LARECOMP_ACH_PROBE` | 1 | Log the level's placed enemies: first seen (key, class, hit points, state machine), hit point and state changes, and when each leaves the actor list. |
+| `LARECOMP_ACH_KILL` | `frame:key,...` (key in hex) | Remove those placed actors through the game's own kill at that frame (tests the event challenges). |
 | `LARECOMP_LOG_INTERVAL` | 1 | Log each change of the game's present interval (its 60 / 30 fps mode). |
 | `LARECOMP_LOG_DYNRES` | 1 | Log every dynamic resolution decision, not only the steps. |
 | `LARECOMP_LOG_WEATHER` | 1 | Log the weather cycle's clock stopping and going on. |

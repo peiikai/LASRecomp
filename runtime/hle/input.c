@@ -908,7 +908,9 @@ static void fill_state(Cpu *c) {
       extern void run_timer_tick(void);
       run_timer_tick();  // (run timer / LiveSplit: runtime/hle/run_timer.c)
       extern void pets_game_tick(Cpu *c);
-      pets_game_tick(c); }
+      pets_game_tick(c);
+      extern void ach_events_tick(Cpu *c, uint64_t frame);
+      ach_events_tick(c, renderer_present_count()); }
     extern uint64_t g_watch_lo, g_watch_hi;
     if (id == 0 && !g_pad_obj) g_pad_obj = c->x[1] - 8;
     if (id == 0 && !g_watch_lo && getenv("LARECOMP_WATCH_PAD")) {

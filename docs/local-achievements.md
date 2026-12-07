@@ -1,6 +1,6 @@
 # Local achievements (development)
 
-This branch adds 105 local achievements for vanilla Link's Awakening.
+This branch adds 108 local achievements for vanilla Link's Awakening.
 The five-shell unlock and the eight activity rules have been smoke-tested in gameplay on macOS/Metal. No account or network service is involved.
 
 ## Behavior
@@ -36,7 +36,7 @@ and a lock badge keeps the hidden story achievement a surprise.
 
 ## Implemented rules
 
-Stable IDs from LA-001 to LA-123 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
+Stable IDs from LA-001 to LA-126 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
 
 - Heart Pieces: 1, 16 and all 32.
 - Maximum hearts: 10 and 20.
@@ -63,6 +63,15 @@ Stable IDs from LA-001 to LA-123 are in `runtime/achievement_rules.inc`. IDs tha
   damage in the Ancient Ruins, the Slime Key without damage after coming out of the cave behind Richard's villa, and the
   last Golden Leaf without damage since entering the Kanalet Castle grounds. Leaving the area and coming back retries.
   The areas' overworld rooms are the game's own map regions, found by placing Link in each room in a test copy.
+- Event challenges (LA-124 to LA-126): both Hardhat Beetles left of Tail Cave's entrance defeated at once (Challenge);
+  Bow-Wow eating all 9 Goponga Flowers in one visit to the swamp without damage and without pressing A, B, X or Y
+  (Missable; leaving the swamp retries); Master Stalfos's first fight in Catfish's Maw won with a Bomb Arrow fired in
+  the room in the last ten seconds (Missable). These are watched on the game thread by `runtime/hle/ach_events.c`
+  from the level's placed enemies, by their keys in the level files: an enemy counts as defeated when it leaves the
+  level's actor list while awake and near Link (a room two or more away unloads its enemies, which first fall
+  asleep). The beetles count when both go within a quarter of a second of each other. A Bomb Arrow is an arrow made
+  while both item buttons are pressed with the Bow and Bombs on them. RetroAchievements counts 15 swamp enemies; the
+  Switch swamp has 9 Goponga Flowers and 6 Piranhas in the water, and this rule counts the flowers.
 - Missable (LA-096 to LA-106): each dungeon boss and the Evil Orb beaten without taking damage, all Shadow
   Nightmare forms without damage, and waking the Wind Fish without dying once.
 
