@@ -27,7 +27,7 @@ uint32_t maxwell_gmem_chunk_shift;  // 0: one buffer for the whole heap (GLSL; s
 bool maxwell_gmem_lazy;
 bool maxwell_gmem_fs_miss;
 bool maxwell_glsl_stack_vars = true;
-bool maxwell_glsl_structured;  // static stacks + structured control flow by default (exec.c: Mali, Adreno, NVIDIA, Intel)
+bool maxwell_glsl_structured;  // static stacks + structured control flow by default (exec.c: Mali, Adreno, NVIDIA, Intel, AMD)
 bool maxwell_glsl_fast_minmax;  // the GPU's min / max / clamp for fmin / fmax / saturate (exec.c: Android)
 bool maxwell_glsl_push;  // c1 inlined + push constants by default (exec.c: Mali, Adreno)
 bool maxwell_glsl_push_cb = true;  // the push constants part of it (exec.c: not on Qualcomm's own driver)
