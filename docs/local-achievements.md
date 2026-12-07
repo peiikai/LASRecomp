@@ -1,6 +1,6 @@
 # Local achievements (development)
 
-This branch adds 101 local achievements for vanilla Link's Awakening.
+This branch adds 105 local achievements for vanilla Link's Awakening.
 The five-shell unlock and the eight activity rules have been smoke-tested in gameplay on macOS/Metal. No account or network service is involved.
 
 ## Behavior
@@ -36,7 +36,7 @@ and a lock badge keeps the hidden story achievement a surprise.
 
 ## Implemented rules
 
-Stable IDs from LA-001 to LA-119 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
+Stable IDs from LA-001 to LA-123 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
 
 - Heart Pieces: 1, 16 and all 32.
 - Maximum hearts: 10 and 20.
@@ -59,11 +59,16 @@ Stable IDs from LA-001 to LA-119 are in `runtime/achievement_rules.inc`. IDs tha
 - Challenges (LA-116 to LA-119, Missable): the Grim Creeper without damage; both Dream Shrine chests in one visit
   without damage (Inception); Bow-Wow rescued from the Moblin hideout without damage and without Roc's Feather or the
   Shield on X or Y; the Angler's Tunnel Nightmare Key without the Flippers.
+- Area challenges (LA-120 to LA-123, Missable): the Angler Key without damage in Yarna Desert, the Face Key without
+  damage in the Ancient Ruins, the Slime Key without damage after coming out of the cave behind Richard's villa, and the
+  last Golden Leaf without damage since entering the Kanalet Castle grounds. Leaving the area and coming back retries.
+  The areas' overworld rooms are the game's own map regions, found by placing Link in each room in a test copy.
 - Missable (LA-096 to LA-106): each dungeon boss and the Evil Orb beaten without taking damage, all Shadow
   Nightmare forms without damage, and waking the Wind Fish without dying once.
 
 The no-damage boss rules and the challenges are earned live, not from the save. A rule's attempt starts when Link
-enters a room, or its level for the whole-level rules (Inception, the Bow-Wow rescue, Swimming Not Required). From then on
+enters a room, or its area for the whole-area rules (Inception, the Bow-Wow rescue, Swimming Not Required and the area
+challenges). From then on
 lost health and every item put on X or Y are noted. Every frame the game thread notes the room Link is in
 (a 15 x 12 cell of his level, the rooms' own grid) and his health. When a boss's defeat flag (the first switch of
 its level actor, the one that opens the boss door; the second is the intro's DemoClear flag) turns on in that

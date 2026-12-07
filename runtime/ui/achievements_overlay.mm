@@ -49,15 +49,23 @@ extern "C" void achievements_save_read(uint64_t addr, int64_t off, int64_t size)
     reads.push_back(save);
 }
 // Live rules (challenges the save can't show), on the game thread every frame. An attempt starts when Link comes into
-// a room (a 15 x 12 cell of his level, as the rooms' own grid) or, for a whole-level rule, into the level. From then
-// on we note any lost health and every item put on X or Y. The rule's flag turning on in its level, with the attempt
-// still clean, earns it. A load, a reset or our menu starts over without earning.
+// a room (a 15 x 12 cell of his level, as the rooms' own grid) or, for a whole-area rule, into its area (levels, or
+// rooms of a level, see Rule::level). From then on we note any lost health and every item put on X or Y. The rule's
+// flag turning on in its area, with the attempt still clean, earns it. A load, a reset or our menu starts over
+// without earning.
 struct Attempt {
-    bool clean = false;
+    bool in = false, clean = false;
     uint32_t equipped = 0;      // item bits seen on X / Y since the start
-    std::vector<uint8_t> was;   // each rule's flag at the start
+    std::vector<uint8_t> was;   // each rule's flag bits, any of them set, at the start
 };
-static struct { char level[32]; int c, r, hp; bool flags_ready; Attempt room, whole; std::vector<uint8_t> prev; } live;
+static struct {
+    char level[32], came_from[32];  // came_from: the level before this one
+    int c, r, hp;
+    bool flags_ready;
+    Attempt room;
+    std::vector<Attempt> area;  // per whole-area rule
+    std::vector<uint8_t> prev;
+} live;
 static bool live_on(const achievements::Rule &r, const uint8_t *save) {
     return (save[r.offset] & r.mask) == r.mask && (!r.alt_mask || (save[r.alt_offset] & r.alt_mask) == r.alt_mask);
 }
@@ -66,34 +74,85 @@ static void live_start(Attempt &a, const uint8_t *save) {
     a.clean = true, a.equipped = 0;
     a.was.assign(rules.size(), 0);
     for (size_t i = 0; i < rules.size(); ++i)
-        if (rules[i].mode == achievements::Rule::Live) a.was[i] = live_on(rules[i], save);
+        if (rules[i].mode == achievements::Rule::Live)
+            a.was[i] = (save[rules[i].offset] & rules[i].mask) ||
+                       (rules[i].alt_mask && (save[rules[i].alt_offset] & rules[i].alt_mask));
+}
+// "Level", "Level:room,room" or "Level<From" entries joined by '|'; a room is named as in its file (Field_13O ->
+// 13O). "Level<From" is the level entered from level From: coming in any other way starts a spoiled attempt.
+// Returns the matching entry's From ("" when it has none), or nullptr when Link is outside the area.
+static const char *live_in_area(const char *spec, const char *lv, const char *room, char (&from)[32]) {
+    size_t ln = strlen(lv);
+    for (const char *p = spec; *p;) {
+        const char *end = strchr(p, '|');
+        if (!end) end = p + strlen(p);
+        const char *name_end = p;
+        while (name_end < end && *name_end != ':' && *name_end != '<') ++name_end;
+        if ((size_t)(name_end - p) == ln && !strncmp(p, lv, ln)) {
+            from[0] = 0;
+            if (name_end == end) return from;
+            if (*name_end == '<') {
+                size_t n = std::min<size_t>(end - name_end - 1, sizeof from - 1);
+                memcpy(from, name_end + 1, n), from[n] = 0;
+                return from;
+            }
+            for (const char *q = name_end + 1; q < end; q += 4)
+                if (room[0] && !strncmp(q, room, 3)) return from;
+        }
+        p = *end ? end + 1 : end;
+    }
+    return nullptr;
 }
 extern "C" void achievements_live_tick(uint64_t frame) {
     const auto &rules = achievements::catalog();
-    if (live_paused.load() || !game_in_play() || rando_seed_dir()) { live.level[0] = 0, live.flags_ready = false; return; }
+    if (live_paused.load() || !game_in_play() || rando_seed_dir()) {
+        live.level[0] = live.came_from[0] = 0, live.flags_ready = false;
+        for (auto &a : live.area) a.in = false;
+        return;
+    }
     const uint8_t *save = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
     uint64_t ps = LD64(GA(PLAYER_STATUS_PTR));
     const char *lv = ps ? (const char *)(uintptr_t)ps : "";
     uint64_t pc = doorjump_player(frame);
     int hp = (int16_t)(save[0x5544] | save[0x5545] << 8);
     bool log = getenv("LARECOMP_ACH_LIVE_LOG");
+    live.area.resize(rules.size());
     if (pc) {
         const float *pos = (const float *)(uintptr_t)(pc + 0x80);
         int c = (int)floorf(pos[0] / 15.0f), r = (int)floorf(pos[2] / 12.0f);
-        bool new_level = strncmp(live.level, lv, sizeof live.level - 1);
-        if (new_level || c != live.c || r != live.r) {
+        char room[4] = "";
+        if (c >= 0 && c < 16 && r >= 0 && r < 16) snprintf(room, sizeof room, "%02d%c", r + 1, 'A' + c);
+        bool hurt = false;
+        if (strncmp(live.level, lv, sizeof live.level - 1) || c != live.c || r != live.r) {
+            if (strncmp(live.level, lv, sizeof live.level - 1)) strlcpy(live.came_from, live.level, sizeof live.came_from);
             strlcpy(live.level, lv, sizeof live.level);
             live.c = c, live.r = r;
             live_start(live.room, save);
-            if (new_level) live_start(live.whole, save);
-            if (log) LOG("[achievements] live: f%llu %s cell %d,%d hp %d\n", (unsigned long long)frame, lv, c, r, hp);
+            if (log) LOG("[achievements] live: f%llu %s cell %d,%d (%s) hp %d\n", (unsigned long long)frame, lv, c, r, room, hp);
         } else if (hp < live.hp) {
-            live.room.clean = live.whole.clean = false;
+            hurt = true, live.room.clean = false;
             if (log) LOG("[achievements] live: f%llu hurt (hp %d -> %d)\n", (unsigned long long)frame, live.hp, hp);
         }
         live.hp = hp;
+        uint32_t eq = 0;
         for (uint8_t slot : {save[0x5562], save[0x5563]})  // X, Y: the item's bit in 0x5568, 0xFF empty
-            if (slot < 32) live.room.equipped |= 1u << slot, live.whole.equipped |= 1u << slot;
+            if (slot < 32) eq |= 1u << slot;
+        live.room.equipped |= eq;
+        for (size_t i = 0; i < rules.size(); ++i) {
+            if (rules[i].mode != achievements::Rule::Live || !rules[i].whole_level || !rules[i].level) continue;
+            Attempt &a = live.area[i];
+            char from[32];
+            const char *entry = live_in_area(rules[i].level, lv, room, from);
+            bool in = entry != nullptr;
+            if (in && !a.in) {
+                live_start(a, save);
+                if (from[0] && strcmp(from, live.came_from)) a.clean = false;  // (came in another way)
+                if (log) LOG("[achievements] live: f%llu %s attempt starts%s\n", (unsigned long long)frame, rules[i].id,
+                             a.clean ? "" : " spoiled");
+            }
+            a.in = in;
+            if (in) a.equipped |= eq, a.clean &= !hurt;
+        }
     }
     if (log) {  // (test: the file's death count, 0x5384)
         static int deaths = -1;
@@ -105,16 +164,18 @@ extern "C" void achievements_live_tick(uint64_t frame) {
         const auto &rule = rules[i];
         if (rule.mode != achievements::Rule::Live) continue;
         uint8_t on = live_on(rule, save);
-        const Attempt &a = rule.whole_level ? live.whole : live.room;
-        bool met = live.flags_ready && on && !(live.prev[i] & 1) && pc && rule.level && !strcmp(lv, rule.level) &&
-                   (a.clean || !rule.unhurt) && !(a.equipped & rule.no_equip) && !(rule.fresh && a.was[i]) &&
+        const Attempt &a = rule.whole_level ? live.area[i] : live.room;
+        bool here = rule.whole_level ? a.in : rule.level && !strcmp(lv, rule.level);
+        bool met = live.flags_ready && on && !(live.prev[i] & 1) && pc && here && (a.clean || !rule.unhurt) &&
+                   !(a.equipped & rule.no_equip) && !(rule.fresh && a.was[i]) &&
                    !(rule.unless_mask && (save[rule.unless_offset] & rule.unless_mask));
         if (met) {
             std::lock_guard<std::mutex> lock(live_lock);
             live_met.push_back(i);
         } else if (log && live.flags_ready && (save[rule.offset] & rule.mask) && !(live.prev[i] & 2)) {
-            LOG("[achievements] live: f%llu %s flag on, not earned (in %s, all bits %d, clean %d, equipped %x, was %d)\n",
-                (unsigned long long)frame, rule.id, lv, on, a.clean, a.equipped, a.was.empty() ? -1 : a.was[i]);
+            LOG("[achievements] live: f%llu %s flag on, not earned (in %s, here %d, all bits %d, clean %d, equipped %x, "
+                "was %d)\n", (unsigned long long)frame, rule.id, lv, here, on, a.clean, a.equipped,
+                a.was.empty() ? -1 : a.was[i]);
         }
         live.prev[i] = on | ((save[rule.offset] & rule.mask) ? 2 : 0);
     }

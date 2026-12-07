@@ -149,8 +149,8 @@ Comma-separated entries, each starting with a frame:
 | `LARECOMP_PLACE_Y` | number | With `LARECOMP_PLACE`: also set the height. |
 | `LARECOMP_DOORJUMP_TEST` | `frame:cell:side[:centre[:floor]]` | Put Link inside a dungeon doorway to test a door jump; 300 frames later log which cell he is in. See `tools/doorjump_test.sh`. |
 | `LARECOMP_GIVE_ITEM` | `frame:id:count:index[:equip],...` | Give items through the game's own add-item function at that frame. |
-| `LARECOMP_POKE_SAVE` | `off=val,...` (hex) | Write live-save bytes once, after frame 2600. |
-| `LARECOMP_POKE_SAVE_AT` | frame | With `LARECOMP_POKE_SAVE`: write them after this frame instead. |
+| `LARECOMP_POKE_SAVE` | `off=val[@frame],...` (hex offset and value) | Write live-save bytes once each, after that frame (default 2600). |
+| `LARECOMP_POKE_SAVE_AT` | frame | With `LARECOMP_POKE_SAVE`: the default frame instead of 2600. |
 | `LARECOMP_SET_FLAGS` | `i,j,...` or `i@frame` | Force those event flags (0-2047) on in the loaded save, optionally from a frame on. |
 | `LARECOMP_CHEATS` | any of `hearts,ammo,rupees` | Turn those cheats on for this run (not saved). |
 | `LARECOMP_RANDO_SEED` | seed folder name | Play this randomizer seed (`rando/<name>/`) instead of the one in the settings. Saves go to the seed's own folder unless `LARECOMP_SAVE_DIR` is set. |
