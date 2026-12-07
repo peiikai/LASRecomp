@@ -75,7 +75,7 @@ static void probe_tick(uint64_t frame) {
         uint64_t key = LD64(node + 0x10), a = LD64(node + 0x18);
         if (!heap_ptr(a, 0x400)) continue;
         const char *nm = (const char *)(uintptr_t)(a + 0x18);
-        if (memcmp(nm, "Enemy", 5) && memcmp(nm, "NpcBowWow", 9)) continue;
+        if (memcmp(nm, "Enemy", 5) && memcmp(nm, "Npc", 3)) continue;
         int i = 0;
         while (i < n && keys[i] != key) i++;
         int h = memcmp(nm, "Enemy", 5) ? -1 : enemy_hp(a);
@@ -255,6 +255,120 @@ static void bomb_arrows_tick(const char *lv, uint64_t frame, bool first) {
     was = on;
 }
 
+// A set of placed enemies all defeated during one visit to their rooms (an attempt starts when Link comes into the
+// rooms, leaving them starts over); near: Link within a room of each enemy's own (rooms further away unload theirs)
+typedef struct {
+    const char *level;
+    const char *const *cells;
+    int ncells;
+    const uint64_t *keys;
+    const char *const *key_cells;  // each enemy's room
+    int nkeys;
+    bool in;
+    Seen was[16];
+    uint32_t down;
+} KillSet;
+static bool killset_in(const KillSet *k, const char *lv) {
+    if (strcmp(lv, k->level)) return false;
+    for (int i = 0; i < k->ncells; i++)
+        if (!strcmp(g_cell, k->cells[i])) return true;
+    return false;
+}
+// Returns the enemies defeated this frame (bits), -1 when Link just came in (a new attempt)
+static int killset_tick(KillSet *k, const char *lv) {
+    if (!killset_in(k, lv)) { k->in = false; return 0; }
+    Seen now[16];
+    watch(k->keys, k->nkeys, now);
+    int got = 0;
+    if (!k->in) k->in = true, k->down = 0, got = -1;
+    else
+        for (int i = 0; i < k->nkeys; i++)
+            if (defeated(&k->was[i], &now[i]) && cell_near(g_cell, k->key_cells[i])) got |= 1 << i;
+    memcpy(k->was, now, sizeof now[0] * k->nkeys);
+    if (got > 0) k->down |= (uint32_t)got;
+    return got;
+}
+
+// The Giant Ghini and Friends: the four Ghini of the graveyard's top-right rooms in one visit
+static const char *const kGraveyard[] = {"07G", "07H", "08G", "08H"};
+static const uint64_t kGhini[] = {0x8d0034005b7e91edULL, 0x8d0093005b8370ccULL, 0x620148005ce2406bULL, 0x8d0048005b837056ULL};
+static KillSet g_ghini = {"Field", kGraveyard, 4, kGhini, kGraveyard, 4};
+static void ghini_tick(const char *lv, uint64_t frame) {
+    int got = killset_tick(&g_ghini, lv);
+    if (got > 0 && g_log) LOG("[achievements] live: f%llu Ghini down (%d of 4)\n", (unsigned long long)frame, __builtin_popcount(g_ghini.down));
+    if (got > 0 && g_ghini.down == 0xf) raise_event(ACH_EV_GHINI, "the graveyard's four Ghini");
+}
+
+// Ballad of the Pol's Voice: the three Pol's Voices of Face Shrine 04H defeated by the Ocarina: each one goes within
+// ten seconds of a press of the button the Ocarina is on (item bit 12; the song takes a few seconds)
+static const char *const kPolsRoom[] = {"04H", "04H", "04H"};
+static const uint64_t kPols[] = {0x4a0090005cf11d4dULL, 0x4a0082005cf11d4dULL, 0x4a008f005cf11d4dULL};
+static KillSet g_pols = {"Lv06FaceShrine", kPolsRoom, 1, kPols, kPolsRoom, 3};
+static uint64_t g_ocarina_at;  // the last frame the Ocarina's button was pressed
+static void pols_tick(const char *lv, uint64_t frame) {
+    static bool clean;
+    int got = killset_tick(&g_pols, lv);
+    if (got < 0) clean = true;
+    if (got <= 0) return;
+    bool song = g_ocarina_at && frame - g_ocarina_at <= 600;
+    if (!song) clean = false;
+    if (g_log) LOG("[achievements] live: f%llu Pol's Voice down (%d of 3)%s\n", (unsigned long long)frame, __builtin_popcount(g_pols.down), song ? " by the Ocarina" : ", no Ocarina");
+    if (clean && g_pols.down == 0x7) raise_event(ACH_EV_POLS_VOICE, "Pol's Voices by the Ocarina");
+}
+
+// Session challenges: since the save was loaded (the title screen, a load or a reset starts over)
+static uint8_t g_fairies;  // Great Fairies healed at: FairyFountain01, 02, 03, the Field's (06D)
+static bool g_ghost_house, g_ghost_grave;
+static int16_t max_health(void) {  // (quarter hearts: 3 hearts, the containers and every 4 pieces; the Hearts rule's count)
+    const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+    uint16_t c = (uint16_t)(s[0x5558] | s[0x5559] << 8) & 0x1ff;
+    uint32_t p = (uint32_t)(s[0x5550] | s[0x5551] << 8 | s[0x5552] << 16 | (uint32_t)s[0x5553] << 24);
+    return (int16_t)(4 * (3 + __builtin_popcount(c) + __builtin_popcount(p) / 4));
+}
+static void session_tick(const char *lv, uint64_t frame, int hp, int hp_was) {
+    // The Great Fairies of Koholint Island: healed to full by all four in one session
+    int f = -1;
+    if (!strncmp(lv, "FairyFountain0", 14) && lv[14] >= '1' && lv[14] <= '3' && !lv[15]) f = lv[14] - '1';
+    else if (!strcmp(lv, "Field") && !strcmp(g_cell, "06D")) f = 3;
+    if (f >= 0 && hp > hp_was && hp >= max_health() && !(g_fairies & 1 << f)) {
+        g_fairies |= 1 << f;
+        if (g_log) LOG("[achievements] live: f%llu healed by Great Fairy %d (%d of 4)\n", (unsigned long long)frame, f, __builtin_popcount(g_fairies));
+        if (g_fairies == 0xf) raise_event(ACH_EV_FAIRIES, "healed by all four Great Fairies");
+    }
+    // A Ghostly Escort: the Ghost along (companion 3) both at his house and at his grave (Field 07E) in one session
+    uint8_t comp = LD8(GA(LIVE_SAVE) + 0x555d);
+    if (comp == 3) {
+        bool house = !strcmp(lv, "GhostHouse"), grave = !strcmp(lv, "Field") && !strcmp(g_cell, "07E");
+        if ((house && !g_ghost_house) || (grave && !g_ghost_grave)) {
+            g_ghost_house |= house, g_ghost_grave |= grave;
+            if (g_log) LOG("[achievements] live: f%llu the Ghost along at his %s\n", (unsigned long long)frame, house ? "house" : "grave");
+            if (g_ghost_house && g_ghost_grave) raise_event(ACH_EV_GHOST_ESCORT, "the Ghost at his house and grave");
+        }
+    }
+}
+
+// Date Night - All Is Not Well: into Mabe's well (TownWell, the hole in Field 11A) with Marin along (companion 2)
+// Money over Troubled Water: 100 Rupees during one raft ride - from leaving the ticket hut (RapidsRideTicket) until
+// the next level
+static void level_tick(const char *lv, uint64_t frame, bool first) {
+    static char prev[32];
+    static bool riding;
+    static uint32_t rupees_at;
+    const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+    uint32_t rupees = (uint32_t)(s[0x5540] | s[0x5541] << 8 | s[0x5542] << 16 | (uint32_t)s[0x5543] << 24);
+    if (!first && strcmp(prev, lv)) {
+        if (!strcmp(lv, "TownWell") && s[0x555d] == 2) raise_event(ACH_EV_WELL_MARIN, "into the well with Marin");
+        riding = !strcmp(prev, "RapidsRideTicket") && !strcmp(lv, "Field");
+        rupees_at = rupees;
+        if (riding && g_log) LOG("[achievements] live: f%llu raft ride starts (%u Rupees)\n", (unsigned long long)frame, rupees);
+    }
+    if (riding && rupees >= rupees_at + 100) {
+        riding = false;
+        raise_event(ACH_EV_RAFT_RUPEES, "100 Rupees on one raft ride");
+    }
+    strlcpy(prev, lv, sizeof prev);
+}
+
 static bool g_fresh = true;  // (a load or reset: read everything again before anything counts)
 RT_ON_RESET(ach_events_reset) { g_fresh = true; }
 
@@ -273,9 +387,20 @@ void ach_events_tick(Cpu *c, uint64_t frame) {
     const char *lv = level_name();
     static int hp_was;
     int hp = (int16_t)(LD8(GA(LIVE_SAVE) + 0x5544) | LD8(GA(LIVE_SAVE) + 0x5545) << 8);
-    if (g_fresh) hp_was = hp, g_beetles_in = g_swamp_in = false;
+    if (g_fresh) {
+        hp_was = hp, g_beetles_in = g_swamp_in = g_ghini.in = g_pols.in = false;
+        g_fairies = 0, g_ghost_house = g_ghost_grave = false, g_ocarina_at = 0;
+    }
+    {  // (the Ocarina's button: X or Y, whichever holds item bit 12)
+        const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+        if ((s[0x5562] == 12 && g_held_at[2] == frame) || (s[0x5563] == 12 && g_held_at[3] == frame)) g_ocarina_at = frame;
+    }
     beetles_tick(lv, frame);
     swamp_tick(lv, frame, hp, hp_was);
     bomb_arrows_tick(lv, frame, g_fresh);
+    ghini_tick(lv, frame);
+    pols_tick(lv, frame);
+    session_tick(lv, frame, hp, hp_was);
+    level_tick(lv, frame, g_fresh);
     hp_was = hp, g_fresh = false;
 }

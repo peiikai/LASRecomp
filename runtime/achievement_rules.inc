@@ -99,6 +99,13 @@
     {"LA-124", "Beetles Are the Bomb!", "In the room left of Tail Cave's entrance, defeat both Hardhat Beetles at once", ACH_EV_BEETLES, 0, 0, 1, Rule::Event, Badge::Dungeon, Section::Challenge},  // runtime/hle/ach_events.c
     {"LA-125", "Where the Swamp Flowers Grow", "Have Bow-Wow eat all 9 Goponga Flowers without getting hurt or pressing A, B, X or Y. Leave the swamp to retry", ACH_EV_SWAMP, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
     {"LA-126", "Am I Not Supposed to Use These?", "Win the first fight with Master Stalfos with Bomb Arrows", ACH_EV_BOMB_ARROWS, 0, 0, 1, Rule::Event, Badge::Dungeon, Section::Missable},
+    {"LA-127", "The Chests of Tal Tal Mountain", "Open all five chests in the cave room on Tal Tal Mountain", 0x5e0d, 1, 0x3eULL, 1, Rule::Bits, Badge::Prize, Section::Collection},  // TBOX_OPEN_Tamaranch05_04A_1..5 (617-621)
+    {"LA-128", "The Giant Ghini and Friends", "Defeat the four Ghini in the top-right of the graveyard in one visit", ACH_EV_GHINI, 0, 0, 1, Rule::Event, Badge::Sword, Section::Challenge},
+    {"LA-129", "Ballad of the Pol's Voice", "Defeat the three Pol's Voices in Face Shrine with the Ocarina", ACH_EV_POLS_VOICE, 0, 0, 1, Rule::Event, Badge::Music, Section::Challenge},
+    {"LA-130", "The Great Fairies of Koholint Island", "Get healed by all four Great Fairies in one session", ACH_EV_FAIRIES, 0, 0, 1, Rule::Event, Badge::Heart, Section::Misc},
+    {"LA-131", "A Ghostly Escort", "Take the Ghost to his house and his grave in one session", ACH_EV_GHOST_ESCORT, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Missable},
+    {"LA-132", "Date Night - All Is Not Well", "Jump into the well with Marin", ACH_EV_WELL_MARIN, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
+    {"LA-133", "Money over Troubled Water", "Collect 100 Rupees on one raft ride", ACH_EV_RAFT_RUPEES, 0, 0, 1, Rule::Event, Badge::Rapids, Section::Challenge},
     // Live (Missable): the boss's own defeat flag (its first level switch) turning on with Link unhurt since he entered
     // the room. The second switch is the intro's DemoClear flag.
     {"LA-096", "Moldorm Mutilator", "Defeat Moldorm without taking damage", 0x5e20, 1, 0x2ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv01TailCave"},  // DoorOpen_Btl_L01_04G_Boss (769)
