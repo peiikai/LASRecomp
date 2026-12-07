@@ -12,6 +12,7 @@ enum {
     ACH_EV_GHOST_ESCORT,  // the Ghost at his house and his grave in one session
     ACH_EV_WELL_MARIN,    // into Mabe's well with Marin
     ACH_EV_RAFT_RUPEES,   // 100 Rupees on one raft ride
+    ACH_EV_OWLS,          // all nine overworld owl statues read in one session
 };
 #ifdef __cplusplus
 extern "C" {

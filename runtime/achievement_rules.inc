@@ -106,6 +106,7 @@
     {"LA-131", "A Ghostly Escort", "Take the Ghost to his house and his grave in one session", ACH_EV_GHOST_ESCORT, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Missable},
     {"LA-132", "Date Night - All Is Not Well", "Jump into the well with Marin", ACH_EV_WELL_MARIN, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     {"LA-133", "Money over Troubled Water", "Collect 100 Rupees on one raft ride", ACH_EV_RAFT_RUPEES, 0, 0, 1, Rule::Event, Badge::Rapids, Section::Challenge},
+    {"LA-134", "The Confusing Owl Statues", "Read all nine owl statues outside the dungeons in one session", ACH_EV_OWLS, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
     // Live (Missable): the boss's own defeat flag (its first level switch) turning on with Link unhurt since he entered
     // the room. The second switch is the intro's DemoClear flag.
     {"LA-096", "Moldorm Mutilator", "Defeat Moldorm without taking damage", 0x5e20, 1, 0x2ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv01TailCave"},  // DoorOpen_Btl_L01_04G_Boss (769)

@@ -317,6 +317,7 @@ static void pols_tick(const char *lv, uint64_t frame) {
 }
 
 // Session challenges: since the save was loaded (the title screen, a load or a reset starts over)
+static uint16_t g_owls;  // owl statues read (kOwls)
 static uint8_t g_fairies;  // Great Fairies healed at: FairyFountain01, 02, 03, the Field's (06D)
 static bool g_ghost_house, g_ghost_grave;
 static int16_t max_health(void) {  // (quarter hearts: 3 hearts, the containers and every 4 pieces; the Hearts rule's count)
@@ -369,6 +370,23 @@ static void level_tick(const char *lv, uint64_t frame, bool first) {
     strlcpy(prev, lv, sizeof prev);
 }
 
+// An actor's event request (hooks.c ACTOR_EVENT_SITE, through quick_pickup.c): the actor and its event's name
+void ach_events_actor_event(uint64_t actor, const char *event, size_t len) {
+    if (!heap_ptr(actor, 0x400)) return;
+    const char *nm = (const char *)(uintptr_t)(actor + 0x18);
+    if (g_log) LOG("[achievements] live: f%llu %.40s requests %.*s in %s %s\n", (unsigned long long)renderer_present_count(), nm, (int)len, event, level_name(), g_cell);
+    // The Confusing Owl Statues: all nine overworld statues (FieldOwlStatue.bfevfl, one examine_<area> each) in one session
+    static const char *const kOwls[] = {"examine_tarutaru", "examine_anaboko", "examine_ukuku", "examine_kouti", "examine_area05",
+                                        "examine_yana", "examine_kao", "examine_sannmyaku", "examine_ride"};
+    if (!strncmp(nm, "ObjFieldOwlStatue", 17) || !strncmp(nm, "ObjFieldOwlS", 12))
+        for (int i = 0; i < 9; i++)
+            if (strlen(kOwls[i]) == len && !memcmp(event, kOwls[i], len) && !(g_owls & 1u << i)) {
+                g_owls |= 1u << i;
+                if (g_log) LOG("[achievements] live: owl statue %d (%d of 9)\n", i, __builtin_popcount(g_owls));
+                if (g_owls == 0x1ff) raise_event(ACH_EV_OWLS, "all nine owl statues");
+            }
+}
+
 static bool g_fresh = true;  // (a load or reset: read everything again before anything counts)
 RT_ON_RESET(ach_events_reset) { g_fresh = true; }
 
@@ -389,7 +407,7 @@ void ach_events_tick(Cpu *c, uint64_t frame) {
     int hp = (int16_t)(LD8(GA(LIVE_SAVE) + 0x5544) | LD8(GA(LIVE_SAVE) + 0x5545) << 8);
     if (g_fresh) {
         hp_was = hp, g_beetles_in = g_swamp_in = g_ghini.in = g_pols.in = false;
-        g_fairies = 0, g_ghost_house = g_ghost_grave = false, g_ocarina_at = 0;
+        g_fairies = 0, g_owls = 0, g_ghost_house = g_ghost_grave = false, g_ocarina_at = 0;
     }
     {  // (the Ocarina's button: X or Y, whichever holds item bit 12)
         const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
