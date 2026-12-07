@@ -1,0 +1,281 @@
+// Achievement events the save doesn't show (runtime/ach_events.h, Rule::Event): watched here on the game thread, once
+// per frame, mostly from the level's placed actors (GA(ACTOR_REGISTRY): nodes {next, .., key +0x10, actor +0x18}, the
+// key as in the level's files); the overlay awards them (achievements_overlay.mm, ach_events_take).
+//
+// An enemy that is defeated leaves the registry; so does one whose room is unloaded, two or more rooms away from
+// Link's. Enemies with a state machine first go to state 13 (asleep) when their room is left behind and to their
+// own end state when defeated (Goponga Flower: 14, ten frames before it goes) - measured with LARECOMP_ACH_PROBE.
+#include "../game_addresses.h"
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "../ach_events.h"
+#include "../cpu.h"
+#include "../hle.h"
+#include "../rt.h"
+
+static _Atomic uint32_t g_pending;  // event bits raised, not yet taken by the overlay
+uint32_t ach_events_take(void) { return atomic_exchange(&g_pending, 0); }
+static void raise_event(int ev, const char *why) {
+    atomic_fetch_or(&g_pending, 1u << ev);
+    LOG("[achievements] event %d: %s\n", ev, why);
+}
+
+static const char *level_name(void) {
+    uint64_t ps = LD64(GA(PLAYER_STATUS_PTR));
+    return ps ? (const char *)(uintptr_t)ps : "";
+}
+
+bool doorjump_player_xz(uint64_t frame, float *x, float *z);
+static char g_cell[4];  // Link's room this frame ("08C"), "" unknown
+static void update_cell(uint64_t frame) {
+    float x, z;
+    g_cell[0] = 0;
+    if (!doorjump_player_xz(frame, &x, &z)) return;
+    int c = (int)floorf(x / 15.0f), r = (int)floorf(z / 12.0f);
+    if (c >= 0 && c < 26 && r >= 0 && r < 98) snprintf(g_cell, sizeof g_cell, "%02d%c", r + 1, 'A' + c);
+}
+
+static bool heap_ptr(uint64_t q, uint64_t size) { return q >= HEAP_BASE && q + size <= HEAP_BASE + HEAP_MAX && !(q & 7); }
+
+// An enemy's hit points (its life component, the first member with the enemy life vtable; +0x168), -1: none found
+static int enemy_hp(uint64_t a) {
+    for (uint64_t o = 0x80; o < 0x3000; o += 8) {
+        uint64_t q = LD64(a + o);
+        if (heap_ptr(q, 0x200) && LD64(q) == GA(ENEMY_LIFE_VTABLE)) return (int32_t)LD32(q + 0x168);
+    }
+    return -1;
+}
+
+static bool code_ptr(uint64_t p) { return p >= MAIN_BASE && p < GA(MAIN_CODE_SCAN_END); }
+// An actor's first state machine (its state byte at +0xd), 0: none (ctx at +0x40 = the actor, a state's enter /
+// exec member function after it - miniboss.c's LARECOMP_MB_SCAN)
+static uint64_t state_machine(uint64_t o) {
+    for (uint64_t off = 0; off < 0x2400; off += 8)
+        if (LD64(o + off + 0x40) == o && (code_ptr(LD64(o + off + 0x48)) || code_ptr(LD64(o + off + 0x50)))) return off;
+    return 0;
+}
+
+// LARECOMP_ACH_PROBE=1 (RE): the level's placed enemies - seen, hit points and state changing, gone
+static void probe_tick(uint64_t frame) {
+    static uint64_t keys[128], actors[128], sms[128];
+    static uint8_t st[128];
+    static int hp[128], n;
+    static char lv[32];
+    if (strcmp(lv, level_name())) { n = 0; strncpy(lv, level_name(), sizeof lv - 1); }
+    uint64_t map = LD64(GA(ACTOR_REGISTRY));
+    bool here[128] = {0};
+    int count = 0;
+    for (uint64_t node = map ? LD64(map + 0x10) : 0; node && count < 8192; node = LD64(node), count++) {
+        uint64_t key = LD64(node + 0x10), a = LD64(node + 0x18);
+        if (!heap_ptr(a, 0x400)) continue;
+        const char *nm = (const char *)(uintptr_t)(a + 0x18);
+        if (memcmp(nm, "Enemy", 5) && memcmp(nm, "NpcBowWow", 9)) continue;
+        int i = 0;
+        while (i < n && keys[i] != key) i++;
+        int h = memcmp(nm, "Enemy", 5) ? -1 : enemy_hp(a);
+        if (i == n) {
+            int f = 0;
+            while (f < n && actors[f]) f++;
+            if (f == 128) continue;
+            if (f == n) n++;
+            i = f, keys[i] = key, actors[i] = a, hp[i] = h, sms[i] = state_machine(a), st[i] = sms[i] ? LD8(a + sms[i] + 0xd) : 0;
+            LOG("[ach-probe] f%llu %s seen: key %llx actor %llx vt main+%#llx hp %d sm +%#llx\n", (unsigned long long)frame, nm,
+                (unsigned long long)key, (unsigned long long)a, (unsigned long long)(LD64(a) - MAIN_BASE), h, (unsigned long long)sms[i]);
+        } else if (hp[i] != h || actors[i] != a) {
+            LOG("[ach-probe] f%llu %s hp %d -> %d%s\n", (unsigned long long)frame, nm, hp[i], h, actors[i] != a ? " (new actor)" : "");
+            hp[i] = h, actors[i] = a;
+        }
+        if (sms[i] && actors[i] == a && LD8(a + sms[i] + 0xd) != st[i]) {
+            LOG("[ach-probe] f%llu %s state %u -> %u (sm +%#llx)\n", (unsigned long long)frame, nm, st[i], LD8(a + sms[i] + 0xd),
+                (unsigned long long)sms[i]);
+            st[i] = LD8(a + sms[i] + 0xd);
+        }
+        here[i] = true;
+    }
+    for (int i = 0; i < n; i++)
+        if (!here[i] && actors[i]) {
+            LOG("[ach-probe] f%llu key %llx gone (Link in %s)\n", (unsigned long long)frame, (unsigned long long)keys[i], g_cell);
+            actors[i] = 0;
+        }
+}
+
+// LARECOMP_ACH_KILL=<frame>:<key hex>,... (test): remove placed actors through the game's own kill at that frame
+static void kill_tick(Cpu *c, uint64_t frame) {
+    const char *e = getenv("LARECOMP_ACH_KILL");
+    if (!e) return;
+    for (const char *p = e; p && *p;) {
+        unsigned long at = strtoul(p, (char **)&p, 10);
+        uint64_t key = *p == ':' ? strtoull(p + 1, (char **)&p, 16) : 0;
+        if (frame == at && key) {
+            uint64_t map = LD64(GA(ACTOR_REGISTRY));
+            int n = 0;
+            for (uint64_t node = map ? LD64(map + 0x10) : 0; node && n < 8192; node = LD64(node), n++) {
+                if (LD64(node + 0x10) != key) continue;
+                uint64_t saved[31], sp = c->sp;
+                memcpy(saved, c->x, sizeof saved);
+                c->x[0] = LD64(node + 0x18);
+                guest_call(c, GA(ACTOR_KILL));
+                memcpy(c->x, saved, sizeof saved);
+                c->sp = sp;
+                LOG("[ach-probe] f%llu key %llx killed\n", (unsigned long long)frame, (unsigned long long)key);
+                break;
+            }
+        }
+        while (*p == ',') p++;
+    }
+}
+
+// ---- the watched enemies
+typedef struct {
+    bool present;
+    uint8_t state;  // its state machine's state, 0xff none
+} Seen;
+// One walk of the registry: which of keys[] are placed now, and their states
+static void watch(const uint64_t *keys, int n, Seen *now) {
+    for (int i = 0; i < n; i++) now[i] = (Seen){false, 0xff};
+    uint64_t map = LD64(GA(ACTOR_REGISTRY));
+    int count = 0;
+    for (uint64_t node = map ? LD64(map + 0x10) : 0; node && count < 8192; node = LD64(node), count++) {
+        uint64_t key = LD64(node + 0x10), a = LD64(node + 0x18);
+        for (int i = 0; i < n; i++) {
+            if (keys[i] != key || !heap_ptr(a, 0x400)) continue;
+            uint64_t sm = state_machine(a);
+            now[i] = (Seen){true, sm ? LD8(a + sm + 0xd) : 0xff};
+        }
+    }
+}
+// Defeated this frame: there last frame, awake, gone now
+static bool defeated(const Seen *was, const Seen *now) { return was->present && was->state != 13 && !now->present; }
+
+static int cell_row(const char *cell) { return (cell[0] - '0') * 10 + cell[1] - '0'; }
+static bool cell_near(const char *a, const char *b) {  // the same room or a neighbour (diagonals too)
+    return a[0] && b[0] && abs(cell_row(a) - cell_row(b)) <= 1 && abs(a[2] - b[2]) <= 1;
+}
+
+extern uint64_t renderer_present_count(void);
+static bool g_log;  // LARECOMP_ACH_LIVE_LOG
+static bool g_beetles_in, g_swamp_in;  // (Link in the room / area since the last frame)
+static uint64_t g_held_at[4];  // the last frame A, B, X, Y were held
+
+// Beetles Are the Bomb: the two Hardhat Beetles in Tail Cave 08C, left of the entrance, defeated within a quarter of a
+// second of each other (RA: "simultaneously") while Link is in the room
+static const uint64_t kBeetles[2] = {0x1f0315005cff5da9ULL, 0x1f0316005cff5da9ULL};
+static void beetles_tick(const char *lv, uint64_t frame) {
+    static Seen was[2];
+    static uint64_t gone_at[2];
+    static bool done;
+    bool here = !strcmp(lv, "Lv01TailCave") && !strcmp(g_cell, "08C");
+    if (!here) { g_beetles_in = false; return; }
+    Seen now[2];
+    watch(kBeetles, 2, now);
+    if (!g_beetles_in) g_beetles_in = true, done = false, gone_at[0] = gone_at[1] = 0;
+    else
+        for (int i = 0; i < 2; i++)
+            if (defeated(&was[i], &now[i])) {
+                gone_at[i] = frame;
+                if (g_log) LOG("[achievements] live: f%llu Hardhat Beetle %d defeated\n", (unsigned long long)frame, i);
+            }
+    memcpy(was, now, sizeof was);
+    if (!done && gone_at[0] && gone_at[1] && llabs((long long)gone_at[0] - (long long)gone_at[1]) <= 15) {
+        done = true;
+        raise_event(ACH_EV_BEETLES, "both Hardhat Beetles at once");
+    }
+}
+
+// Where the Swamp Flowers Grow: Bow-Wow eats all 9 Goponga Flowers (the 7 small, 2 large of Goponga Swamp) during one
+// visit to the swamp's rooms, with no health lost and A, B, X and Y never pressed (RA: "without pressing A or B", the
+// original's every attack); leave the swamp to retry
+static const struct { uint64_t key; const char *cell; } kFlowers[9] = {
+    {0x6202e2005cd3fc25ULL, "03C"}, {0x6202e3005cd3fc25ULL, "03C"}, {0x6202fd005cd3fc25ULL, "03D"},
+    {0x6a0016005d0c5fb9ULL, "03E"}, {0x6a002b005d0c5fb9ULL, "03E"}, {0x6a0025005d0c5fb9ULL, "03E"},
+    {0x6a0013005d0c5fb9ULL, "03E"}, {0x8d00c6005b83cc13ULL, "04D"}, {0x8d00b1005b83cc13ULL, "04D"},
+};
+static const char *const kSwamp[] = {"03C", "03D", "03E", "04C", "04D"};
+static void swamp_tick(const char *lv, uint64_t frame, int hp, int hp_was) {
+    static Seen was[9];
+    static bool clean, done;
+    static uint16_t eaten;
+    bool here = false;
+    for (size_t i = 0; i < sizeof kSwamp / sizeof *kSwamp; i++) here |= !strcmp(lv, "Field") && !strcmp(g_cell, kSwamp[i]);
+    if (!here) { g_swamp_in = false; return; }
+    uint64_t keys[9];
+    for (int i = 0; i < 9; i++) keys[i] = kFlowers[i].key;
+    Seen now[9];
+    watch(keys, 9, now);
+    if (!g_swamp_in) {
+        g_swamp_in = true, clean = true, done = false, eaten = 0;
+        if (g_log) LOG("[achievements] live: f%llu swamp attempt starts\n", (unsigned long long)frame);
+    } else {
+        for (int i = 0; i < 9; i++)
+            if (defeated(&was[i], &now[i]) && cell_near(g_cell, kFlowers[i].cell)) {
+                eaten |= 1u << i;
+                if (g_log) LOG("[achievements] live: f%llu Goponga Flower %d gone (%d of 9)\n", (unsigned long long)frame, i, __builtin_popcount(eaten));
+            }
+        const char *why = NULL;
+        if (hp < hp_was) why = "hurt";
+        else if (frame - g_held_at[0] < 2 || frame - g_held_at[1] < 2 || frame - g_held_at[2] < 2 || frame - g_held_at[3] < 2) why = "A, B, X or Y pressed";
+        else if (LD8(GA(LIVE_SAVE) + 0x555d) != 1) why = "Bow-Wow not along";
+        if (why && clean && g_log) LOG("[achievements] live: f%llu swamp attempt spoiled (%s)\n", (unsigned long long)frame, why);
+        if (why) clean = false;
+    }
+    memcpy(was, now, sizeof was);
+    if (!done && clean && eaten == 0x1ff) {
+        done = true;
+        raise_event(ACH_EV_SWAMP, "every Goponga Flower eaten");
+    }
+}
+
+// Am I Not Supposed to Use These?: Master Stalfos's first fight (Catfish's Maw 05F; its win sets flag 882) won with a
+// Bomb Arrow fired in the room shortly before. A Bomb Arrow is an arrow (actor type 0xfa) made while both item buttons
+// are pressed with the Bow and Bombs on them: the game makes no bomb actor for it (LARECOMP_LOG_SPAWN)
+static uint64_t g_bomb_arrow_at;
+void ach_events_spawn(uint32_t type) {
+    if (type != 0xfa || strcmp(level_name(), "Lv05CatfishsMaw") || strcmp(g_cell, "05F")) return;
+    const uint8_t *save = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+    uint8_t x = save[0x5562], y = save[0x5563];  // (item bits: Bow 3, Bombs 2)
+    uint64_t f = renderer_present_count();
+    if (((x == 3 && y == 2) || (x == 2 && y == 3)) && f - g_held_at[2] < 12 && f - g_held_at[3] < 12) {
+        g_bomb_arrow_at = f;
+        if (g_log) LOG("[achievements] live: f%llu Bomb Arrow at Master Stalfos\n", (unsigned long long)f);
+    }
+}
+static void bomb_arrows_tick(const char *lv, uint64_t frame, bool first) {
+    static bool was;
+    bool on = LD8(GA(LIVE_SAVE) + 0x5e2e) & 0x04;  // flag 882
+    if (!first && on && !was && !strcmp(lv, "Lv05CatfishsMaw") && !strcmp(g_cell, "05F")) {
+        if (g_bomb_arrow_at && frame - g_bomb_arrow_at <= 600) raise_event(ACH_EV_BOMB_ARROWS, "Master Stalfos beaten with Bomb Arrows");
+        else if (g_log) LOG("[achievements] live: f%llu Master Stalfos beaten, no Bomb Arrow\n", (unsigned long long)frame);
+    }
+    was = on;
+}
+
+static bool g_fresh = true;  // (a load or reset: read everything again before anything counts)
+RT_ON_RESET(ach_events_reset) { g_fresh = true; }
+
+int game_in_play(void);
+uint64_t input_buttons_now(void);
+void ach_events_tick(Cpu *c, uint64_t frame) {
+    update_cell(frame);
+    kill_tick(c, frame);
+    static int probe = -1;
+    if (probe < 0) probe = getenv("LARECOMP_ACH_PROBE") != NULL, g_log = getenv("LARECOMP_ACH_LIVE_LOG") != NULL;
+    if (probe) probe_tick(frame);
+    if (!game_in_play()) { g_fresh = true; return; }
+    uint64_t b = input_buttons_now();
+    for (int i = 0; i < 4; i++)
+        if (b & (1ull << i)) g_held_at[i] = frame;
+    const char *lv = level_name();
+    static int hp_was;
+    int hp = (int16_t)(LD8(GA(LIVE_SAVE) + 0x5544) | LD8(GA(LIVE_SAVE) + 0x5545) << 8);
+    if (g_fresh) hp_was = hp, g_beetles_in = g_swamp_in = false;
+    beetles_tick(lv, frame);
+    swamp_tick(lv, frame, hp, hp_was);
+    bomb_arrows_tick(lv, frame, g_fresh);
+    hp_was = hp, g_fresh = false;
+}

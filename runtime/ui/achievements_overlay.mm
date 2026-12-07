@@ -1,4 +1,5 @@
 #include "../achievements.h"
+#include "../ach_events.h"
 #include "../game_addresses.h"
 #include "../paths.h"
 #include "imgui.h"
@@ -106,6 +107,7 @@ static const char *live_in_area(const char *spec, const char *lv, const char *ro
 extern "C" void achievements_live_tick(uint64_t frame) {
     const auto &rules = achievements::catalog();
     if (live_paused.load() || !game_in_play() || rando_seed_dir()) {
+        ach_events_take();  // (nothing counts in a seed)
         live.level[0] = live.came_from[0] = 0, live.flags_ready = false;
         for (auto &a : live.area) a.in = false;
         return;
@@ -180,6 +182,11 @@ extern "C" void achievements_live_tick(uint64_t frame) {
         live.prev[i] = on | ((save[rule.offset] & rule.mask) ? 2 : 0);
     }
     live.flags_ready = true;
+    if (uint32_t ev = ach_events_take()) {
+        std::lock_guard<std::mutex> lock(live_lock);
+        for (size_t i = 0; i < rules.size(); ++i)
+            if (rules[i].mode == achievements::Rule::Event && (ev >> rules[i].offset & 1)) live_met.push_back(i);
+    }
 }
 
 RT_ON_RESET(achievements_reset) {

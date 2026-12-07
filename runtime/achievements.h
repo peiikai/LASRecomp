@@ -17,8 +17,8 @@ struct Rule {
     uint64_t mask;
     unsigned target;
     // Live: earned during play only (achievements_live_tick), the save shows nothing; Deathless: the flag set with no
-    // death on this file
-    enum Mode { Count, Bits, Equal, Hearts, AtLeast, Dungeons, Live, Deathless } mode;
+    // death on this file; Event: earned when the game-thread watcher raises event `offset` (runtime/ach_events.h)
+    enum Mode { Count, Bits, Equal, Hearts, AtLeast, Dungeons, Live, Deathless, Event } mode;
     Badge badge;
     Section section;
     // Bits only: also met when all of alt_mask is set at alt_offset (for a flag the game clears later)

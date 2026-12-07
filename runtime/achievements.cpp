@@ -1,4 +1,5 @@
 #include "achievements.h"
+#include "ach_events.h"
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -14,7 +15,7 @@ unsigned progress(const Rule &r, const uint8_t *save) {
     if (r.mode == Rule::Hearts)
         return 3 + __builtin_popcountll(read_le(save + 0x5558, 2) & 0x1ff) +
                    __builtin_popcountll(read_le(save + 0x5550, 8) & 0xffffffffULL) / 4;
-    if (r.mode == Rule::Live) return 0;
+    if (r.mode == Rule::Live || r.mode == Rule::Event) return 0;
     if (r.mode == Rule::Deathless)
         return (read_le(save + r.offset, r.bytes) & r.mask) == r.mask && !read_le(save + 0x5384, 2) ? 1 : 0;
     if (r.mode == Rule::Dungeons) {  // dungeons 1-8 (records 0, 2, ... 14) and the Color Dungeon (18) with all of r.mask
@@ -30,7 +31,7 @@ unsigned progress(const Rule &r, const uint8_t *save) {
     return __builtin_popcountll(value);
 }
 static bool satisfied(const Rule &r, const uint8_t *s) {
-    if (r.mode == Rule::Live) return false;
+    if (r.mode == Rule::Live || r.mode == Rule::Event) return false;
     return progress(r, s) >= ((r.mode == Rule::Equal || r.mode == Rule::Bits || r.mode == Rule::Deathless) ? 1 : r.target);
 }
 const std::vector<Rule> &catalog() {
