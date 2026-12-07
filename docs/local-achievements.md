@@ -1,6 +1,6 @@
 # Local achievements (development)
 
-This branch adds 88 local achievements for vanilla Link's Awakening.
+This branch adds 105 local achievements for vanilla Link's Awakening.
 The five-shell unlock and the eight activity rules have been smoke-tested in gameplay on macOS/Metal. No account or network service is involved.
 
 ## Behavior
@@ -36,7 +36,7 @@ and a lock badge keeps the hidden story achievement a surprise.
 
 ## Implemented rules
 
-Stable IDs from LA-001 to LA-106 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
+Stable IDs from LA-001 to LA-123 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
 
 - Heart Pieces: 1, 16 and all 32.
 - Maximum hearts: 10 and 20.
@@ -51,10 +51,25 @@ Stable IDs from LA-001 to LA-106 are in `runtime/achievement_rules.inc`. IDs tha
 - Koholint Cartographer (LA-094): every one of the island map's 23 regions visited (the map's own region flags).
 - Teleport Guru (LA-095): all 4 warp pedestals activated. The save keeps one bit per warp point at 0x5578, in
   `WarpPoint.gsheet` order: 0-3 are the pedestals, 4-9 the spots Manbo's Mambo and the rock-covered holes add.
+- Dungeon Cartographers (LA-107 to LA-115): every room of each dungeon entered (the Wind Fish's Egg has none).
+  Each dungeon record keeps a room bitmap at +8 (see [save-format.md](save-format.md)); the room list is the
+  dungeon's level files, which match `UiDungeonArea.gsheet`. A side-view room marks every cell it covers, except
+  the ones named with L/U (Angler's Tunnel 04AL/04AU, Eagle's Tower 05HL), which mark cell 01A, so those two
+  rules count bit 0 in their place.
+- Challenges (LA-116 to LA-119, Missable): the Grim Creeper without damage; both Dream Shrine chests in one visit
+  without damage (Inception); Bow-Wow rescued from the Moblin hideout without damage and without Roc's Feather or the
+  Shield on X or Y; the Angler's Tunnel Nightmare Key without the Flippers.
+- Area challenges (LA-120 to LA-123, Missable): the Angler Key without damage in Yarna Desert, the Face Key without
+  damage in the Ancient Ruins, the Slime Key without damage after coming out of the cave behind Richard's villa, and the
+  last Golden Leaf without damage since entering the Kanalet Castle grounds. Leaving the area and coming back retries.
+  The areas' overworld rooms are the game's own map regions, found by placing Link in each room in a test copy.
 - Missable (LA-096 to LA-106): each dungeon boss and the Evil Orb beaten without taking damage, all Shadow
   Nightmare forms without damage, and waking the Wind Fish without dying once.
 
-The no-damage boss rules are earned live, not from the save. Every frame the game thread notes the room Link is in
+The no-damage boss rules and the challenges are earned live, not from the save. A rule's attempt starts when Link
+enters a room, or its area for the whole-area rules (Inception, the Bow-Wow rescue, Swimming Not Required and the area
+challenges). From then on
+lost health and every item put on X or Y are noted. Every frame the game thread notes the room Link is in
 (a 15 x 12 cell of his level, the rooms' own grid) and his health. When a boss's defeat flag (the first switch of
 its level actor, the one that opens the boss door; the second is the intro's DemoClear flag) turns on in that
 boss's level while Link has not lost health since he entered his room, the rule is earned. Leaving the room, a
@@ -71,7 +86,7 @@ counts while held. Dungeon room visits are not in the save, so the per-dungeon m
 tracker and come later.
 
 Open **Achievements** from the ReAwakening menu to see the total unlocked. Tabs at the top (Recent, then the categories
-Story, Collection, Challenge and Misc; L / R or Q / E switch them) pick what is listed. Recent lists every earned
+Story, Collection, Challenge, Misc and Missable; L / R or Q / E switch them) pick what is listed. Recent lists every earned
 achievement, newest first. Each rule's category follows its badge in its row. Each
 achievement is a card the controller cursor can move through.
 When a vanilla save is loaded, collection goals show current progress in that save. The final story achievement

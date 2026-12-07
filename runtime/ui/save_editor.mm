@@ -488,16 +488,23 @@ extern "C" void save_editor_frame(uint64_t frame) {
         hud_hearts_refresh();
         LOG("[save] test: maxed out\n");
     }
-    static long poke_done;  // LARECOMP_POKE_SAVE=off=val,...: write live-save bytes (hex offsets) once after load
-    if (!poke_done && loaded() && ENV("LARECOMP_POKE_SAVE") && frame > 2600) {
-        poke_done = 1;
-        for (const char *p = ENV("LARECOMP_POKE_SAVE"); *p;) {
+    static uint64_t poke_done;  // LARECOMP_POKE_SAVE=off=val[@frame],...: write live-save bytes (hex offsets) once,
+                                // after that frame (default LARECOMP_POKE_SAVE_AT, else 2600)
+    static long poke_at = ENV("LARECOMP_POKE_SAVE_AT") ? atol(ENV("LARECOMP_POKE_SAVE_AT")) : 2600;
+    if (loaded() && ENV("LARECOMP_POKE_SAVE")) {
+        int n = 0;
+        for (const char *p = ENV("LARECOMP_POKE_SAVE"); *p && n < 64; ++n) {
             unsigned off = 0, val = 0;
-            if (sscanf(p, "%x=%x", &off, &val) == 2 && off < 0x5EE0) *(uint8_t *)(uintptr_t)(GA(LIVE_SAVE) + off) = (uint8_t)val;
-            while (*p && *p != ',') p++;
-            if (*p) p++;
+            long at = poke_at;
+            const char *comma = strchr(p, ','), *amp = strchr(p, '@');
+            if (amp && (!comma || amp < comma)) at = atol(amp + 1);
+            if (!(poke_done >> n & 1) && (long)frame > at && sscanf(p, "%x=%x", &off, &val) == 2 && off < 0x5EE0) {
+                *(uint8_t *)(uintptr_t)(GA(LIVE_SAVE) + off) = (uint8_t)val;
+                poke_done |= 1ull << n;
+                LOG("[save] poked %x=%x at frame %llu\n", off, val, (unsigned long long)frame);
+            }
+            p = comma ? comma + 1 : p + strlen(p);
         }
-        LOG("[save] poked %s\n", ENV("LARECOMP_POKE_SAVE"));
     }
     if (loaded()) {  // LARECOMP_LOG_FLAGS: log event-flag bit changes; LARECOMP_SET_FLAGS=i,j,..: force those bits on
                      // (i@F: from frame F on)

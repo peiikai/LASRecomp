@@ -178,6 +178,7 @@ Dungeon n uses record 2(n-1) (Tail Cave 0, Bottle Grotto 2, ...). The Color Dung
 |---|---|---|
 | +0 | u8 | small keys |
 | +1 | u8 bits | bit 0 Compass, 1 Dungeon Map, 2 Stone Beak, 3 Nightmare Key |
+| +8 | u64 bits | rooms entered: byte = room number - 1 (01-08), bit = room letter (A-H), so Lv01TailCave_08D is byte 7 bit 3. Set live as Link enters a room; side-view rooms mark every cell they cover (Angler's Tunnel 04AL/04AU and Eagle's Tower 05HL mark 01A). [V] |
 
 ## Event flags (0x5DC0, 256 bytes) [V]
 

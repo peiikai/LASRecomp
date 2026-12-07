@@ -149,6 +149,8 @@ Comma-separated entries, each starting with a frame:
 | `LARECOMP_PLACE_Y` | number | With `LARECOMP_PLACE`: also set the height. |
 | `LARECOMP_DOORJUMP_TEST` | `frame:cell:side[:centre[:floor]]` | Put Link inside a dungeon doorway to test a door jump; 300 frames later log which cell he is in. See `tools/doorjump_test.sh`. |
 | `LARECOMP_GIVE_ITEM` | `frame:id:count:index[:equip],...` | Give items through the game's own add-item function at that frame. |
+| `LARECOMP_POKE_SAVE` | `off=val[@frame],...` (hex offset and value) | Write live-save bytes once each, after that frame (default 2600). |
+| `LARECOMP_POKE_SAVE_AT` | frame | With `LARECOMP_POKE_SAVE`: the default frame instead of 2600. |
 | `LARECOMP_SET_FLAGS` | `i,j,...` or `i@frame` | Force those event flags (0-2047) on in the loaded save, optionally from a frame on. |
 | `LARECOMP_CHEATS` | any of `hearts,ammo,rupees` | Turn those cheats on for this run (not saved). |
 | `LARECOMP_RANDO_SEED` | seed folder name | Play this randomizer seed (`rando/<name>/`) instead of the one in the settings. Saves go to the seed's own folder unless `LARECOMP_SAVE_DIR` is set. |
@@ -253,7 +255,7 @@ All of these write to the log (`lasrecomp.log` in the data folder, or the run's 
 | `LARECOMP_LOG_LEVELREQ` | 1 | Log each level change request (level and spawn point). |
 | `LARECOMP_LOG_LINK` | frames | Log Link's position every N frames. |
 | `LARECOMP_LOG_FLAGS` | 1 | Log event flag changes in the loaded save. |
-| `LARECOMP_ACH_LIVE_LOG` | 1 | Log the live achievement tracker: each room Link enters (level, cell, health), each hit, and the file's death count. |
+| `LARECOMP_ACH_LIVE_LOG` | 1 | Log the live achievement tracker: each room Link enters (level, cell, health), each hit, the file's death count, and why a rule whose flag came on was not earned. |
 | `LARECOMP_LOG_INTERVAL` | 1 | Log each change of the game's present interval (its 60 / 30 fps mode). |
 | `LARECOMP_LOG_DYNRES` | 1 | Log every dynamic resolution decision, not only the steps. |
 | `LARECOMP_LOG_WEATHER` | 1 | Log the weather cycle's clock stopping and going on. |
