@@ -18,7 +18,7 @@ enum {
     ACH_EV_KIKI_BOWWOW,   // Bow-Wow chases off Kiki
     ACH_EV_RICHARD_BOWWOW,  // Richard won't have Bow-Wow in his house
     ACH_EV_DUST,          // Magic Powder on the Ghost's grave
-    ACH_EV_METAL_DOGE,    // Bow-Wow digs up a treasure
+    ACH_EV_METAL_DOGE,    // a treasure dug up after Bow-Wow barks at it
     ACH_EV_MARIN_CRANE,   // Marin plays the Trendy Game
     ACH_EV_SHOP_CLOSED,   // the Trendy Game owner closes for the day
     ACH_EV_HIPPO,         // all the hippo's lines in one visit

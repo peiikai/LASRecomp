@@ -387,7 +387,6 @@ static const char *const kSkull[] = {"TalkingDesertScull"};
 static const char *const kKiki[] = {"KiKiVSBowwow"};
 static const char *const kRichard[] = {"RichardHateBowwow1", "RichardHateBowwow2"};
 static const char *const kGrave[] = {"GhostGrave"};  // (GhostsGrave.bfevfl: only its powder entry shows it)
-static const char *const kDig[] = {"BowwowDigHole"};
 static const char *const kMarinCrane[] = {"WantPlayGameMarin2"};  // (Link lets her play: GameShopOwner.bfevfl)
 static const char *const kClosed[] = {"CloseGameShop"};
 static const char *const kHippo[] = {"Hippo", "AngryHippo1", "AngryHippo2"};
@@ -404,7 +403,6 @@ static MsgSet kMsgSets[] = {
     {ACH_EV_KIKI_BOWWOW, MSG_ANY, "Kiki chased off by Bow-Wow", kKiki, NULL, 1, 1},
     {ACH_EV_RICHARD_BOWWOW, MSG_ANY, "Richard and Bow-Wow", kRichard, NULL, 2, 1},
     {ACH_EV_DUST, MSG_ANY, "powder on the Ghost's grave", kGrave, NULL, 1, 1},
-    {ACH_EV_METAL_DOGE, MSG_ANY, "Bow-Wow digs up a treasure", kDig, NULL, 1, 1},
     {ACH_EV_MARIN_CRANE, MSG_ANY, "Marin plays the Trendy Game", kMarinCrane, NULL, 1, 1},
     {ACH_EV_SHOP_CLOSED, MSG_ANY, "the Trendy Game closes", kClosed, NULL, 1, 1},
     {ACH_EV_HIPPO, MSG_VISIT, "the hippo's lines", kHippo, kHippoG, 3, 3},
@@ -413,6 +411,32 @@ static MsgSet kMsgSets[] = {
     {ACH_EV_BEACH_DATE, MSG_SESSION, "Marin's note, the beach and the cliff", kBeach, kBeachG, 3, 3},
 };
 
+// The Goodest of Metal Doges: Bow-Wow's bark ("BowwowDigHole") only points at a buried treasure, so it arms the
+// achievement; it unlocks once a Secret Seashell or Heart Piece is dug up in that level with Bow-Wow still along
+static uint64_t g_dig_at;
+static char g_dig_level[32];
+static uint64_t g_dig_have;
+static uint64_t dig_items(const uint8_t *s) {
+    uint64_t shells = 0, pieces = 0;
+    memcpy(&shells, s + 0x5548, 8);
+    memcpy(&pieces, s + 0x5550, 8);
+    return (uint64_t)__builtin_popcountll(shells) << 32 | (uint64_t)__builtin_popcountll(pieces);
+}
+static void dig_tick(const char *lv, uint64_t frame) {
+    if (!g_dig_at) return;
+    const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+    uint64_t have = dig_items(s);
+    if (strcmp(lv, g_dig_level) || s[0x555d] != 1 || frame - g_dig_at > 60 * 60 * 5) {
+        g_dig_at = 0;  // (left, lost Bow-Wow, or five minutes went by)
+        return;
+    }
+    if ((have >> 32) > (g_dig_have >> 32) || (have & 0xffffffff) > (g_dig_have & 0xffffffff)) {
+        g_dig_at = 0;
+        raise_event(ACH_EV_METAL_DOGE, "a treasure Bow-Wow sniffed out");
+    }
+    g_dig_have = have;
+}
+
 // A message looked up by its label as its window opens (hooks.c MSG_LABEL_SITE): "TalkingTree" for Npc:TalkingTree
 void ach_events_message(uint64_t label, uint64_t len) {
     if (!label || len == 0 || len > 63) return;
@@ -420,6 +444,12 @@ void ach_events_message(uint64_t label, uint64_t len) {
     memcpy(lb, (const void *)(uintptr_t)label, len);
     lb[len] = 0;
     if (g_log) LOG("[achievements] live: f%llu message %s in %s %s\n", (unsigned long long)renderer_present_count(), lb, level_name(), g_cell);
+    if (!strcmp(lb, "BowwowDigHole") && LD8(GA(LIVE_SAVE) + 0x555d) == 1) {
+        g_dig_at = renderer_present_count() ? renderer_present_count() : 1;
+        strlcpy(g_dig_level, level_name(), sizeof g_dig_level);
+        g_dig_have = dig_items((const uint8_t *)(uintptr_t)GA(LIVE_SAVE));
+        if (g_log) LOG("[achievements] live: Bow-Wow found a buried treasure\n");
+    }
     for (size_t i = 0; i < sizeof kMsgSets / sizeof *kMsgSets; i++) {
         MsgSet *m = &kMsgSets[i];
         for (int k = 0; k < m->n; k++) {
@@ -476,7 +506,7 @@ void ach_events_tick(Cpu *c, uint64_t frame) {
     int hp = (int16_t)(LD8(GA(LIVE_SAVE) + 0x5544) | LD8(GA(LIVE_SAVE) + 0x5545) << 8);
     if (g_fresh) {
         hp_was = hp, g_beetles_in = g_swamp_in = g_ghini.in = g_pols.in = false;
-        g_fairies = 0, g_owls = 0, g_ghost_house = g_ghost_grave = false, g_ocarina_at = 0;
+        g_fairies = 0, g_owls = 0, g_ghost_house = g_ghost_grave = false, g_ocarina_at = 0, g_dig_at = 0;
         for (size_t i = 0; i < sizeof kMsgSets / sizeof *kMsgSets; i++) kMsgSets[i].got = 0;
     }
     {  // (the Ocarina's button: X or Y, whichever holds item bit 12)
@@ -490,5 +520,6 @@ void ach_events_tick(Cpu *c, uint64_t frame) {
     pols_tick(lv, frame);
     session_tick(lv, frame, hp, hp_was);
     level_tick(lv, frame, g_fresh);
+    dig_tick(lv, frame);
     hp_was = hp, g_fresh = false;
 }
