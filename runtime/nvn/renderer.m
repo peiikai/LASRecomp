@@ -1281,14 +1281,52 @@ static int cbuf_base = 3, tex_base = 8;
 
 static id<MTLBuffer> ring;
 static uint64_t ring_off;
-#define RING_SIZE (64u << 20)
+// ~16 frames of uniforms at ~1 MB a frame. A wrap reuses a finished ring (ring_next), so a bigger ring would only hold
+// more memory: with 64 MB, the current ring and the kept ones held ~66 MB more graphics memory on an iPhone 13 mini.
+#define RING_SIZE (16u << 20)
+
+// Retired rings, oldest first, each with the last command buffer that can read it: the one being recorded when it was
+// retired (every ring user encodes into cmdbuf, the in-between replays too), else the last committed one (the queue
+// runs them in order). A wrap takes a kept ring whose command buffer has completed and that the frame's tape doesn't
+// bind (an in-between replays those bindings later), instead of a fresh buffer: a new 64 MB on every wrap was 6-28
+// wraps per 10 s on the overworld on an iPhone 13 mini, 40-180 MB/s of new zero-filled memory.
+#define RING_KEEP 3
+static id<MTLBuffer> ring_kept[RING_KEEP];
+static id<MTLCommandBuffer> ring_kept_cb[RING_KEEP];
+static int ring_kept_n;
+
+static id<MTLBuffer> ring_next(uint64_t size) {
+    id<MTLBuffer> got = nil;
+    for (int i = 0; i < ring_kept_n && size <= RING_SIZE; i++) {
+        if (ring_kept_cb[i] && ring_kept_cb[i].status < MTLCommandBufferStatusCompleted) continue;
+        if (tape_objs && [tape_objs indexOfObjectIdenticalTo:ring_kept[i]] != NSNotFound) continue;
+        got = ring_kept[i];
+        for (int k = i; k + 1 < ring_kept_n; k++) ring_kept[k] = ring_kept[k + 1], ring_kept_cb[k] = ring_kept_cb[k + 1];
+        ring_kept_n--, ring_kept[ring_kept_n] = nil, ring_kept_cb[ring_kept_n] = nil;
+        break;
+    }
+    if (ring.length == RING_SIZE) {  // (an oversized ring is dropped, as before)
+        id<MTLCommandBuffer> last = cmdbuf;
+        if (!last) {
+            pthread_mutex_lock(&cb_lock);
+            last = last_cb;
+            pthread_mutex_unlock(&cb_lock);
+        }
+        if (ring_kept_n == RING_KEEP) {  // (the oldest goes)
+            for (int k = 0; k + 1 < RING_KEEP; k++) ring_kept[k] = ring_kept[k + 1], ring_kept_cb[k] = ring_kept_cb[k + 1];
+            ring_kept_n--;
+        }
+        ring_kept[ring_kept_n] = ring, ring_kept_cb[ring_kept_n++] = last;
+    }
+    return got ? got : [dev newBufferWithLength:(size > RING_SIZE ? size : RING_SIZE) options:MTLResourceStorageModeShared];
+}
 
 static uint64_t ring_alloc(const void *data, uint64_t size) {
     if (!ring) ring = [dev newBufferWithLength:RING_SIZE options:MTLResourceStorageModeShared];
     uint64_t aligned = (ring_off + 255) & ~255ull;
     if (aligned + size > RING_SIZE) {
-        // Start a fresh ring; command buffers in flight keep the old one alive until they complete.
-        ring = [dev newBufferWithLength:(size > RING_SIZE ? size : RING_SIZE) options:MTLResourceStorageModeShared];
+        // Start on a finished ring, or a fresh one; command buffers in flight keep the old one alive until they complete.
+        ring = ring_next(size);
         aligned = 0;
     }
     memcpy((uint8_t *)ring.contents + aligned, data, size);
