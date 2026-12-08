@@ -114,7 +114,7 @@
     {"LA-139", "Dust to Dust", "Sprinkle Magic Powder on the Ghost's grave", ACH_EV_DUST, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
     {"LA-140", "The Goodest of Metal Doges", "Dig up a treasure Bow-Wow sniffs out", ACH_EV_METAL_DOGE, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
     {"LA-141", "Date Night - This Girl's a Pro!", "Watch Marin play the Trendy Game", ACH_EV_MARIN_CRANE, 0, 0, 1, Rule::Event, Badge::Prize, Section::Missable},
-    {"LA-142", "Closing Shop For the Day", "Win everything in the Trendy Game and ask for more", ACH_EV_SHOP_CLOSED, 0, 0, 1, Rule::Event, Badge::Prize, Section::Misc},
+    {"LA-142", "Closing Shop For the Day", "Clear every prize off the Trendy Game table in one visit, then ask for more", ACH_EV_SHOP_CLOSED, 0, 0, 1, Rule::Event, Badge::Prize, Section::Misc},
     {"LA-143", "That Hippo Yelled At Me", "Hear everything the hippo in Animal Village says without leaving the house", ACH_EV_HIPPO, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
     {"LA-144", "Date Night - Gotta Be Strong For Your Woman", "Leave a dungeon with Marin waiting outside", ACH_EV_MARIN_WORRY, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     {"LA-145", "Date Night - Women Love Bad Boys", "Break a pot with Marin along", ACH_EV_BAD_BOYS, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
