@@ -68,6 +68,9 @@ int rt_actor_event(Cpu *c) {
     static int off = -1;
     if (off < 0) off = getenv("LARECOMP_QUICK_PICKUPS") && !atoi(getenv("LARECOMP_QUICK_PICKUPS"));
     uint64_t actor = LD64(c->x[20] + 0x58);
+    extern void ach_events_actor_event(uint64_t actor, const char *event, size_t len);  // (achievements: ach_events.c)
+    if (actor && LD64(c->x[29] - 0x40) && LD64(c->x[29] - 0x38) <= 47)
+        ach_events_actor_event(actor, (const char *)(uintptr_t)LD64(c->x[29] - 0x40), (size_t)LD64(c->x[29] - 0x38));
     if (!actor || LD64(actor) != GA(SINKING_SWORD_VTABLE)) return 0;
     extern bool shell_spot_hung_actor(uint64_t actor);  // (Applesanity: an item hanging in its tree - shell_spots.c)
     if (shell_spot_hung_actor(actor)) {

@@ -75,7 +75,7 @@ static void probe_tick(uint64_t frame) {
         uint64_t key = LD64(node + 0x10), a = LD64(node + 0x18);
         if (!heap_ptr(a, 0x400)) continue;
         const char *nm = (const char *)(uintptr_t)(a + 0x18);
-        if (memcmp(nm, "Enemy", 5) && memcmp(nm, "NpcBowWow", 9)) continue;
+        if (memcmp(nm, "Enemy", 5) && memcmp(nm, "Npc", 3)) continue;
         int i = 0;
         while (i < n && keys[i] != key) i++;
         int h = memcmp(nm, "Enemy", 5) ? -1 : enemy_hp(a);
@@ -255,6 +255,235 @@ static void bomb_arrows_tick(const char *lv, uint64_t frame, bool first) {
     was = on;
 }
 
+// A set of placed enemies all defeated during one visit to their rooms (an attempt starts when Link comes into the
+// rooms, leaving them starts over); near: Link within a room of each enemy's own (rooms further away unload theirs)
+typedef struct {
+    const char *level;
+    const char *const *cells;
+    int ncells;
+    const uint64_t *keys;
+    const char *const *key_cells;  // each enemy's room
+    int nkeys;
+    bool in;
+    Seen was[16];
+    uint32_t down;
+} KillSet;
+static bool killset_in(const KillSet *k, const char *lv) {
+    if (strcmp(lv, k->level)) return false;
+    for (int i = 0; i < k->ncells; i++)
+        if (!strcmp(g_cell, k->cells[i])) return true;
+    return false;
+}
+// Returns the enemies defeated this frame (bits), -1 when Link just came in (a new attempt)
+static int killset_tick(KillSet *k, const char *lv) {
+    if (!killset_in(k, lv)) { k->in = false; return 0; }
+    Seen now[16];
+    watch(k->keys, k->nkeys, now);
+    int got = 0;
+    if (!k->in) k->in = true, k->down = 0, got = -1;
+    else
+        for (int i = 0; i < k->nkeys; i++)
+            if (defeated(&k->was[i], &now[i]) && cell_near(g_cell, k->key_cells[i])) got |= 1 << i;
+    memcpy(k->was, now, sizeof now[0] * k->nkeys);
+    if (got > 0) k->down |= (uint32_t)got;
+    return got;
+}
+
+// The Giant Ghini and Friends: the four Ghini of the graveyard's top-right rooms in one visit
+static const char *const kGraveyard[] = {"07G", "07H", "08G", "08H"};
+static const uint64_t kGhini[] = {0x8d0034005b7e91edULL, 0x8d0093005b8370ccULL, 0x620148005ce2406bULL, 0x8d0048005b837056ULL};
+static KillSet g_ghini = {"Field", kGraveyard, 4, kGhini, kGraveyard, 4};
+static void ghini_tick(const char *lv, uint64_t frame) {
+    int got = killset_tick(&g_ghini, lv);
+    if (got > 0 && g_log) LOG("[achievements] live: f%llu Ghini down (%d of 4)\n", (unsigned long long)frame, __builtin_popcount(g_ghini.down));
+    if (got > 0 && g_ghini.down == 0xf) raise_event(ACH_EV_GHINI, "the graveyard's four Ghini");
+}
+
+// Ballad of the Pol's Voice: the three Pol's Voices of Face Shrine 04H defeated by the Ocarina: each one goes within
+// ten seconds of a press of the button the Ocarina is on (item bit 12; the song takes a few seconds)
+static const char *const kPolsRoom[] = {"04H", "04H", "04H"};
+static const uint64_t kPols[] = {0x4a0090005cf11d4dULL, 0x4a0082005cf11d4dULL, 0x4a008f005cf11d4dULL};
+static KillSet g_pols = {"Lv06FaceShrine", kPolsRoom, 1, kPols, kPolsRoom, 3};
+static uint64_t g_ocarina_at;  // the last frame the Ocarina's button was pressed
+static void pols_tick(const char *lv, uint64_t frame) {
+    static bool clean;
+    int got = killset_tick(&g_pols, lv);
+    if (got < 0) clean = true;
+    if (got <= 0) return;
+    bool song = g_ocarina_at && frame - g_ocarina_at <= 600;
+    if (!song) clean = false;
+    if (g_log) LOG("[achievements] live: f%llu Pol's Voice down (%d of 3)%s\n", (unsigned long long)frame, __builtin_popcount(g_pols.down), song ? " by the Ocarina" : ", no Ocarina");
+    if (clean && g_pols.down == 0x7) raise_event(ACH_EV_POLS_VOICE, "Pol's Voices by the Ocarina");
+}
+
+// Session challenges: since the save was loaded (the title screen, a load or a reset starts over)
+static uint16_t g_owls;  // owl statues read (kOwls)
+static uint8_t g_fairies;  // Great Fairies healed at: FairyFountain01, 02, 03, the Field's (06D)
+static bool g_ghost_house, g_ghost_grave;
+static int16_t max_health(void) {  // (quarter hearts: 3 hearts, the containers and every 4 pieces; the Hearts rule's count)
+    const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+    uint16_t c = (uint16_t)(s[0x5558] | s[0x5559] << 8) & 0x1ff;
+    uint32_t p = (uint32_t)(s[0x5550] | s[0x5551] << 8 | s[0x5552] << 16 | (uint32_t)s[0x5553] << 24);
+    return (int16_t)(4 * (3 + __builtin_popcount(c) + __builtin_popcount(p) / 4));
+}
+static void session_tick(const char *lv, uint64_t frame, int hp, int hp_was) {
+    // The Great Fairies of Koholint Island: healed to full by all four in one session
+    int f = -1;
+    if (!strncmp(lv, "FairyFountain0", 14) && lv[14] >= '1' && lv[14] <= '3' && !lv[15]) f = lv[14] - '1';
+    else if (!strcmp(lv, "Field") && !strcmp(g_cell, "06D")) f = 3;
+    if (f >= 0 && hp > hp_was && hp >= max_health() && !(g_fairies & 1 << f)) {
+        g_fairies |= 1 << f;
+        if (g_log) LOG("[achievements] live: f%llu healed by Great Fairy %d (%d of 4)\n", (unsigned long long)frame, f, __builtin_popcount(g_fairies));
+        if (g_fairies == 0xf) raise_event(ACH_EV_FAIRIES, "healed by all four Great Fairies");
+    }
+    // A Ghostly Escort: the Ghost along (companion 3) both at his house and at his grave (Field 07E) in one session
+    uint8_t comp = LD8(GA(LIVE_SAVE) + 0x555d);
+    if (comp == 3) {
+        bool house = !strcmp(lv, "GhostHouse"), grave = !strcmp(lv, "Field") && !strcmp(g_cell, "07E");
+        if ((house && !g_ghost_house) || (grave && !g_ghost_grave)) {
+            g_ghost_house |= house, g_ghost_grave |= grave;
+            if (g_log) LOG("[achievements] live: f%llu the Ghost along at his %s\n", (unsigned long long)frame, house ? "house" : "grave");
+            if (g_ghost_house && g_ghost_grave) raise_event(ACH_EV_GHOST_ESCORT, "the Ghost at his house and grave");
+        }
+    }
+}
+
+// Date Night - All Is Not Well: into Mabe's well (TownWell, the hole in Field 11A) with Marin along (companion 2)
+// Money over Troubled Water: 100 Rupees during one raft ride - from leaving the ticket hut (RapidsRideTicket) until
+// the next level
+static void level_tick(const char *lv, uint64_t frame, bool first) {
+    static char prev[32];
+    static bool riding;
+    static uint32_t rupees_at;
+    const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+    uint32_t rupees = (uint32_t)(s[0x5540] | s[0x5541] << 8 | s[0x5542] << 16 | (uint32_t)s[0x5543] << 24);
+    if (!first && strcmp(prev, lv)) {
+        if (!strcmp(lv, "TownWell") && s[0x555d] == 2) raise_event(ACH_EV_WELL_MARIN, "into the well with Marin");
+        riding = !strcmp(prev, "RapidsRideTicket") && !strcmp(lv, "Field");
+        rupees_at = rupees;
+        if (riding && g_log) LOG("[achievements] live: f%llu raft ride starts (%u Rupees)\n", (unsigned long long)frame, rupees);
+    }
+    if (riding && rupees >= rupees_at + 100) {
+        riding = false;
+        raise_event(ACH_EV_RAFT_RUPEES, "100 Rupees on one raft ride");
+    }
+    strlcpy(prev, lv, sizeof prev);
+}
+
+// Dialogue achievements, by the labels of the messages shown (msbt labels, as the event flows name them after the
+// file's "Name:"): any one of a set; all of a set's groups in one session; or all in one visit to the level
+enum { MSG_ANY, MSG_SESSION, MSG_VISIT };
+typedef struct {
+    int ev, scope;
+    const char *what;
+    const char *const *labels;  // ("Lv4MarinBeach*": any label starting so)
+    const uint8_t *group;       // each label's group (MSG_SESSION / MSG_VISIT; all groups needed)
+    int n, groups;
+    uint32_t got;
+    char level[32];
+} MsgSet;
+static const char *const kTree[] = {"TalkingTree", "TalkingTree2"};
+static const char *const kSkull[] = {"TalkingDesertScull"};
+static const char *const kKiki[] = {"KiKiVSBowwow"};
+static const char *const kRichard[] = {"RichardHateBowwow1", "RichardHateBowwow2"};
+static const char *const kGrave[] = {"GhostGrave"};  // (GhostsGrave.bfevfl: only its powder entry shows it)
+static const char *const kMarinCrane[] = {"AngryGameCreek"};  // (the owner after Marin plays; WantPlayGameMarin2 is Link saying no)
+static const char *const kClosed[] = {"CloseGameShop"};
+static const char *const kHippo[] = {"Hippo", "AngryHippo1", "AngryHippo2"};
+static const uint8_t kHippoG[] = {0, 1, 2};
+static const char *const kWorry[] = {"MarineWorry1", "MarineWorry2", "MarineWorry3", "MarineWorry4"};  // (PlayerStart: every dungeon exit)
+static const char *const kBadBoy[] = {"MarinBreakPot1", "MarinBreakPot2"};  // (her second pot line is a 1 in 64 roll)
+static const char *const kBeach[] = {"MarinLetter", "Lv4MarinBeach*", "MarinCapeDate1"};
+static const uint8_t kBeachG[] = {0, 1, 2};
+static MsgSet kMsgSets[] = {
+    {ACH_EV_TALKING_TREE, MSG_ANY, "a talking tree", kTree, NULL, 2, 1},
+    {ACH_EV_DESERT_SKULL, MSG_ANY, "the desert's skull", kSkull, NULL, 1, 1},
+    {ACH_EV_KIKI_BOWWOW, MSG_ANY, "Kiki chased off by Bow-Wow", kKiki, NULL, 1, 1},
+    {ACH_EV_RICHARD_BOWWOW, MSG_ANY, "Richard and Bow-Wow", kRichard, NULL, 2, 1},
+    {ACH_EV_DUST, MSG_ANY, "powder on the Ghost's grave", kGrave, NULL, 1, 1},
+    {ACH_EV_MARIN_CRANE, MSG_ANY, "Marin plays the Trendy Game", kMarinCrane, NULL, 1, 1},
+    {ACH_EV_SHOP_CLOSED, MSG_ANY, "the Trendy Game closes", kClosed, NULL, 1, 1},
+    {ACH_EV_HIPPO, MSG_VISIT, "the hippo's lines", kHippo, kHippoG, 3, 3},
+    {ACH_EV_MARIN_WORRY, MSG_ANY, "Marin's line as you leave a dungeon", kWorry, NULL, 4, 1},
+    {ACH_EV_BAD_BOYS, MSG_ANY, "Marin sees a pot broken", kBadBoy, NULL, 2, 1},
+    {ACH_EV_BEACH_DATE, MSG_SESSION, "Marin's note, the beach and the cliff", kBeach, kBeachG, 3, 3},
+};
+
+// The Goodest of Metal Doges: Bow-Wow's bark ("BowwowDigHole") only points at a buried treasure, so it arms the
+// achievement; it unlocks once a Secret Seashell or Heart Piece is dug up in that level with Bow-Wow still along
+static uint64_t g_dig_at;
+static char g_dig_level[32];
+static uint64_t g_dig_have;
+static uint64_t dig_items(const uint8_t *s) {
+    uint64_t shells = 0, pieces = 0;
+    memcpy(&shells, s + 0x5548, 8);
+    memcpy(&pieces, s + 0x5550, 8);
+    return (uint64_t)__builtin_popcountll(shells) << 32 | (uint64_t)__builtin_popcountll(pieces);
+}
+static void dig_tick(const char *lv, uint64_t frame) {
+    if (!g_dig_at) return;
+    const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+    uint64_t have = dig_items(s);
+    if (strcmp(lv, g_dig_level) || s[0x555d] != 1 || frame - g_dig_at > 60 * 60 * 5) {
+        g_dig_at = 0;  // (left, lost Bow-Wow, or five minutes went by)
+        return;
+    }
+    if ((have >> 32) > (g_dig_have >> 32) || (have & 0xffffffff) > (g_dig_have & 0xffffffff)) {
+        g_dig_at = 0;
+        raise_event(ACH_EV_METAL_DOGE, "a treasure Bow-Wow sniffed out");
+    }
+    g_dig_have = have;
+}
+
+// A message looked up by its label as its window opens (hooks.c MSG_LABEL_SITE): "TalkingTree" for Npc:TalkingTree
+void ach_events_message(uint64_t label, uint64_t len) {
+    if (!label || len == 0 || len > 63) return;
+    char lb[64];
+    memcpy(lb, (const void *)(uintptr_t)label, len);
+    lb[len] = 0;
+    if (g_log) LOG("[achievements] live: f%llu message %s in %s %s\n", (unsigned long long)renderer_present_count(), lb, level_name(), g_cell);
+    if (!strcmp(lb, "BowwowDigHole") && LD8(GA(LIVE_SAVE) + 0x555d) == 1) {
+        g_dig_at = renderer_present_count() ? renderer_present_count() : 1;
+        strlcpy(g_dig_level, level_name(), sizeof g_dig_level);
+        g_dig_have = dig_items((const uint8_t *)(uintptr_t)GA(LIVE_SAVE));
+        if (g_log) LOG("[achievements] live: Bow-Wow found a buried treasure\n");
+    }
+    for (size_t i = 0; i < sizeof kMsgSets / sizeof *kMsgSets; i++) {
+        MsgSet *m = &kMsgSets[i];
+        for (int k = 0; k < m->n; k++) {
+            const char *want = m->labels[k];
+            size_t wl = strlen(want);
+            bool hit = want[wl - 1] == '*' ? !strncmp(lb, want, wl - 1) : !strcmp(lb, want);
+            if (!hit) continue;
+            if (m->scope == MSG_VISIT && strcmp(m->level, level_name())) m->got = 0;  // (a new visit)
+            if (m->scope == MSG_VISIT) strlcpy(m->level, level_name(), sizeof m->level);
+            uint32_t all = m->scope == MSG_ANY ? 1 : (1u << m->groups) - 1;
+            uint32_t before = m->got;
+            m->got |= m->scope == MSG_ANY ? 1 : 1u << m->group[k];
+            if (g_log && m->got != before && m->scope != MSG_ANY)
+                LOG("[achievements] live: %s %d of %d\n", m->what, __builtin_popcount(m->got), m->groups);
+            if (m->got == all && before != all) raise_event(m->ev, m->what);
+        }
+    }
+}
+
+// An actor's event request (hooks.c ACTOR_EVENT_SITE, through quick_pickup.c): the actor and its event's name
+void ach_events_actor_event(uint64_t actor, const char *event, size_t len) {
+    if (!heap_ptr(actor, 0x400)) return;
+    const char *nm = (const char *)(uintptr_t)(actor + 0x18);
+    if (g_log) LOG("[achievements] live: f%llu %.40s requests %.*s in %s %s\n", (unsigned long long)renderer_present_count(), nm, (int)len, event, level_name(), g_cell);
+    // The Confusing Owl Statues: all nine overworld statues (FieldOwlStatue.bfevfl, one examine_<area> each) in one session
+    static const char *const kOwls[] = {"examine_tarutaru", "examine_anaboko", "examine_ukuku", "examine_kouti", "examine_area05",
+                                        "examine_yana", "examine_kao", "examine_sannmyaku", "examine_ride"};
+    if (!strncmp(nm, "ObjFieldOwlStatue", 17) || !strncmp(nm, "ObjFieldOwlS", 12))
+        for (int i = 0; i < 9; i++)
+            if (strlen(kOwls[i]) == len && !memcmp(event, kOwls[i], len) && !(g_owls & 1u << i)) {
+                g_owls |= 1u << i;
+                if (g_log) LOG("[achievements] live: owl statue %d (%d of 9)\n", i, __builtin_popcount(g_owls));
+                if (g_owls == 0x1ff) raise_event(ACH_EV_OWLS, "all nine owl statues");
+            }
+}
+
 static bool g_fresh = true;  // (a load or reset: read everything again before anything counts)
 RT_ON_RESET(ach_events_reset) { g_fresh = true; }
 
@@ -273,9 +502,22 @@ void ach_events_tick(Cpu *c, uint64_t frame) {
     const char *lv = level_name();
     static int hp_was;
     int hp = (int16_t)(LD8(GA(LIVE_SAVE) + 0x5544) | LD8(GA(LIVE_SAVE) + 0x5545) << 8);
-    if (g_fresh) hp_was = hp, g_beetles_in = g_swamp_in = false;
+    if (g_fresh) {
+        hp_was = hp, g_beetles_in = g_swamp_in = g_ghini.in = g_pols.in = false;
+        g_fairies = 0, g_owls = 0, g_ghost_house = g_ghost_grave = false, g_ocarina_at = 0, g_dig_at = 0;
+        for (size_t i = 0; i < sizeof kMsgSets / sizeof *kMsgSets; i++) kMsgSets[i].got = 0;
+    }
+    {  // (the Ocarina's button: X or Y, whichever holds item bit 12)
+        const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+        if ((s[0x5562] == 12 && g_held_at[2] == frame) || (s[0x5563] == 12 && g_held_at[3] == frame)) g_ocarina_at = frame;
+    }
     beetles_tick(lv, frame);
     swamp_tick(lv, frame, hp, hp_was);
     bomb_arrows_tick(lv, frame, g_fresh);
+    ghini_tick(lv, frame);
+    pols_tick(lv, frame);
+    session_tick(lv, frame, hp, hp_was);
+    level_tick(lv, frame, g_fresh);
+    dig_tick(lv, frame);
     hp_was = hp, g_fresh = false;
 }

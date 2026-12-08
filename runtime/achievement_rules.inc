@@ -99,6 +99,26 @@
     {"LA-124", "Beetles Are the Bomb!", "In the room left of Tail Cave's entrance, defeat both Hardhat Beetles at once", ACH_EV_BEETLES, 0, 0, 1, Rule::Event, Badge::Dungeon, Section::Challenge},  // runtime/hle/ach_events.c
     {"LA-125", "Where the Swamp Flowers Grow", "Have Bow-Wow eat all 9 Goponga Flowers without getting hurt or pressing A, B, X or Y. Leave the swamp to retry", ACH_EV_SWAMP, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
     {"LA-126", "Am I Not Supposed to Use These?", "Win the first fight with Master Stalfos with Bomb Arrows", ACH_EV_BOMB_ARROWS, 0, 0, 1, Rule::Event, Badge::Dungeon, Section::Missable},
+    {"LA-127", "The Chests of Tal Tal Mountain", "Open all five chests in the cave room on Tal Tal Mountain", 0x5e0d, 1, 0x3eULL, 1, Rule::Bits, Badge::Prize, Section::Collection},  // TBOX_OPEN_Tamaranch05_04A_1..5 (617-621)
+    {"LA-128", "The Giant Ghini and Friends", "Defeat the four Ghini in the top-right of the graveyard in one visit", ACH_EV_GHINI, 0, 0, 1, Rule::Event, Badge::Sword, Section::Challenge},
+    {"LA-129", "Ballad of the Pol's Voice", "Defeat the three Pol's Voices in Face Shrine with the Ocarina", ACH_EV_POLS_VOICE, 0, 0, 1, Rule::Event, Badge::Music, Section::Challenge},
+    {"LA-130", "The Great Fairies of Koholint Island", "Get healed by all four Great Fairies in one session", ACH_EV_FAIRIES, 0, 0, 1, Rule::Event, Badge::Heart, Section::Misc},
+    {"LA-131", "A Ghostly Escort", "Take the Ghost to his house and his grave in one session", ACH_EV_GHOST_ESCORT, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Missable},
+    {"LA-132", "Date Night - All Is Not Well", "Jump into the well with Marin", ACH_EV_WELL_MARIN, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
+    {"LA-133", "Money over Troubled Water", "Collect 100 Rupees on one raft ride", ACH_EV_RAFT_RUPEES, 0, 0, 1, Rule::Event, Badge::Rapids, Section::Challenge},
+    {"LA-134", "The Confusing Owl Statues", "Read all nine owl statues outside the dungeons in one session", ACH_EV_OWLS, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-135", "The Talking Timber", "Talk to a talking tree", ACH_EV_TALKING_TREE, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-136", "Advice From the Dead", "Sprinkle Magic Powder on the skull in Yarna Desert", ACH_EV_DESERT_SKULL, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-137", "Kiki vs. Bow-Wow", "Chase off Kiki the Monkey with Bow-Wow", ACH_EV_KIKI_BOWWOW, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
+    {"LA-138", "That Awful Beast!", "Have Richard turn you away for bringing Bow-Wow", ACH_EV_RICHARD_BOWWOW, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
+    {"LA-139", "Dust to Dust", "After the Ghost's quest, sprinkle Magic Powder on his grave", ACH_EV_DUST, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-140", "The Goodest of Metal Doges", "Dig up a treasure Bow-Wow sniffs out", ACH_EV_METAL_DOGE, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
+    {"LA-141", "Date Night - This Girl's a Pro!", "Watch Marin play the Trendy Game", ACH_EV_MARIN_CRANE, 0, 0, 1, Rule::Event, Badge::Prize, Section::Missable},
+    {"LA-142", "Closing Shop For the Day", "Clear every prize off the Trendy Game table in one visit, then ask for more", ACH_EV_SHOP_CLOSED, 0, 0, 1, Rule::Event, Badge::Prize, Section::Misc},
+    {"LA-143", "That Hippo Yelled At Me", "Hear everything the hippo in Animal Village says without leaving the house", ACH_EV_HIPPO, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-144", "Date Night - Gotta Be Strong For Your Woman", "Leave a dungeon with Marin waiting outside", ACH_EV_MARIN_WORRY, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
+    {"LA-145", "Date Night - Women Love Bad Boys", "Break a pot with Marin along", ACH_EV_BAD_BOYS, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
+    {"LA-146", "Date Night - A Walk on the Beach", "Read Marin's note, find her at the beach and take her to the cliff in one session", ACH_EV_BEACH_DATE, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     // Live (Missable): the boss's own defeat flag (its first level switch) turning on with Link unhurt since he entered
     // the room. The second switch is the intro's DemoClear flag.
     {"LA-096", "Moldorm Mutilator", "Defeat Moldorm without taking damage", 0x5e20, 1, 0x2ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv01TailCave"},  // DoorOpen_Btl_L01_04G_Boss (769)

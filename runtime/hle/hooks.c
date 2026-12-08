@@ -63,7 +63,8 @@ int rt_text_snap(void);
     X(SHAPE_SIM_SITES_1) \
     X(EFFECT_BONE_SITE) \
     X(TEXT_RATE_SITE) \
-    X(TEXT_SNAP_SITE)
+    X(TEXT_SNAP_SITE) \
+    X(MSG_LABEL_SITE)
 enum {
 #define X(name) H_##name,
     HOOK_SITES(X)
@@ -151,6 +152,11 @@ int rt_hook(Cpu *c, uint64_t site) {
     case H_TEXT_RATE_SITE:  // TEXT_RATE_SITE - str w8, [x0, #0x284]: a message pane's text step (Text speed, #681)
         ST32(c->x[0] + 0x284, rt_text_rate((uint32_t)c->x[8]));
         return 1;
+    case H_MSG_LABEL_SITE: {  // MSG_LABEL_SITE - mov x8, x3: a message looked up by its label (x2, length x3)
+        extern void ach_events_message(uint64_t label, uint64_t len);  // (achievements: ach_events.c)
+        ach_events_message(c->x[2], c->x[3]);
+        return 0;
+    }
     case H_TEXT_SNAP_SITE:  // TEXT_SNAP_SITE - b.lt: text short of the page's end; Instant takes the "at the end" path
         return rt_text_snap();
     case H_CHOICE_COUNT_SITE: {  // CHOICE_COUNT_SITE - str w8, [x19, #0x1cc4]: a question's answer count (issue #183)

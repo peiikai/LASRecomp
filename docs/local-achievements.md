@@ -1,6 +1,6 @@
 # Local achievements (development)
 
-This branch adds 108 local achievements for vanilla Link's Awakening.
+This branch adds 128 local achievements for vanilla Link's Awakening.
 The five-shell unlock and the eight activity rules have been smoke-tested in gameplay on macOS/Metal. No account or network service is involved.
 
 ## Behavior
@@ -36,7 +36,7 @@ and a lock badge keeps the hidden story achievement a surprise.
 
 ## Implemented rules
 
-Stable IDs from LA-001 to LA-126 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
+Stable IDs from LA-001 to LA-146 are in `runtime/achievement_rules.inc`. IDs that were removed are not reused:
 
 - Heart Pieces: 1, 16 and all 32.
 - Maximum hearts: 10 and 20.
@@ -72,6 +72,23 @@ Stable IDs from LA-001 to LA-126 are in `runtime/achievement_rules.inc`. IDs tha
   asleep). The beetles count when both go within a quarter of a second of each other. A Bomb Arrow is an arrow made
   while both item buttons are pressed with the Bow and Bombs on them. RetroAchievements counts 15 swamp enemies; the
   Switch swamp has 9 Goponga Flowers and 6 Piranhas in the water, and this rule counts the flowers.
+- More from the set (LA-127 to LA-134): the five chests of the Tal Tal Mountain cave room (save flags 617-621); the
+  graveyard's four Ghini in one visit; Face Shrine's three Pol's Voices, each within ten seconds of a press of the
+  Ocarina's button; healed to full by all four Great Fairies (the three fountains and the one in the Mysterious
+  Forest) in one session; the Ghost along at his house and his grave in one session; into Mabe's well with Marin
+  along; 100 Rupees on one raft ride (from leaving the ticket hut to the next level); all nine overworld owl statues
+  in one session (their examine event requests). A session runs from loading the save.
+- Dialogue (LA-135 to LA-146) is matched by the label of each message shown: a hook at the start of the game's
+  lookup of a message by its label (`MSG_LABEL_SITE`, main+0x10aaf5c; 1.0.1 / 1.1.0: main+0x10ab02c) hands the
+  label to `ach_events.c`, which compares it with the labels the event flows use. One line is enough for the talking
+  trees, the Yarna skull, Kiki vs. Bow-Wow, Richard and Bow-Wow, powder on the Ghost's grave (its only entry plays the
+  powder), the Trendy Game owner's line after Marin plays (`AngryGameCreek`) and the Trendy Game closing. Bow-Wow's bark at a buried treasure
+  (`BowwowDigHole`) only arms LA-140: it unlocks when a Secret Seashell or Heart Piece is dug up in that level with
+  Bow-Wow still along, within five minutes. The hippo's three
+  lines count in one visit to the house; Marin's note, the beach and the cliff count in one session. Any of her
+  dungeon-exit lines counts for LA-144 and any of her pot lines for LA-145 (each set has a 1 in 64 line). `LARECOMP_ACH_LIVE_LOG` logs every label shown.
+- Not brought over: the photo achievements (no Switch photos), the Master Stalfos and Gohma mini-boss mashers
+  (skipped), and You Monster! (Mabe Village's animals can't be hurt on Switch).
 - Missable (LA-096 to LA-106): each dungeon boss and the Evil Orb beaten without taking damage, all Shadow
   Nightmare forms without damage, and waking the Wind Fish without dying once.
 
