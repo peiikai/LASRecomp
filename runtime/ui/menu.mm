@@ -1793,12 +1793,15 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
         case 2:
             if (game_in_play()) {
                 // (a seed: an edit made here keeps its Randomizer achievements out of reach - runtime/hle/rando_ach.c)
+                // (an edit is a control changed here AND the save different after: the game keeps running behind the
+                // menu, so a byte the game writes meanwhile alone is not one)
                 static uint8_t before[0x5ee0];
                 const uint8_t *live = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
                 bool seed = rando_seed_dir() != nullptr;
+                unsigned changes = g_opt_changes;
                 if (seed) memcpy(before, live, sizeof before);
                 save_editor_draw(scale);
-                if (seed && memcmp(before, live, sizeof before)) rando_ach_save_edited();
+                if (seed && g_opt_changes != changes && memcmp(before, live, sizeof before)) rando_ach_save_edited();
             }
             else ImGui::TextDisabled("%s", L("Load a save to edit it."));
             break;

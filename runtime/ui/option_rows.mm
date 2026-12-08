@@ -413,12 +413,16 @@ static void step_sfx(int step) {
     if (step) menu_sfx_play(MENU_SFX_TAB);
 }
 
+// A value stepped or a button pressed, counted (menu.mm: did the Save Editor or Cheats page change the save this frame?)
+unsigned g_opt_changes;
+
 bool opt_toggle(const char *label, bool *v, bool def, const char *desc) {
     g_lr_row = true;  // (left / right flip it)
     int step = row(label, *v ? LN("On") : LN("Off"), *v != def, desc);
     if (!step) return false;  // (any step flips it)
     step_sfx(step);
     *v = !*v;
+    g_opt_changes++;
     return true;
 }
 
@@ -444,6 +448,7 @@ bool opt_preview(const char *label, int *v, const char *const *names, int n, int
     if (nv == cur) return false;
     step_sfx(step);
     *v = nv;
+    g_opt_changes++;
     return true;
 }
 
@@ -458,6 +463,7 @@ bool opt_slider(const char *label, float *v, float lo, float hi, float step, flo
     n = n < lo ? lo : n > hi ? hi : n;
     if (fabsf(n - *v) > eps) step_sfx(s);
     *v = n;
+    g_opt_changes++;
     return true;
 }
 
@@ -476,12 +482,17 @@ bool opt_int(const char *label, int *v, int lo, int hi, int step, int def, const
     if (n == *v) return false;
     step_sfx(s);
     *v = n;
+    g_opt_changes++;
     return true;
 }
 
 bool opt_button(const char *label, const char *desc) {
     g_row_button = true;
-    return row(label, "", false, desc) == 2;
+    bool pressed = row(label, "", false, desc) == 2;
+    static const char *test = getenv("LARECOMP_OPT_PRESS");  // (test) a button by its label, pressed once when first drawn
+    if (test && !g_collect && !strcmp(test, label)) pressed = true, test = NULL;
+    g_opt_changes += pressed;
+    return pressed;
 }
 
 bool opt_radio(const char *label, bool selected, const char *desc) {
@@ -496,12 +507,15 @@ bool opt_radio(const char *label, bool selected, const char *desc) {
     ImU32 col = off ? pt.text_dim : lit ? pt.text_sel : pt.arrow;
     dl->AddCircle(ImVec2(cx, cy), r, col, 0, 2.2f * g_scale);
     if (selected) dl->AddCircleFilled(ImVec2(cx, cy), r * 0.55f, lit ? pt.text_sel : ImGui::ColorConvertFloat4ToU32(pt.row_sel));
+    g_opt_changes += chosen && !selected;
     return chosen && !selected;
 }
 
 bool opt_action(const char *label, const char *value, const char *desc, bool upper, bool changed) {
     g_row_button = g_row_button || ((!value || !*value) && upper);  // (a plain action: a button)
-    return row(label, value ? value : "", changed, desc, upper) == 2;
+    bool pressed = row(label, value ? value : "", changed, desc, upper) == 2;
+    g_opt_changes += pressed;
+    return pressed;
 }
 
 bool opt_colour(const char *label, CosColour *c, int slot, const char *desc, bool *follow) {
