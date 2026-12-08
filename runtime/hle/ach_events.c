@@ -542,6 +542,8 @@ int game_in_play(void);
 uint64_t input_buttons_now(void);
 void ach_events_tick(Cpu *c, uint64_t frame) {
     update_cell(frame);
+    extern void rando_ach_tick(void);  // (randomizer achievements: rando_ach.c)
+    rando_ach_tick();
     kill_tick(c, frame);
     static int probe = -1;
     if (probe < 0) probe = getenv("LARECOMP_ACH_PROBE") != NULL, g_log = getenv("LARECOMP_ACH_LIVE_LOG") != NULL;

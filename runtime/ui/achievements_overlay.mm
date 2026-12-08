@@ -208,14 +208,29 @@ static void open_history() {
 // The popup's timeline (seconds): fade and badge in, widen, read, narrow, fade out.
 static const float T_BADGE = .25f, T_WIDEN = .6f, T_TEXT = .85f, T_NARROW = 3.4f, T_FADE = 3.75f, T_END = 4.1f;
 
+extern "C" uint64_t rando_ach_take(void);  // (rows met in a seed: runtime/hle/rando_ach.c)
 extern "C" bool achievements_overlay_wanted(bool menu_open, bool kbd) {
     double now = now_s(), dt = clock_prev ? now - clock_prev : 0;
     clock_prev = now;
     // The first set describes the vanilla game's collection totals.
     live_paused = menu_open || !game_in_play() || rando_seed_dir();
-    if (rando_seed_dir()) {
-        tracker.baseline(); pending.clear(); elapsed = 0;
-        return false;
+    if (rando_seed_dir()) {  // (a seed: only the Randomizer rules count, met in rando_ach.c)
+        tracker.baseline();
+        open_history();
+        if (uint64_t rows = rando_ach_take()) {
+            const auto &rules = achievements::catalog();
+            for (size_t i = 0; i < rules.size(); ++i)
+                if (rules[i].mode == achievements::Rule::Rando && rules[i].offset >= 1 && rules[i].offset <= 64 &&
+                    (rows >> (rules[i].offset - 1) & 1) && tracker.award(i)) {
+                    pending.push_back(i);
+                    LOG("[achievements] unlocked %s\n", rules[i].id);
+                }
+        }
+        if (!g_settings.achievement_popups) { pending.clear(); elapsed = 0; return false; }
+        if (menu_open || kbd || pending.empty()) return false;
+        elapsed += std::min(dt, .1);
+        if (elapsed >= T_END) { pending.pop_front(); elapsed = 0; }
+        return !pending.empty();
     }
     if (!game_in_play()) {
         tracker.hold_import(false);  // (the next save loaded may be imported)
@@ -452,7 +467,7 @@ extern "C" void achievements_clear_all(void) {
     else LOG("[achievements] reset failed: %s\n", tracker.error().c_str());
 }
 
-// The page: tabs at the top (Recent, then the categories Story / Collection / Challenge / Misc / Missable; L / R or
+// The page: tabs at the top (Recent, then the categories Story / Collection / Challenge / Misc / Missable / Randomizer; L / R or
 // Q / E switch them), the share unlocked, then one card per achievement. Recent lists the earned ones, newest first. Every card takes the controller's cursor, so Up / Down walk the list and the page scrolls with it.
 extern "C" void achievements_menu_draw(void) {
     open_history();
@@ -463,7 +478,7 @@ extern "C" void achievements_menu_draw(void) {
     for (size_t i = 0; i < rules.size(); ++i) earned += tracker.unlocked(i);
 
     constexpr int N_FILTERS = 1 + (int)achievements::Section::Count;  // (Recent, then the categories)
-    static const char *names[] = {LN("Recent"), LN("Story"), LN("Collection"), LN("Challenge"), LN("Misc"), LN("Missable")};
+    static const char *names[] = {LN("Recent"), LN("Story"), LN("Collection"), LN("Challenge"), LN("Misc"), LN("Missable"), LN("Randomizer")};
     static_assert(sizeof names / sizeof *names == N_FILTERS, "a name for every tab");
     static int filter = 0;
     static int drawn_frame = -10;
