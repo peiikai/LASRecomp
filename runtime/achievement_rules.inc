@@ -116,7 +116,7 @@
     {"LA-141", "Date Night - This Girl's a Pro!", "Watch Marin play the Trendy Game", ACH_EV_MARIN_CRANE, 0, 0, 1, Rule::Event, Badge::Prize, Section::Missable},
     {"LA-142", "Closing Shop For the Day", "Win everything in the Trendy Game and ask for more", ACH_EV_SHOP_CLOSED, 0, 0, 1, Rule::Event, Badge::Prize, Section::Misc},
     {"LA-143", "That Hippo Yelled At Me", "Hear everything the hippo in Animal Village says without leaving the house", ACH_EV_HIPPO, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
-    {"LA-144", "Date Night - Gotta Be Strong For Your Woman", "See Marin's three reactions as you leave a dungeon in one session", ACH_EV_MARIN_WORRY, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
+    {"LA-144", "Date Night - Gotta Be Strong For Your Woman", "Leave a dungeon with Marin waiting outside", ACH_EV_MARIN_WORRY, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     {"LA-145", "Date Night - Women Love Bad Boys", "Break a pot with Marin along", ACH_EV_BAD_BOYS, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     {"LA-146", "Date Night - A Walk on the Beach", "Read Marin's note, find her at the beach and take her to the cliff in one session", ACH_EV_BEACH_DATE, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     // Live (Missable): the boss's own defeat flag (its first level switch) turning on with Link unhurt since he entered
