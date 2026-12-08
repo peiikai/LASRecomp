@@ -206,7 +206,7 @@ static void open_history() {
 }
 
 // The popup's timeline (seconds): fade and badge in, widen, read, narrow, fade out.
-static const float T_BADGE = .25f, T_WIDEN = .6f, T_TEXT = .85f, T_NARROW = 3.4f, T_FADE = 3.75f, T_END = 4.1f;
+static const float T_BADGE = .25f, T_WIDEN = .6f, T_TEXT = .85f, T_NARROW = 5.4f, T_FADE = 5.75f, T_END = 6.1f;
 
 extern "C" uint64_t rando_ach_take(void);  // (rows met in a seed: runtime/hle/rando_ach.c)
 // The Trophies: a Set rule is earned once every rule of its section (offset; 99: all but the Trophies) is
@@ -449,7 +449,7 @@ extern "C" void achievements_overlay_draw(ImVec2 display, ImFont *font, float sc
                  : 1-ease((t-T_NARROW)/(T_FADE-T_NARROW));
     float w = diameter + (full-diameter)*expand;
     float alpha = t < .2f ? ease(t/.2f) : t < T_FADE ? 1 : 1-ease((t-T_FADE)/(T_END-T_FADE));
-    float x=(display.x-w)*.5f, y=display.y-124*u;
+    float x=(display.x-w)*.5f, y=44*u;  // (the top middle, between the hearts and the item buttons)
     // In the menu's theme, as the rest of our UI.
     const PlasticTheme &th = plastic_theme();
     auto fade = [&](ImU32 c, float a = 1.f) {
