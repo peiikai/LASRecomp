@@ -108,7 +108,7 @@
     {"LA-133", "Money over Troubled Water", "Collect 100 Rupees on one raft ride", ACH_EV_RAFT_RUPEES, 0, 0, 1, Rule::Event, Badge::Rapids, Section::Challenge},
     {"LA-134", "The Confusing Owl Statues", "Read all nine owl statues outside the dungeons in one session", ACH_EV_OWLS, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
     {"LA-135", "The Talking Timber", "Talk to a talking tree", ACH_EV_TALKING_TREE, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
-    {"LA-136", "Advice From the Dead", "Talk to the skull in Yarna Desert", ACH_EV_DESERT_SKULL, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-136", "Advice From the Dead", "Sprinkle Magic Powder on the skull in Yarna Desert", ACH_EV_DESERT_SKULL, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
     {"LA-137", "Kiki vs. Bow-Wow", "Chase off Kiki the Monkey with Bow-Wow", ACH_EV_KIKI_BOWWOW, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
     {"LA-138", "That Awful Beast!", "Have Richard turn you away for bringing Bow-Wow", ACH_EV_RICHARD_BOWWOW, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
     {"LA-139", "Dust to Dust", "Sprinkle Magic Powder on the Ghost's grave", ACH_EV_DUST, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
