@@ -1792,23 +1792,27 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
         case 1: tab_audio(); break;
         case 2:
             if (game_in_play()) {
-                // (an edit made here rules out a seed's Randomizer achievements and Untouchable: nohit.c)
+                // (an edit rules out a seed's Randomizer achievements and Untouchable: nohit.c. An edit is a control
+                // changed here AND the save different after: the game keeps running behind the menu, so a byte the game
+                // writes meanwhile is not one on its own)
                 static uint8_t before[0x5ee0];
                 const uint8_t *live = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+                unsigned changes = g_opt_changes;
                 memcpy(before, live, sizeof before);
                 save_editor_draw(scale);
-                if (memcmp(before, live, sizeof before)) ach_save_tampered();
+                if (g_opt_changes != changes && memcmp(before, live, sizeof before)) ach_save_tampered();
             }
             else ImGui::TextDisabled("%s", L("Load a save to edit it."));
             break;
         case 3: rando_tab_draw(scale); break;
         case 4: if (warp_tab_draw(scale)) set_open(false); break;
-        case 5: {  // (a one-time cheat changes the save: the same as the Save Editor, nohit.c)
+        case 5: {  // (a one-time cheat changes the save: the same as the Save Editor, nohit.c - and the same rule)
             static uint8_t before[0x5ee0];
             const uint8_t *live = game_in_play() ? (const uint8_t *)(uintptr_t)GA(LIVE_SAVE) : nullptr;
+            unsigned changes = g_opt_changes;
             if (live) memcpy(before, live, sizeof before);
             cheats_draw(scale);
-            if (live && memcmp(before, live, sizeof before)) ach_save_tampered();
+            if (live && g_opt_changes != changes && memcmp(before, live, sizeof before)) ach_save_tampered();
             break;
         }
         case 6: difficulty_draw(scale); break;
