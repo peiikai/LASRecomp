@@ -85,9 +85,9 @@ Stable IDs from LA-001 to LA-146 are in `runtime/achievement_rules.inc`. IDs tha
   powder), the Trendy Game owner's line after Marin plays (`AngryGameCreek`) and the Trendy Game closing. Bow-Wow's bark at a buried treasure
   (`BowwowDigHole`) only arms LA-140: it unlocks when a Secret Seashell or Heart Piece is dug up in that level with
   Bow-Wow still along, within five minutes. The hippo's three
-  lines count in one visit to the house; Marin's dungeon-exit lines, her pot, drawer and cucco lines, and her note,
-  the beach and the cliff count in one session. Marin's second pot line and her fourth dungeon-exit line
-  are 1 in 64 rolls in the game itself. `LARECOMP_ACH_LIVE_LOG` logs every label shown.
+  lines count in one visit to the house; Marin's dungeon-exit lines (quick exit, long exit, low health), and her note,
+  the beach and the cliff count in one session; any of her pot lines counts for LA-145. Her fourth dungeon-exit
+  line and second pot line are 1 in 64 rolls in the game itself, so neither is required. `LARECOMP_ACH_LIVE_LOG` logs every label shown.
 - Not brought over: the photo achievements (no Switch photos), the Master Stalfos and Gohma mini-boss mashers
   (skipped), and You Monster! (Mabe Village's animals can't be hurt on Switch).
 - Missable (LA-096 to LA-106): each dungeon boss and the Evil Orb beaten without taking damage, all Shadow

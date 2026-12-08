@@ -392,9 +392,8 @@ static const char *const kClosed[] = {"CloseGameShop"};
 static const char *const kHippo[] = {"Hippo", "AngryHippo1", "AngryHippo2"};
 static const uint8_t kHippoG[] = {0, 1, 2};
 static const char *const kWorry[] = {"MarineWorry1", "MarineWorry2", "MarineWorry3", "MarineWorry4"};
-static const uint8_t kWorryG[] = {0, 1, 2, 3};
-static const char *const kBadBoy[] = {"MarinBreakPot1", "MarinBreakPot2", "MarinCheckDresser", "MarinaAttackCocco1", "MarinAttackCocco2"};
-static const uint8_t kBadBoyG[] = {0, 1, 2, 3, 4};
+static const uint8_t kWorryG[] = {0, 1, 2, 2};  // (MarineWorry4 is a 1 in 64 roll after MarineWorry3)
+static const char *const kBadBoy[] = {"MarinBreakPot1", "MarinBreakPot2"};  // (her second pot line is a 1 in 64 roll)
 static const char *const kBeach[] = {"MarinLetter", "Lv4MarinBeach*", "MarinCapeDate1"};
 static const uint8_t kBeachG[] = {0, 1, 2};
 static MsgSet kMsgSets[] = {
@@ -406,8 +405,8 @@ static MsgSet kMsgSets[] = {
     {ACH_EV_MARIN_CRANE, MSG_ANY, "Marin plays the Trendy Game", kMarinCrane, NULL, 1, 1},
     {ACH_EV_SHOP_CLOSED, MSG_ANY, "the Trendy Game closes", kClosed, NULL, 1, 1},
     {ACH_EV_HIPPO, MSG_VISIT, "the hippo's lines", kHippo, kHippoG, 3, 3},
-    {ACH_EV_MARIN_WORRY, MSG_SESSION, "Marin's dungeon-exit lines", kWorry, kWorryG, 4, 4},
-    {ACH_EV_BAD_BOYS, MSG_SESSION, "Marin's pot, drawer and cucco lines", kBadBoy, kBadBoyG, 5, 5},
+    {ACH_EV_MARIN_WORRY, MSG_SESSION, "Marin's dungeon-exit lines", kWorry, kWorryG, 4, 3},
+    {ACH_EV_BAD_BOYS, MSG_ANY, "Marin sees a pot broken", kBadBoy, NULL, 2, 1},
     {ACH_EV_BEACH_DATE, MSG_SESSION, "Marin's note, the beach and the cliff", kBeach, kBeachG, 3, 3},
 };
 
