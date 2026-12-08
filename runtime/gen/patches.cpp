@@ -691,6 +691,8 @@ PatchSet build_patches(const std::string &version_key) {
     hook("TEXT_RATE_SITE", 0xb9028408, {});                    // a message pane's text step (#681)
     hook("TEXT_SNAP_SITE", 0x540002cb, {});                    // message text short of the page's end (#681)
     hook("MSG_LABEL_SITE", 0xaa0303e8, {});                    // a message looked up by its label (achievements)
+    hook("BGM_PLAY_SITE", 0xd10403ff, {});                     // a song started by name (achievements)
+    hook("CUCCO_ATTACK_SITE", 0x320003e8, {});                 // a cucco calls its flock (achievements)
     return ps;
 }
 

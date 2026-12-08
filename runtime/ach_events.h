@@ -22,10 +22,17 @@ enum {
     ACH_EV_MARIN_CRANE,   // Marin plays the Trendy Game
     ACH_EV_SHOP_CLOSED,   // the Trendy Game owner closes for the day
     ACH_EV_HIPPO,         // all the hippo's lines in one visit
-    ACH_EV_MARIN_WORRY,   // all of Marin's dungeon-exit lines in one session
-    ACH_EV_BAD_BOYS,      // Marin's pot, drawer and cucco lines in one session
+    ACH_EV_MARIN_WORRY,   // Marin's line as Link leaves a dungeon
+    ACH_EV_BAD_BOYS,      // Marin's line for a broken pot
     ACH_EV_BEACH_DATE,    // Marin's note, the beach and the cliff in one session
-};
+    ACH_EV_CUKEMAN,       // all four of a Cukeman's lines without leaving the room
+    ACH_EV_WALRUS,        // the awake Walrus resurfaces for the Ballad of the Wind Fish
+    ACH_EV_NUTTY,         // a Guardian Acorn picked up while a Piece of Power is active, or the other way round
+    ACH_EV_RACCOON,       // the raccoon powdered before any Sleepy Toadstool reached the witch or the bag
+    ACH_EV_NAME_SONG,     // a secret name's song on the file select (Zelda, Totakeke or Marin)
+    ACH_EV_COMPOSER,      // the song Richard's house plays after a long wait
+    ACH_EV_CUCCOS,        // a cucco calls its flock
+};  // (at most 32: ach_events_take's bits)
 #ifdef __cplusplus
 extern "C" {
 #endif

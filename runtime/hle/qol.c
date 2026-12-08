@@ -146,12 +146,17 @@ RT_ON_RESET(underwater_reset) { g_underwater = -1; }
 
 int rt_buff_replace(int allow) {
     // LARECOMP_BUFF_PRIME=1 (test): every roll finds the Guardian Acorn counter full; =2: and every row allows buffs
-    // (grass then drops Acorns unless the option is on)
+    // (grass then drops Acorns unless the option is on); =3: the other buff than Link's (a Piece of Power with none or
+    // an Acorn, an Acorn while a Piece of Power is on: Nutty Power Freak)
     static int test = -1;
     if (test < 0) test = ENV("LARECOMP_BUFF_PRIME") ? atoi(ENV("LARECOMP_BUFF_PRIME")) : 0;
     if (test) {
         uint64_t ps = LD64(GA(PLAYER_STATUS_PTR));  // PlayerStatus*
-        if (ps) ST8(ps + 0xa5, 14);
+        if (ps && test == 3) {
+            uint64_t gm = LD64(GA(GAME_MGR)), e = gm ? LD64(gm + 0x4a8) : 0, o = e ? LD64(e + 0x88) : 0;
+            bool power = o && LD8(o + 0x640) == 1;
+            ST8(ps + 0xa4, power ? 0 : 255), ST8(ps + 0xa5, power ? 14 : 0);
+        } else if (ps) ST8(ps + 0xa5, 14);
         if (test == 2) allow = 1;
         { extern uint64_t renderer_present_count(void); LOG("[qol] f%llu drop roll: buff replace %d -> %d\n", (unsigned long long)renderer_present_count(), allow, allow && !no_buff()); }
     }

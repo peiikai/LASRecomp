@@ -87,6 +87,13 @@ Stable IDs from LA-001 to LA-146 are in `runtime/achievement_rules.inc`. IDs tha
   Bow-Wow still along, within five minutes. The hippo's three
   lines count in one visit to the house; Marin's note, the beach and the cliff count in one session. Any of her
   dungeon-exit lines counts for LA-144 and any of her pot lines for LA-145 (each set has a 1 in 64 line). `LARECOMP_ACH_LIVE_LOG` logs every label shown.
+- LA-147 to LA-153: the Cukeman's four lines (`Nomos1`-`Nomos4`, shown in turn) without leaving the screen; the
+  Walrus's `Lv4WalrusWithMarin`, which only the Ballad of the Wind Fish shows once he is awake; a Guardian Acorn and a
+  Piece of Power at once (Link's buff byte, actor +0x640, switching straight from one to the other); the raccoon
+  rescued (RescueTarin) while the witch has never made powder from a Sleepy Toadstool (MagicPowderFirstMessage) and
+  none is held; two songs by name through a hook on the game's song call (`BGM_PLAY_SITE`): a secret file name's song
+  (`BGM_ZELDA_NAME`, `BGM_TOTAKEKE_SONG`, `BGM_MARINE_NAME`, counted once a file is in play) and `BGM_RICHARD_230`,
+  which Richard's house plays after 150 s; and a cucco calling its flock (`CUCCO_ATTACK_SITE`).
 - Not brought over: the photo achievements (no Switch photos), the Master Stalfos and Gohma mini-boss mashers
   (skipped), and You Monster! (Mabe Village's animals can't be hurt on Switch).
 - Missable (LA-096 to LA-106): each dungeon boss and the Evil Orb beaten without taking damage, all Shadow

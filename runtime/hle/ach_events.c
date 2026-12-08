@@ -371,8 +371,9 @@ static void level_tick(const char *lv, uint64_t frame, bool first) {
 }
 
 // Dialogue achievements, by the labels of the messages shown (msbt labels, as the event flows name them after the
-// file's "Name:"): any one of a set; all of a set's groups in one session; or all in one visit to the level
-enum { MSG_ANY, MSG_SESSION, MSG_VISIT };
+// file's "Name:"): any one of a set; all of a set's groups in one session; all in one visit to the level; or all
+// without leaving the room
+enum { MSG_ANY, MSG_SESSION, MSG_VISIT, MSG_ROOM };
 typedef struct {
     int ev, scope;
     const char *what;
@@ -380,7 +381,7 @@ typedef struct {
     const uint8_t *group;       // each label's group (MSG_SESSION / MSG_VISIT; all groups needed)
     int n, groups;
     uint32_t got;
-    char level[32];
+    char level[32], cell[4];
 } MsgSet;
 static const char *const kTree[] = {"TalkingTree", "TalkingTree2"};
 static const char *const kSkull[] = {"TalkingDesertScull"};
@@ -395,6 +396,9 @@ static const char *const kWorry[] = {"MarineWorry1", "MarineWorry2", "MarineWorr
 static const char *const kBadBoy[] = {"MarinBreakPot1", "MarinBreakPot2"};  // (her second pot line is a 1 in 64 roll)
 static const char *const kBeach[] = {"MarinLetter", "Lv4MarinBeach*", "MarinCapeDate1"};
 static const uint8_t kBeachG[] = {0, 1, 2};
+static const char *const kCukeman[] = {"Nomos1", "Nomos2", "Nomos3", "Nomos4"};  // (Nomos.bfevfl: in turn, from the first on spawn)
+static const uint8_t kCukemanG[] = {0, 1, 2, 3};
+static const char *const kWalrus[] = {"Lv4WalrusWithMarin"};  // (Walrus.bfevfl windfish_repop: only once he is awake)
 static MsgSet kMsgSets[] = {
     {ACH_EV_TALKING_TREE, MSG_ANY, "a talking tree", kTree, NULL, 2, 1},
     {ACH_EV_DESERT_SKULL, MSG_ANY, "the desert's skull", kSkull, NULL, 1, 1},
@@ -407,7 +411,35 @@ static MsgSet kMsgSets[] = {
     {ACH_EV_MARIN_WORRY, MSG_ANY, "Marin's line as you leave a dungeon", kWorry, NULL, 4, 1},
     {ACH_EV_BAD_BOYS, MSG_ANY, "Marin sees a pot broken", kBadBoy, NULL, 2, 1},
     {ACH_EV_BEACH_DATE, MSG_SESSION, "Marin's note, the beach and the cliff", kBeach, kBeachG, 3, 3},
+    {ACH_EV_CUKEMAN, MSG_ROOM, "the Cukeman's four lines", kCukeman, kCukemanG, 4, 4},
+    {ACH_EV_WALRUS, MSG_ANY, "the Walrus resurfaces", kWalrus, NULL, 1, 1},
 };
+
+// Nutty Power Freak: Link's buff is one byte on his actor (+0x640: 1 Piece of Power, 2 Guardian Acorn, 0 none), so
+// one switching straight to the other means the second was picked up while the first was still active
+static void nutty_tick(void) {
+    static uint8_t was;
+    uint64_t gm = LD64(GA(GAME_MGR)), e = heap_ptr(gm, 0x4b0) ? LD64(gm + 0x4a8) : 0, o = heap_ptr(e, 0x90) ? LD64(e + 0x88) : 0;
+    if (!heap_ptr(o, 0x648)) { was = 0; return; }
+    uint8_t now = LD8(o + 0x640);
+    if (now > 2) return;
+    if (now && was && now != was) raise_event(ACH_EV_NUTTY, "a Guardian Acorn and a Piece of Power at once");
+    was = now;
+}
+
+// The Shroomless Raccoon: Magic Powder on the raccoon sets RescueTarin (210); it counts while the witch has never made
+// powder from a Sleepy Toadstool (MagicPowderFirstMessage, 319: Syrup.bfevfl) and none is in the bag (item bit 15)
+static void raccoon_tick(bool first) {
+    static int was = -1;
+    const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+    int now = s[0x5DC0 + 210 / 8] >> (210 % 8) & 1;
+    if (!first && was == 0 && now) {
+        bool witch = s[0x5DC0 + 319 / 8] >> (319 % 8) & 1, held = s[0x5568 + 1] >> 7 & 1;
+        if (g_log) LOG("[achievements] live: raccoon rescued (witch's toadstool %d, toadstool held %d)\n", witch, held);
+        if (!witch && !held) raise_event(ACH_EV_RACCOON, "the raccoon without a toadstool");
+    }
+    was = now;
+}
 
 // The Goodest of Metal Doges: Bow-Wow's bark ("BowwowDigHole") only points at a buried treasure, so it arms the
 // achievement; it unlocks once a Secret Seashell or Heart Piece is dug up in that level with Bow-Wow still along
@@ -455,8 +487,10 @@ void ach_events_message(uint64_t label, uint64_t len) {
             size_t wl = strlen(want);
             bool hit = want[wl - 1] == '*' ? !strncmp(lb, want, wl - 1) : !strcmp(lb, want);
             if (!hit) continue;
-            if (m->scope == MSG_VISIT && strcmp(m->level, level_name())) m->got = 0;  // (a new visit)
-            if (m->scope == MSG_VISIT) strlcpy(m->level, level_name(), sizeof m->level);
+            bool room = m->scope == MSG_ROOM;
+            if ((m->scope == MSG_VISIT || room) && (strcmp(m->level, level_name()) || (room && strcmp(m->cell, g_cell))))
+                m->got = 0;  // (a new visit, or another room)
+            if (m->scope == MSG_VISIT || room) strlcpy(m->level, level_name(), sizeof m->level), strlcpy(m->cell, g_cell, sizeof m->cell);
             uint32_t all = m->scope == MSG_ANY ? 1 : (1u << m->groups) - 1;
             uint32_t before = m->got;
             m->got |= m->scope == MSG_ANY ? 1 : 1u << m->group[k];
@@ -466,6 +500,23 @@ void ach_events_message(uint64_t label, uint64_t len) {
         }
     }
 }
+
+static _Atomic bool g_name_song;  // (heard on the file select: it counts once a file is in play)
+// A song started by name (hooks.c BGM_PLAY_SITE): the file select's secret names (main+0xeb05d0) and the song Richard's
+// house plays once Link has waited there 150 s (main+0xa25d20)
+void ach_events_bgm(uint64_t name, uint64_t len) {
+    if (!name || len == 0 || len > 47) return;
+    char nm[48];
+    memcpy(nm, (const void *)(uintptr_t)name, len);
+    nm[len] = 0;
+    if (g_log) LOG("[achievements] live: f%llu song %s in %s\n", (unsigned long long)renderer_present_count(), nm, level_name());
+    if (!strcmp(nm, "BGM_ZELDA_NAME") || !strcmp(nm, "BGM_TOTAKEKE_SONG") || !strcmp(nm, "BGM_MARINE_NAME"))
+        g_name_song = true;
+    if (!strcmp(nm, "BGM_RICHARD_230") && !strcmp(level_name(), "RichardHouse")) raise_event(ACH_EV_COMPOSER, "the song in Richard's house");
+}
+
+// A cucco out of life calls its flock (hooks.c CUCCO_ATTACK_SITE)
+void ach_events_cucco(void) { raise_event(ACH_EV_CUCCOS, "a cucco calls its flock"); }
 
 // An actor's event request (hooks.c ACTOR_EVENT_SITE, through quick_pickup.c): the actor and its event's name
 void ach_events_actor_event(uint64_t actor, const char *event, size_t len) {
@@ -496,6 +547,7 @@ void ach_events_tick(Cpu *c, uint64_t frame) {
     if (probe < 0) probe = getenv("LARECOMP_ACH_PROBE") != NULL, g_log = getenv("LARECOMP_ACH_LIVE_LOG") != NULL;
     if (probe) probe_tick(frame);
     if (!game_in_play()) { g_fresh = true; return; }
+    if (atomic_exchange(&g_name_song, false)) raise_event(ACH_EV_NAME_SONG, "a secret name's song");
     uint64_t b = input_buttons_now();
     for (int i = 0; i < 4; i++)
         if (b & (1ull << i)) g_held_at[i] = frame;
@@ -519,5 +571,7 @@ void ach_events_tick(Cpu *c, uint64_t frame) {
     session_tick(lv, frame, hp, hp_was);
     level_tick(lv, frame, g_fresh);
     dig_tick(lv, frame);
+    nutty_tick();
+    raccoon_tick(g_fresh);
     hp_was = hp, g_fresh = false;
 }
