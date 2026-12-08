@@ -298,6 +298,8 @@
 {"How much damage each hit does, from half up to eight times normal.", "Quanti danni fa ogni colpo, da metà fino a otto volte il normale."},
 {"One-hit KO", "KO in un colpo"},
 {"One hit and Link is down, no matter how many hearts he has.", "Basta un colpo e Link va al tappeto, non importa quanti cuori abbia."},
+{"This seed has One-hit KO on.", "Questo seed ha KO in un colpo attivo."},
+{"One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.", "Un colpo e Link è a terra, con qualsiasi numero di cuori. L'impostazione di Gameplay non può disattivarlo in questo seed."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Pupazzo"},
 {"Ribbon", "Fiocco"},
@@ -563,6 +565,7 @@
 {"SET UP GAME FILES", "PREPARA I FILE DI GIOCO"},
 {"QUIT", "ESCI"},
 {"Randomizer", "Randomizer"},
+{"Trophies", "Trofei"},
 {"Settings", "Impostazioni"},
 {"Recomp for iOS", "Recomp per iOS"},
 {"System", "Sistema"},

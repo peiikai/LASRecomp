@@ -253,9 +253,9 @@ static bool *opt_flags(GenOpts &o, int i) {  // the yes/no options, in ID order 
                  &o.digs, &o.miniboss_souls, &o.no_start_sword, &o.no_start_shield, &o.no_start_ocarina,
                  &o.tunic_upgrades, &o.shellsanity, &o.race, &o.random_cosmetics, &o.apples, &o.chest_looks,
                  &o.retired_key_rings, &o.hints, &o.rocks, &o.fast_egg, &o.compass_differs, &o.no_start_mambo,
-                 &o.weather_cycle, &o.retired_labyrinth, &o.mix_dungeons};
+                 &o.weather_cycle, &o.retired_labyrinth, &o.mix_dungeons, &o.ohko};
                  // (order after random_cosmetics: apples, chest_looks, key rings (retired), hints, rocks, fast_egg,
-                 // compass_differs, no_start_mambo, weather_cycle, labyrinth (retired), mix_dungeons)
+                 // compass_differs, no_start_mambo, weather_cycle, labyrinth (retired), mix_dungeons, ohko)
     return i < (int)(sizeof f / sizeof *f) ? f[i] : NULL;
 }
 
@@ -342,7 +342,6 @@ static std::string seed_id_decode(const char *text, GenOpts &o) {
         t.entrances > 3 || t.start_rupees > 999 || t.tri_needed > 50 || t.tri_extra > 2 ||
         t.start_instruments > 8)
         return LN("Not a valid seed ID.");
-    t.ohko = false;
     // retired choices (older IDs still load): logic is always basic, story scenes always skipped, tier 3
     // (+ connector caves) is part of tier 2 now, and the Coherent room shuffle (1) is Coupled
     t.logic = 0;
@@ -942,6 +941,7 @@ static void rows_fun(void) {
     opt_toggle("Weather Cycle", &g_opts.weather_cycle, false,
                "Adds a season and weather cycle, including storm and blizzard hazards.");
     opt_toggle("Randomize music", &g_opts.randomize_music, false, "Shuffles the game's music.");
+    opt_toggle("One-hit KO", &g_opts.ohko, false, "One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.");
     opt_toggle("Randomize Cosmetics", &g_opts.random_cosmetics, false, "Randomizes cosmetics to the seed.");
     opt_toggle("Randomized Game Environments", &g_opts.environments, false,
                "The game has many built-in room shaders, like the desert, the Egg and the Mysterious Woods, some of them "

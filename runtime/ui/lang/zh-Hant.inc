@@ -298,6 +298,8 @@
 {"How much damage each hit does, from half up to eight times normal.", "每次被擊中受到的傷害，從一半到普通的八倍。"},
 {"One-hit KO", "一擊倒地"},
 {"One hit and Link is down, no matter how many hearts he has.", "只要被打中一次，不管有幾顆心，林克都會倒下。"},
+{"This seed has One-hit KO on.", "此種子開啟了一擊倒地。"},
+{"One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.", "無論有多少顆心，林克被打中一次就會倒下。在此種子中，遊戲設定無法關閉此項。"},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "娃娃"},
 {"Ribbon", "緞帶"},
@@ -563,6 +565,7 @@
 {"SET UP GAME FILES", "設定遊戲檔案"},
 {"QUIT", "結束"},
 {"Randomizer", "隨機化"},
+{"Trophies", "獎盃"},
 {"Settings", "設定"},
 {"Recomp for iOS", "為iOS重新編譯"},
 {"System", "系統"},

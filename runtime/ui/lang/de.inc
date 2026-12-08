@@ -298,6 +298,8 @@
 {"How much damage each hit does, from half up to eight times normal.", "Wie viel Schaden jeder Treffer macht, von halb bis achtfach."},
 {"One-hit KO", "Ein Treffer K.O."},
 {"One hit and Link is down, no matter how many hearts he has.", "Ein Treffer und Link ist besiegt, egal wie viele Herzen er hat."},
+{"This seed has One-hit KO on.", "Dieser Seed hat Ein Treffer K.O. aktiviert."},
+{"One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.", "Ein Treffer und Link ist besiegt, egal wie viele Herzen er hat. Die Gameplay-Einstellung kann es in diesem Seed nicht abschalten."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Puppe"},
 {"Ribbon", "Schleife"},
@@ -563,6 +565,7 @@
 {"SET UP GAME FILES", "SPIELDATEIEN EINRICHTEN"},
 {"QUIT", "BEENDEN"},
 {"Randomizer", "Randomizer"},
+{"Trophies", "Trophäen"},
 {"Settings", "Einstellungen"},
 {"Recomp for iOS", "Recomp für iOS"},
 {"System", "System"},

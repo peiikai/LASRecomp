@@ -19,12 +19,14 @@
 #include "../hle.h"
 #include "../rt.h"
 
-static _Atomic uint32_t g_pending;  // event bits raised, not yet taken by the overlay
-uint32_t ach_events_take(void) { return atomic_exchange(&g_pending, 0); }
-static void raise_event(int ev, const char *why) {
-    atomic_fetch_or(&g_pending, 1u << ev);
+static _Atomic uint64_t g_pending;  // event bits raised, not yet taken by the overlay
+uint64_t ach_events_take(void) { return atomic_exchange(&g_pending, 0); }
+void ach_events_raise(int ev, const char *why);  // (other watchers: nohit.c)
+void ach_events_raise(int ev, const char *why) {
+    atomic_fetch_or(&g_pending, 1ull << ev);
     LOG("[achievements] event %d: %s\n", ev, why);
 }
+#define raise_event ach_events_raise
 
 static const char *level_name(void) {
     uint64_t ps = LD64(GA(PLAYER_STATUS_PTR));
@@ -542,8 +544,9 @@ int game_in_play(void);
 uint64_t input_buttons_now(void);
 void ach_events_tick(Cpu *c, uint64_t frame) {
     update_cell(frame);
-    extern void rando_ach_tick(void);  // (randomizer achievements: rando_ach.c)
+    extern void rando_ach_tick(void), nohit_tick(void);  // (randomizer achievements: rando_ach.c; Untouchable: nohit.c)
     rando_ach_tick();
+    nohit_tick();
     kill_tick(c, frame);
     static int probe = -1;
     if (probe < 0) probe = getenv("LARECOMP_ACH_PROBE") != NULL, g_log = getenv("LARECOMP_ACH_LIVE_LOG") != NULL;

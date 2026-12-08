@@ -14,6 +14,7 @@
 extern "C" {
 #include "../hle.h"
 #include "../settings.h"
+#include "../rando/seed.h"
 int game_in_play(void);
 int rt_hookshot_seed_forced(void);  // hle/hookshot.c
 int rt_no_buff_seed_forced(void);   // hle/qol.c
@@ -38,7 +39,7 @@ extern "C" int32_t rt_damage(int32_t dmg, int32_t shift) {
     }
     int32_t base = dmg << (shift & 31);
     if (base <= 0) return base;  // healing / zero: untouched
-    if (g_settings.diff_ohko) return 999;
+    if (g_settings.diff_ohko || rando_setting("OHKO")) return 999;  // (a One-hit KO seed: always, rando_tab.mm)
     float m = g_settings.diff_damage > 0 ? g_settings.diff_damage : 1.0f;
     int32_t r = (int32_t)lroundf((float)base * m);
     if (ENV("LARECOMP_LOG_DAMAGE")) LOG("[difficulty] damage %d (shift %d) -> %d\n", dmg, shift, r < 1 ? 1 : r);
@@ -200,7 +201,10 @@ extern "C" void difficulty_draw(float scale) {
         g_settings.diff_damage = mult[di];
         settings_save();
     }
-    if (opt_toggle("One-hit KO", &g_settings.diff_ohko, false, "One hit and Link is down, no matter how many hearts he has."))
+    if (rando_setting("OHKO")) {  // (the seed's own One-hit KO: on, and not this setting's to change)
+        bool forced = true;
+        opt_toggle("One-hit KO", &forced, false, "This seed has One-hit KO on.");
+    } else if (opt_toggle("One-hit KO", &g_settings.diff_ohko, false, "One hit and Link is down, no matter how many hearts he has."))
         settings_save();
     opt_end();
 }

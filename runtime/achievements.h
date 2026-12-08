@@ -10,7 +10,7 @@ constexpr size_t SaveSize = 0x5ee0;
 enum class Badge { Heart, Shell, Figurine, Music, Sword, Shield, Trade, Upgrade, Bottle,
                    Dungeon, Fish, Prize, Rapids, Moon, Hidden };
 // The list's categories, in order (the menu's tabs)
-enum class Section { Story, Collection, Challenge, Misc, Missable, Randomizer, Count };
+enum class Section { Story, Collection, Challenge, Misc, Missable, Randomizer, Trophies, Count };
 struct Rule {
     const char *id, *title, *description;
     unsigned offset, bytes;
@@ -18,7 +18,7 @@ struct Rule {
     unsigned target;
     // Live: earned during play only (achievements_live_tick), the save shows nothing; Deathless: the flag set with no
     // death on this file; Event: earned when the game-thread watcher raises event `offset` (runtime/ach_events.h)
-    enum Mode { Count, Bits, Equal, Hearts, AtLeast, Dungeons, Live, Deathless, Event, Rando } mode;
+    enum Mode { Count, Bits, Equal, Hearts, AtLeast, Dungeons, Live, Deathless, Event, Rando, Set } mode;  // (Set: every rule of section `offset`, 99 = every rule but the Trophies)
     Badge badge;
     Section section;
     // Bits only: also met when all of alt_mask is set at alt_offset (for a flag the game clears later)

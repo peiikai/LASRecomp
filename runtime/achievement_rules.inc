@@ -126,6 +126,7 @@
     {"LA-151", "This Sounds... Familiar", "Hear a secret name's song on the file select", ACH_EV_NAME_SONG, 0, 0, 1, Rule::Event, Badge::Music, Section::Misc},
     {"LA-152", "A Composer's Secret", "Wait in Richard's villa until a special song plays", ACH_EV_COMPOSER, 0, 0, 1, Rule::Event, Badge::Music, Section::Misc},
     {"LA-153", "Cuccos Gone Wild", "Hit a cucco until its flock attacks", ACH_EV_CUCCOS, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-154", "Untouchable", "Beat the game without ever getting hit. One hit ends it for that file, even after reloading", ACH_EV_NOHIT, 0, 0, 1, Rule::Event, Badge::Heart, Section::Missable},
     // Randomizer seeds (LR-): earned only in seeds, each by beating a seed whose settings match (runtime/hle/rando_ach.c);
     // listed easiest first. The IDs stay with their achievements: the order is the list's, not the IDs'
     {"LR-001", "Welcome to Koholint, Again", "Beat any randomizer seed", 1, 0, 0, 1, Rule::Rando, Badge::Hidden, Section::Randomizer},
@@ -167,7 +168,16 @@
     {"LR-014", "Lost in the Maze", "Beat a seed with decoupled dungeon room shuffle", 14, 0, 0, 1, Rule::Rando, Badge::Dungeon, Section::Randomizer},
     {"LR-039", "No Help Wanted", "Beat a seed with Hints off, without ever using the Hint Sheet", 39, 0, 0, 1, Rule::Rando, Badge::Hidden, Section::Randomizer},
     {"LR-040", "Off the Grid", "Beat a decoupled entrance seed without ever turning on the check tracker", 40, 0, 0, 1, Rule::Rando, Badge::Moon, Section::Randomizer},
+    {"LR-041", "Glass Cannon", "Beat a seed with One-hit KO on", 41, 0, 0, 1, Rule::Rando, Badge::Heart, Section::Randomizer},
     {"LR-018", "Everything Everywhere", "Beat a seed with every sanity, all dungeon items, decoupled entrances and rooms, both souls, and random enemies with mini-bosses", 18, 0, 0, 1, Rule::Rando, Badge::Heart, Section::Randomizer},
+    // Trophies (LT-): every achievement of a tab (Rule::Set: offset = the Section, 99 = all of them but the Trophies)
+    {"LT-001", "Storyteller", "Earn every Story achievement", 0, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-002", "Collector", "Earn every Collection achievement", 1, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-003", "Challenger", "Earn every Challenge achievement", 2, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-004", "Odds and Ends", "Earn every Misc achievement", 3, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-005", "Nothing Missed", "Earn every Missable achievement", 4, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-006", "Seed Master", "Earn every Randomizer achievement", 5, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-007", "The Wind Fish's Dream", "Earn every other achievement", 99, 0, 0, 1, Rule::Set, Badge::Moon, Section::Trophies},
     // Live (Missable): the boss's own defeat flag (its first level switch) turning on with Link unhurt since he entered
     // the room. The second switch is the intro's DemoClear flag.
     {"LA-096", "Moldorm Mutilator", "Defeat Moldorm without taking damage", 0x5e20, 1, 0x2ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv01TailCave"},  // DoorOpen_Btl_L01_04G_Boss (769)

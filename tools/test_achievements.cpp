@@ -20,7 +20,7 @@ int main(int argc,char **argv) {
     assert(argc==2); std::string path=argv[1];
     std::set<std::string> ids;
     for(const auto &r:catalog()) { assert(ids.insert(r.id).second); assert(r.bytes<=8); assert(r.offset+r.bytes<=SaveSize); }
-    assert(catalog().size()==175);
+    assert(catalog().size()==184);
     Tracker tr; assert(tr.open(path)); Save s=fresh();
     assert(tr.sample(s.data(),s.size()).empty());
     const uint64_t shells20=(1ULL<<20)-1, shells40=(1ULL<<40)-1;
@@ -72,7 +72,8 @@ int main(int argc,char **argv) {
         Save probe=fresh(); single.sample(probe.data(),probe.size());
         uint64_t value=0;
         if(r.mode==Rule::Live) { assert(r.level); continue; }  // (earned during play: achievements_live_tick)
-        if(r.mode==Rule::Event) { assert(r.offset<32 && progress(r,probe.data())==0); continue; }  // (raised by ach_events.c)
+        if(r.mode==Rule::Event) { assert(r.offset<64 && progress(r,probe.data())==0); continue; }  // (raised by ach_events.c)
+        if(r.mode==Rule::Set) { assert(r.section==Section::Trophies && (r.offset<(unsigned)Section::Trophies || r.offset==99)); continue; }  // (the overlay: every rule of a tab)
         if(r.mode==Rule::Rando) { assert(r.offset>=1 && r.offset<=64 && r.section==Section::Randomizer && progress(r,probe.data())==0); continue; }  // (rando_ach.c)
         if(r.mode==Rule::Hearts) { put(probe,0x5558,0x1ff,2);put(probe,0x5550,0xffffffff); }
         else if(r.mode==Rule::Dungeons) { for(unsigned rec:{0,2,4,6,8,10,12,14,18}) probe[0xe0+0x10*rec+1]=(uint8_t)r.mask; }

@@ -51,7 +51,7 @@ extern "C" {
 #include "menu.h"
 void input_reset(void);
 void save_editor_draw(float scale);  // save_editor.mm
-extern "C" void rando_ach_save_edited(void);  // (runtime/hle/rando_ach.c)
+extern "C" void ach_save_tampered(void);  // (runtime/hle/nohit.c: a seed's Randomizer achievements, or Untouchable)
 extern "C" int game_in_play(void);  // hle/warp.c
 void save_editor_on_open(void);
 void rando_tab_draw(float scale);
@@ -1792,19 +1792,25 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
         case 1: tab_audio(); break;
         case 2:
             if (game_in_play()) {
-                // (a seed: an edit made here keeps its Randomizer achievements out of reach - runtime/hle/rando_ach.c)
+                // (an edit made here rules out a seed's Randomizer achievements and Untouchable: nohit.c)
                 static uint8_t before[0x5ee0];
                 const uint8_t *live = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
-                bool seed = rando_seed_dir() != nullptr;
-                if (seed) memcpy(before, live, sizeof before);
+                memcpy(before, live, sizeof before);
                 save_editor_draw(scale);
-                if (seed && memcmp(before, live, sizeof before)) rando_ach_save_edited();
+                if (memcmp(before, live, sizeof before)) ach_save_tampered();
             }
             else ImGui::TextDisabled("%s", L("Load a save to edit it."));
             break;
         case 3: rando_tab_draw(scale); break;
         case 4: if (warp_tab_draw(scale)) set_open(false); break;
-        case 5: cheats_draw(scale); break;
+        case 5: {  // (a one-time cheat changes the save: the same as the Save Editor, nohit.c)
+            static uint8_t before[0x5ee0];
+            const uint8_t *live = game_in_play() ? (const uint8_t *)(uintptr_t)GA(LIVE_SAVE) : nullptr;
+            if (live) memcpy(before, live, sizeof before);
+            cheats_draw(scale);
+            if (live && memcmp(before, live, sizeof before)) ach_save_tampered();
+            break;
+        }
         case 6: difficulty_draw(scale); break;
         case 11: general_draw(scale); break;
         case 12: interface_draw(scale); break;

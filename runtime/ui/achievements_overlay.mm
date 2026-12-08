@@ -182,7 +182,7 @@ extern "C" void achievements_live_tick(uint64_t frame) {
         live.prev[i] = on | ((save[rule.offset] & rule.mask) ? 2 : 0);
     }
     live.flags_ready = true;
-    if (uint32_t ev = ach_events_take()) {
+    if (uint64_t ev = ach_events_take()) {
         std::lock_guard<std::mutex> lock(live_lock);
         for (size_t i = 0; i < rules.size(); ++i)
             if (rules[i].mode == achievements::Rule::Event && (ev >> rules[i].offset & 1)) live_met.push_back(i);
@@ -209,6 +209,25 @@ static void open_history() {
 static const float T_BADGE = .25f, T_WIDEN = .6f, T_TEXT = .85f, T_NARROW = 3.4f, T_FADE = 3.75f, T_END = 4.1f;
 
 extern "C" uint64_t rando_ach_take(void);  // (rows met in a seed: runtime/hle/rando_ach.c)
+// The Trophies: a Set rule is earned once every rule of its section (offset; 99: all but the Trophies) is
+static void award_sets() {
+    const auto &rules = achievements::catalog();
+    for (size_t i = 0; i < rules.size(); ++i) {
+        const auto &t = rules[i];
+        if (t.mode != achievements::Rule::Set || tracker.unlocked(i)) continue;
+        size_t want = 0, have = 0;
+        for (size_t j = 0; j < rules.size(); ++j) {
+            const auto &r = rules[j];
+            if (r.mode == achievements::Rule::Set || r.section == achievements::Section::Trophies) continue;
+            if (t.offset != 99 && (unsigned)r.section != t.offset) continue;
+            ++want, have += tracker.unlocked(j);
+        }
+        if (want && have == want && tracker.award(i)) {
+            pending.push_back(i);
+            LOG("[achievements] unlocked %s\n", t.id);
+        }
+    }
+}
 extern "C" bool achievements_overlay_wanted(bool menu_open, bool kbd) {
     double now = now_s(), dt = clock_prev ? now - clock_prev : 0;
     clock_prev = now;
@@ -225,6 +244,7 @@ extern "C" bool achievements_overlay_wanted(bool menu_open, bool kbd) {
                     pending.push_back(i);
                     LOG("[achievements] unlocked %s\n", rules[i].id);
                 }
+            award_sets();
         }
         if (!g_settings.achievement_popups) { pending.clear(); elapsed = 0; return false; }
         if (menu_open || kbd || pending.empty()) return false;
@@ -276,6 +296,7 @@ extern "C" bool achievements_overlay_wanted(bool menu_open, bool kbd) {
                 pending.push_back(id);
                 LOG("[achievements] unlocked %s\n", achievements::catalog()[id].id);
             }
+        award_sets();
         if (tracker.error() != last_error) {
             last_error = tracker.error();
             if (!last_error.empty()) LOG("[achievements] %s\n", last_error.c_str());
@@ -467,7 +488,7 @@ extern "C" void achievements_clear_all(void) {
     else LOG("[achievements] reset failed: %s\n", tracker.error().c_str());
 }
 
-// The page: tabs at the top (Recent, then the categories Story / Collection / Challenge / Misc / Missable / Randomizer; L / R or
+// The page: tabs at the top (Recent, then the categories Story / Collection / Challenge / Misc / Missable / Randomizer / Trophies; L / R or
 // Q / E switch them), the share unlocked, then one card per achievement. Recent lists the earned ones, newest first. Every card takes the controller's cursor, so Up / Down walk the list and the page scrolls with it.
 extern "C" void achievements_menu_draw(void) {
     open_history();
@@ -478,7 +499,7 @@ extern "C" void achievements_menu_draw(void) {
     for (size_t i = 0; i < rules.size(); ++i) earned += tracker.unlocked(i);
 
     constexpr int N_FILTERS = 1 + (int)achievements::Section::Count;  // (Recent, then the categories)
-    static const char *names[] = {LN("Recent"), LN("Story"), LN("Collection"), LN("Challenge"), LN("Misc"), LN("Missable"), LN("Randomizer")};
+    static const char *names[] = {LN("Recent"), LN("Story"), LN("Collection"), LN("Challenge"), LN("Misc"), LN("Missable"), LN("Randomizer"), LN("Trophies")};
     static_assert(sizeof names / sizeof *names == N_FILTERS, "a name for every tab");
     static int filter = 0;
     static int drawn_frame = -10;

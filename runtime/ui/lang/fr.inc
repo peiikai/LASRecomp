@@ -298,6 +298,8 @@
 {"How much damage each hit does, from half up to eight times normal.", "Les dégâts de chaque coup, de la moitié jusqu'à huit fois la normale."},
 {"One-hit KO", "Mort en un coup"},
 {"One hit and Link is down, no matter how many hearts he has.", "Un seul coup et Link tombe, peu importe ses cœurs."},
+{"This seed has One-hit KO on.", "Cette graine a Mort en un coup activé."},
+{"One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.", "Un coup et Link tombe, peu importe ses cœurs. Le réglage de Jouabilité ne peut pas le désactiver dans cette graine."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Peluche"},
 {"Ribbon", "Ruban"},
@@ -563,6 +565,7 @@
 {"SET UP GAME FILES", "INSTALLER LE JEU"},
 {"QUIT", "QUITTER"},
 {"Randomizer", "Randomizer"},
+{"Trophies", "Trophées"},
 {"Settings", "Paramètres"},
 {"Recomp for iOS", "Recomp pour iOS"},
 {"System", "Système"},

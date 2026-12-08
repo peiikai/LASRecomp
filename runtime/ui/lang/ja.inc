@@ -298,6 +298,8 @@
 {"How much damage each hit does, from half up to eight times normal.", "1回の攻撃で受けるダメージです。半分から通常の8倍まで。"},
 {"One-hit KO", "一撃でやられる"},
 {"One hit and Link is down, no matter how many hearts he has.", "ハートがいくつあっても、1回攻撃を受けるとやられてしまいます。"},
+{"This seed has One-hit KO on.", "このシードは「一撃でやられる」がオンです。"},
+{"One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.", "ハートがいくつあっても、一撃でリンクは倒れます。このシードではゲームプレイ設定でオフにできません。"},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "人形"},
 {"Ribbon", "リボン"},
@@ -563,6 +565,7 @@
 {"SET UP GAME FILES", "ゲームファイルのセットアップ"},
 {"QUIT", "終了"},
 {"Randomizer", "ランダマイザー"},
+{"Trophies", "トロフィー"},
 {"Settings", "設定"},
 {"Recomp for iOS", "iOS向けRecomp"},
 {"System", "システム"},

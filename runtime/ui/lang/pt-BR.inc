@@ -298,6 +298,8 @@
 {"How much damage each hit does, from half up to eight times normal.", "Quanto dano cada golpe causa, de metade até oito vezes o normal."},
 {"One-hit KO", "Golpe fatal"},
 {"One hit and Link is down, no matter how many hearts he has.", "Um golpe e Link cai, não importa quantos corações tenha."},
+{"This seed has One-hit KO on.", "Esta seed tem Golpe fatal ligado."},
+{"One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.", "Um golpe e Link cai, não importa quantos corações tenha. A opção de Jogabilidade não pode desligar isso nesta seed."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Boneco"},
 {"Ribbon", "Laço"},
@@ -563,6 +565,7 @@
 {"SET UP GAME FILES", "PREPARAR ARQUIVOS"},
 {"QUIT", "SAIR"},
 {"Randomizer", "Randomizer"},
+{"Trophies", "Troféus"},
 {"Settings", "Configurações"},
 {"Recomp for iOS", "Recomp para iOS"},
 {"System", "Sistema"},

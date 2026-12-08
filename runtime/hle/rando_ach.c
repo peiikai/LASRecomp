@@ -20,7 +20,7 @@
 #include "../hle.h"
 #include "../rt.h"
 
-enum { ROWS = 40 };
+enum { ROWS = 41 };
 
 static _Atomic uint64_t g_met;  // rows met (bit n-1 = LR-00n), not yet taken by the overlay
 uint64_t rando_ach_take(void) { return atomic_exchange(&g_met, 0); }
@@ -41,7 +41,8 @@ static void set_marker(const char *name) {
     if (f) fclose(f);
     LOG("[achievements] rando: %s\n", name);
 }
-// menu.mm: the Save Editor changed the save - no Randomizer achievement for this seed any more
+// nohit.c (from menu.mm): the Save Editor or a one-time cheat changed the save, or an always-on cheat was on - no
+// Randomizer achievement for this seed any more
 void rando_ach_save_edited(void) { set_marker("ach_save_edited"); }
 // hint_sheet.c: the Hint Sheet was shown
 void rando_ach_hint_used(void) { set_marker("ach_hint_sheet_used"); }
@@ -113,6 +114,7 @@ static bool row_on(int row) {
     case 38: return on("chest-looks");
     case 39: return !on("hints") && !marker("ach_hint_sheet_used");
     case 40: return decoupled() && !marker("ach_tracker_used");
+    case 41: return on("OHKO");  // (the seed's own One-hit KO, which the Gameplay setting can't turn off)
     }
     return false;
 }
@@ -120,7 +122,7 @@ static bool row_on(int row) {
 // run_timer.c: the ending (the Wind Fish or the Triforce hunt) - every row whose settings match
 void rando_ach_seed_beaten(void) {
     if (!rando_seed()) return;
-    if (marker("ach_save_edited")) { LOG("[achievements] rando: the Save Editor was used in this seed\n"); return; }
+    if (marker("ach_save_edited")) { LOG("[achievements] rando: the Save Editor or a cheat was used in this seed\n"); return; }
     uint64_t met = 0;
     for (int row = 1; row <= ROWS; row++)
         if (row_on(row)) met |= 1ull << (row - 1);
@@ -128,8 +130,10 @@ void rando_ach_seed_beaten(void) {
     atomic_fetch_or(&g_met, met);
 }
 
-// Game thread, every frame (ach_events.c): the check tracker on while a seed is played
+// Game thread, every frame (ach_events.c): the check tracker or a cheat on while a seed is played
 int game_in_play(void);
 void rando_ach_tick(void) {
-    if (rando_seed_dir() && game_in_play() && g_settings.tracker) set_marker("ach_tracker_used");
+    if (!rando_seed_dir() || !game_in_play()) return;
+    if (g_settings.tracker) set_marker("ach_tracker_used");
+    if (g_settings.cheat_hearts || g_settings.cheat_ammo || g_settings.cheat_rupees) set_marker("ach_save_edited");
 }
