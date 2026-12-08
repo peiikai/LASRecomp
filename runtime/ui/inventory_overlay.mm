@@ -34,6 +34,7 @@ bool triforce_counts(int *have, int *needed);  // runtime/hle/triforce.c: false 
 }
 bool triforce_icon_draw(ImDrawList *dl, ImVec2 c, float size, ImU32 tint);  // triforce_icons.mm
 #include "../input_bind.h"
+#include "pad_nav.h"
 
 #define DUNGEON_RECORDS (GA(LIVE_SAVE) + 0xE0)  // live save: 0x10-byte records (+0 keys, +1 item bits)
 
@@ -296,23 +297,8 @@ static void confirm_glyph(ImDrawList *dl, ImFont *font, ImVec2 c, float r) {
     int h = bind_prompt_host(BIND_A), fam = bind_label_family();
     ImU32 bg = IM_COL32(240, 232, 210, 255), fg = IM_COL32(52, 38, 20, 255);
     dl->AddCircleFilled(c, r, bg, 24);
-    float t = r * 0.16f;
-    if (fam == 2 && h >= 0 && h <= 3) {  // PlayStation: cross / circle / square / triangle (south, east, west, north)
-        float k = r * 0.45f;
-        if (h == 0) {
-            dl->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), fg, t);
-            dl->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), fg, t);
-        } else if (h == 1) {
-            dl->AddCircle(c, k, fg, 20, t);
-        } else if (h == 2) {
-            dl->AddRect(ImVec2(c.x - k * 0.85f, c.y - k * 0.85f), ImVec2(c.x + k * 0.85f, c.y + k * 0.85f), fg, 0, 0, t);
-        } else {
-            dl->AddTriangle(ImVec2(c.x, c.y - k), ImVec2(c.x + k, c.y + k * 0.7f), ImVec2(c.x - k, c.y + k * 0.7f), fg, t);
-        }
-        return;
-    }
-    static const char *const nin[4] = {"B", "A", "Y", "X"}, *const xb[4] = {"A", "B", "X", "Y"};  // south east west north
-    const char *l = h >= 0 && h <= 3 ? (fam == 1 ? xb[h] : nin[h]) : L(bind_pad_label(h, fam));
+    if (ui_pad_face_symbol(dl, font, c, r, h, fam, fg)) return;
+    const char *l = L(bind_pad_label(h, fam));
     float fs = r * 1.45f;
     ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, l);
     dl->AddText(font, fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), fg, l);

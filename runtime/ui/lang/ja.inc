@@ -773,7 +773,8 @@
 {"Done", "完了"},
 // runtime/ui/osk.mm
 {"Enter text", "テキストを入力"},
-{"%s  type      %s  delete      %s  OK      (%d / %d)", "%s  入力      %s  削除      %s  OK      (%d / %d)"},
+{"type", "入力"},
+{"delete", "削除"},
 {"Space", "スペース"},
 {"Delete", "削除"},
 // runtime/ui/pickup_flyin.mm

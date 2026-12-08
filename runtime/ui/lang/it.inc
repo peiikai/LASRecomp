@@ -773,7 +773,8 @@
 {"Done", "Fatto"},
 // runtime/ui/osk.mm
 {"Enter text", "Inserisci testo"},
-{"%s  type      %s  delete      %s  OK      (%d / %d)", "%s  scrivi      %s  cancella      %s  OK      (%d / %d)"},
+{"type", "scrivi"},
+{"delete", "cancella"},
 {"Space", "Spazio"},
 {"Delete", "Elimina"},
 // runtime/ui/pickup_flyin.mm

@@ -34,3 +34,14 @@ int ui_stick_dir(int axis, float v);
 // Before each ImGui frame of a menu: a held direction waits 0.4 s, then steps 8 times a second (ImGui's own 0.275 s and
 // 20 a second ran past the row wanted - user 2026-11-18). Typing keeps ImGui's (a held Backspace).
 void ui_nav_repeat(ImGuiIO &io, bool typing);
+
+// Controller button glyphs for hint lines (fam: 0 Nintendo, 1 Xbox, 2 PlayStation; host: an SDL_GamepadButton or
+// PADB_*). A face button's symbol (PlayStation cross / circle / square / triangle, the others their letter) drawn in fg
+// centred on c, inside a disc of radius r the caller draws; false for a button that isn't a face button (nothing drawn).
+bool ui_pad_face_symbol(ImDrawList *dl, ImFont *font, ImVec2 c, float r, int host, int fam, ImU32 fg);
+// A whole glyph with its top left at p, h high: a face button a disc in bg with its symbol, any other button a rounded
+// pill with its name ("+" / "-" on a Nintendo pad). Returns its width; dl null: only measures.
+float ui_pad_glyph(ImDrawList *dl, ImFont *font, ImVec2 p, float h, int host, int fam, ImU32 bg, ImU32 fg);
+// A hint at the ImGui cursor, in the menu theme: menu action act's button (BIND_UI_*) as the last-used pad's glyph,
+// then word, on the current line (the next item goes after it with SameLine). Returns its width (draw false: measures).
+float ui_pad_hint(int act, const char *word, bool draw = true);
