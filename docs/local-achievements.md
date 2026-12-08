@@ -101,7 +101,7 @@ Stable IDs from LA-001 to LA-146 are in `runtime/achievement_rules.inc`. IDs tha
   tracker is an app setting) and `ach_save_edited` (a Save Editor change, a one-time cheat, or an always-on cheat
   left on; it rules the whole seed out). Glass Cannon (LR-041) needs the seed's own One-hit KO (Fun and Wacky), which
   the Gameplay setting can't turn off in that seed.
-- Untouchable (LA-154, runtime/hle/nohit.c): the game beaten on a file followed from a new game and never hit. The
+- Untouchable (LA-154, Challenge, runtime/hle/nohit.c): the game beaten on a file followed from a new game and never hit. The
   first hit, cheat or Save Editor change marks the file's UUID in `achievements-nohit.log` at once, so reloading an
   earlier save of it doesn't help.
 - Trophies (LT-001 to LT-007, Rule::Set): every achievement of a tab, and one for every achievement there is; the
