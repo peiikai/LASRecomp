@@ -167,7 +167,7 @@
     {"LR-014", "Lost in the Maze", "Beat a seed with decoupled dungeon room shuffle", 14, 0, 0, 1, Rule::Rando, Badge::Dungeon, Section::Randomizer},
     {"LR-039", "No Help Wanted", "Beat a seed with Hints off, without ever using the Hint Sheet", 39, 0, 0, 1, Rule::Rando, Badge::Hidden, Section::Randomizer},
     {"LR-040", "Off the Grid", "Beat a decoupled entrance seed without ever turning on the check tracker", 40, 0, 0, 1, Rule::Rando, Badge::Moon, Section::Randomizer},
-    {"LR-018", "Everything Everywhere", "Beat a seed with every sanity, all dungeon items, decoupled entrances and rooms, both souls and random enemies", 18, 0, 0, 1, Rule::Rando, Badge::Heart, Section::Randomizer},
+    {"LR-018", "Everything Everywhere", "Beat a seed with every sanity, all dungeon items, decoupled entrances and rooms, both souls, and random enemies and mini-bosses", 18, 0, 0, 1, Rule::Rando, Badge::Heart, Section::Randomizer},
     // Live (Missable): the boss's own defeat flag (its first level switch) turning on with Link unhurt since he entered
     // the room. The second switch is the intro's DemoClear flag.
     {"LA-096", "Moldorm Mutilator", "Defeat Moldorm without taking damage", 0x5e20, 1, 0x2ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv01TailCave"},  // DoorOpen_Btl_L01_04G_Boss (769)

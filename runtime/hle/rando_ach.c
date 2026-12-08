@@ -83,7 +83,7 @@ static bool row_on(int row) {
         return on("digs") && on("bushes") && on("pots") && on("rocks") && on("apples") && on("shellsanity") &&
                str_is("traps", "trapsanity") && str_is("keysanity", "all") && decoupled() &&
                str_is("dungeon-room-shuffle", "decoupled") && on("boss-souls") && on("miniboss-souls") &&
-               on("randomize-enemies");
+               on("randomize-enemies") && on("enemy-minibosses");
     case 19: return on("weather-cycle");
     case 20: return on("randomize-music");
     case 21: return on("random-cosmetics");
