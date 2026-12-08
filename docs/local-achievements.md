@@ -108,8 +108,10 @@ Stable IDs from LA-001 to LA-146 are in `runtime/achievement_rules.inc`. IDs tha
   overlay checks them whenever something is earned.
 - Not brought over: the photo achievements (no Switch photos), the Master Stalfos and Gohma mini-boss mashers
   (skipped), and You Monster! (Mabe Village's animals can't be hurt on Switch).
-- Missable (LA-096 to LA-106): each dungeon boss and the Evil Orb beaten without taking damage, all Shadow
-  Nightmare forms without damage, and waking the Wind Fish without dying once.
+- Missable (LA-096 to LA-105): each dungeon boss and the Evil Orb beaten without taking damage, and all Shadow
+  Nightmare forms without damage. The Shroomless Raccoon (LA-150) is Missable too, since making powder from a Sleepy
+  Toadstool before the raccoon rules it out for that file.
+- A Dream Come True (LA-106, Challenge): waking the Wind Fish without dying once. It sits just above Untouchable.
 
 The no-damage boss rules and the challenges are earned live, not from the save. A rule's attempt starts when Link
 enters a room, or its area for the whole-area rules (Inception, the Bow-Wow rescue, Swimming Not Required and the area

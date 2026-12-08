@@ -66,7 +66,7 @@
     {"LA-076", "A Fish Tale", "Earn the 150 cm fishing reward", 0x5de8, 1, 0x08, 1, Rule::Bits, Badge::Fish, Section::Challenge},  // 150cmFirstGet (323)
     {"LA-079", "Rapid Rider", "Earn the one-minute Rapids Ride reward", 0x5de8, 1, 0x40, 1, Rule::Bits, Badge::Rapids, Section::Challenge},  // 1minGaul (326)
     {"LA-133", "Money over Troubled Water", "Collect 100 Rupees on one raft ride", ACH_EV_RAFT_RUPEES, 0, 0, 1, Rule::Event, Badge::Rapids, Section::Challenge},
-    {"LA-150", "The Shroomless Raccoon", "Sprinkle Magic Powder on the raccoon before the witch ever makes powder from a Sleepy Toadstool", ACH_EV_RACCOON, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Challenge},
+    {"LA-106", "A Dream Come True", "Wake the Wind Fish without dying once", 0x5dde, 1, 0x1ULL, 1, Rule::Deathless, Badge::Moon, Section::Challenge},  // ShadowClear (240) with the death count (0x5384) at 0
     {"LA-154", "Untouchable", "Beat the game without ever getting hit. One hit ends it for that file, even after reloading", ACH_EV_NOHIT, 0, 0, 1, Rule::Event, Badge::Heart, Section::Challenge},
     {"LA-080", "It Was All A Dream", "Defeat the final Nightmare and awaken the Wind Fish", 0x5dde, 1, 0x01, 1, Rule::Bits, Badge::Moon, Section::Story},  // ShadowClear (240)
     // RetroAchievements titles (Link's Awakening DX set by Spaghety, SporyTike and others), checked against the game's
@@ -122,6 +122,7 @@
     {"LA-144", "Date Night - Gotta Be Strong For Your Woman", "Leave a dungeon with Marin waiting outside", ACH_EV_MARIN_WORRY, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     {"LA-145", "Date Night - Women Love Bad Boys", "Break a pot with Marin along", ACH_EV_BAD_BOYS, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     {"LA-146", "Date Night - A Walk on the Beach", "Read Marin's note, find her at the beach and take her to the cliff in one session", ACH_EV_BEACH_DATE, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
+    {"LA-150", "The Shroomless Raccoon", "Sprinkle Magic Powder on the raccoon before the witch ever makes powder from a Sleepy Toadstool", ACH_EV_RACCOON, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Missable},
     {"LA-147", "Chattin' with the Cukeman", "Hear all four of a Cukeman's lines without leaving the screen", ACH_EV_CUKEMAN, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
     {"LA-148", "Coo Coo Cachoo", "Play the Ballad of the Wind Fish for the Walrus after waking him", ACH_EV_WALRUS, 0, 0, 1, Rule::Event, Badge::Music, Section::Misc},
     {"LA-151", "This Sounds... Familiar", "Hear a secret name's song on the file select", ACH_EV_NAME_SONG, 0, 0, 1, Rule::Event, Badge::Music, Section::Misc},
@@ -190,4 +191,3 @@
     {"LA-103", "Hot Head Hustler", "Defeat Hot Head without taking damage", 0x5e3b, 1, 0x8ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv08TurtleRock"},  // DoorOpen_Boss_L08_02D (987)
     {"LA-104", "Orb Obliterator", "Defeat the Evil Orb without taking damage", 0x5e3f, 1, 0x40ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv10ClothesDungeon"},  // DoorOpen_Boss_L10_04B (1022)
     {"LA-105", "Shadow Slayer", "Defeat every form of the Shadow Nightmares without taking damage", 0x5dde, 1, 0x1ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv09WindFishsEgg"},  // ShadowClear (240)
-    {"LA-106", "A Dream Come True", "Wake the Wind Fish without dying once", 0x5dde, 1, 0x1ULL, 1, Rule::Deathless, Badge::Moon, Section::Missable},  // ShadowClear (240) with the death count (0x5384) at 0
