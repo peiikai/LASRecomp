@@ -104,6 +104,10 @@ Stable IDs from LA-001 to LA-146 are in `runtime/achievement_rules.inc`. IDs tha
 - Untouchable (LA-154, Challenge, runtime/hle/nohit.c): the game beaten on a file followed from a new game and never hit. The
   first hit, cheat or Save Editor change marks the file's UUID in `achievements-nohit.log` at once, so reloading an
   earlier save of it doesn't help.
+- "Not possible" notes: the list marks rows the save in play can no longer earn (Untouchable once the file is out,
+  A Dream Come True after a death, The Shroomless Raccoon once the witch has made powder, a toadstool is held or the
+  raccoon is already rescued), and in a seed the Randomizer rows that seed can't earn (`rando_ach_ruled_out`).
+  `LARECOMP_ACH_TAB=<n>` opens the page on tab n, for tests.
 - Trophies (LT-001 to LT-007, Rule::Set): every achievement of a tab, and one for every achievement there is; the
   overlay checks them whenever something is earned.
 - Not brought over: the photo achievements (no Switch photos), the Master Stalfos and Gohma mini-boss mashers

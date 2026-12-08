@@ -566,6 +566,8 @@
 {"QUIT", "종료"},
 {"Randomizer", "랜더마이저"},
 {"Trophies", "트로피"},
+{"Not possible on this save", "이 세이브 데이터로는 달성할 수 없습니다"},
+{"Not possible in this seed", "이 시드로는 달성할 수 없습니다"},
 {"Settings", "설정"},
 {"Recomp for iOS", "iOS용 Recomp"},
 {"System", "시스템"},

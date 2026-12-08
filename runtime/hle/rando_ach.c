@@ -130,6 +130,17 @@ void rando_ach_seed_beaten(void) {
     atomic_fetch_or(&g_met, met);
 }
 
+// achievements_overlay.mm: the rows this seed can't earn any more (its settings don't match them, or the Hint Sheet,
+// the tracker, the Save Editor or a cheat ruled them out), for the list's note
+uint64_t rando_ach_ruled_out(void) {
+    if (!rando_seed()) return 0;
+    if (marker("ach_save_edited")) return (1ull << ROWS) - 1;
+    uint64_t out = 0;
+    for (int row = 1; row <= ROWS; row++)
+        if (!row_on(row)) out |= 1ull << (row - 1);
+    return out;
+}
+
 // Game thread, every frame (ach_events.c): the check tracker or a cheat on while a seed is played
 int game_in_play(void);
 void rando_ach_tick(void) {

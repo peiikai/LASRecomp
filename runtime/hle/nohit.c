@@ -81,6 +81,9 @@ void nohit_tick(void) {
     hp_was = hp, g_fresh = false;
 }
 
+// achievements_overlay.mm: the file in play can't earn Untouchable (hit, or not followed from a new game)
+bool nohit_file_ruled_out(void) { return g_uuid[0] && g_state != CLEAN; }
+
 // run_timer.c: the ending outside a seed
 void nohit_game_beaten(void) {
     if (g_state == CLEAN && !rando_seed_dir()) ach_events_raise(ACH_EV_NOHIT, "the game beaten without a hit");

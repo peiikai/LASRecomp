@@ -566,6 +566,8 @@
 {"QUIT", "結束"},
 {"Randomizer", "隨機化"},
 {"Trophies", "獎盃"},
+{"Not possible on this save", "此存檔已無法達成"},
+{"Not possible in this seed", "此種子無法達成"},
 {"Settings", "設定"},
 {"Recomp for iOS", "為iOS重新編譯"},
 {"System", "系統"},
