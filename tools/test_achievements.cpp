@@ -20,7 +20,7 @@ int main(int argc,char **argv) {
     assert(argc==2); std::string path=argv[1];
     std::set<std::string> ids;
     for(const auto &r:catalog()) { assert(ids.insert(r.id).second); assert(r.bytes<=8); assert(r.offset+r.bytes<=SaveSize); }
-    assert(catalog().size()==128);
+    assert(catalog().size()==135);
     Tracker tr; assert(tr.open(path)); Save s=fresh();
     assert(tr.sample(s.data(),s.size()).empty());
     const uint64_t shells20=(1ULL<<20)-1, shells40=(1ULL<<40)-1;
