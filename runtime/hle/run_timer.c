@@ -90,6 +90,8 @@ static void finish_run(const char *why) {
     livesplit_cmd("pausegametime");
     // the credits: a race seed's spoiler log opens from now on (runtime/ui/rando_tab.mm)
     const char *dir = rando_seed_dir();
+    extern void rando_ach_seed_beaten(void);  // (randomizer achievements: rando_ach.c)
+    if (dir) rando_ach_seed_beaten();
     if (dir) {
         char p[1100];
         snprintf(p, sizeof p, "%s/race_done", dir);

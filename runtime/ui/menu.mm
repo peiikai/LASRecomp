@@ -46,10 +46,12 @@ extern "C" {
 #include "../nvn/season.h"
 #include "../nvn/weather.h"
 }
+#include "../game_addresses.h"
 #include "../menu_sfx.h"
 #include "menu.h"
 void input_reset(void);
 void save_editor_draw(float scale);  // save_editor.mm
+extern "C" void rando_ach_save_edited(void);  // (runtime/hle/rando_ach.c)
 extern "C" int game_in_play(void);  // hle/warp.c
 void save_editor_on_open(void);
 void rando_tab_draw(float scale);
@@ -1789,7 +1791,15 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
         case 0: tab_display(); break;
         case 1: tab_audio(); break;
         case 2:
-            if (game_in_play()) save_editor_draw(scale);
+            if (game_in_play()) {
+                // (a seed: an edit made here keeps its Randomizer achievements out of reach - runtime/hle/rando_ach.c)
+                static uint8_t before[0x5ee0];
+                const uint8_t *live = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+                bool seed = rando_seed_dir() != nullptr;
+                if (seed) memcpy(before, live, sizeof before);
+                save_editor_draw(scale);
+                if (seed && memcmp(before, live, sizeof before)) rando_ach_save_edited();
+            }
             else ImGui::TextDisabled("%s", L("Load a save to edit it."));
             break;
         case 3: rando_tab_draw(scale); break;

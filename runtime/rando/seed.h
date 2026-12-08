@@ -32,6 +32,8 @@ bool rando_seed_bool(const RandoSeed *s, const char *key);                 // th
 int64_t rando_seed_int(const RandoSeed *s, const char *key, int64_t dflt); // a whole number, else dflt
 const char *rando_seed_str(const RandoSeed *s, const char *key);           // a string, else NULL
 bool rando_seed_has(const RandoSeed *s, const char *key);
+bool rando_seed_list_has(const RandoSeed *s, const char *key, const char *item);  // a list holding this string
+int rando_seed_list_len(const RandoSeed *s, const char *key);  // a list's length, -1 if not a list
 
 // tables: the per-seed data the runtime hooks read (pots, digs, door jumps, tracker, ...), each the lines of a
 // tab-separated table whose row format is documented at its reader. Names (seed.c kTables): "pots", "door_jumps", ...
