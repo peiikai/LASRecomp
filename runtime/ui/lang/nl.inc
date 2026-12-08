@@ -2223,3 +2223,7 @@
 {"Device Notifications", "Apparaatmeldingen"},
 {"A pop-up in the top right corner when a controller connects or disconnects.", "Een melding rechtsboven als een controller verbinding maakt of loskoppelt."},
 {"Achievement Notifications", "Prestatiemeldingen"},
+// Interface > Skip ReAwakening Menu (launcher.mm), and its update pop-up
+{"Skip ReAwakening Menu", "ReAwakening-menu overslaan"},
+{"Goes straight into the game when you launch ReAwakening.", "Start meteen het spel als je ReAwakening opent."},
+{"Quit > Return to Launcher to update.", "Afsluiten > Terug naar launcher om bij te werken."},

@@ -2223,3 +2223,7 @@
 {"Device Notifications", "Notifiche dei dispositivi"},
 {"A pop-up in the top right corner when a controller connects or disconnects.", "Un avviso in alto a destra quando un controller si collega o si scollega."},
 {"Achievement Notifications", "Notifiche degli obiettivi"},
+// Interface > Skip ReAwakening Menu (launcher.mm), and its update pop-up
+{"Skip ReAwakening Menu", "Salta il menu di ReAwakening"},
+{"Goes straight into the game when you launch ReAwakening.", "Avvia subito il gioco quando apri ReAwakening."},
+{"Quit > Return to Launcher to update.", "Esci > Torna al launcher per aggiornare."},
