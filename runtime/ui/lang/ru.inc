@@ -773,7 +773,8 @@
 {"Done", "Готово"},
 // runtime/ui/osk.mm
 {"Enter text", "Введите текст"},
-{"%s  type      %s  delete      %s  OK      (%d / %d)", "%s  ввод      %s  удалить      %s  OK      (%d / %d)"},
+{"type", "ввод"},
+{"delete", "удалить"},
 {"Space", "Пробел"},
 {"Delete", "Удалить"},
 // runtime/ui/pickup_flyin.mm

@@ -773,7 +773,8 @@
 {"Done", "完成"},
 // runtime/ui/osk.mm
 {"Enter text", "输入文字"},
-{"%s  type      %s  delete      %s  OK      (%d / %d)", "%s  输入      %s  删除      %s  确定      (%d / %d)"},
+{"type", "输入"},
+{"delete", "删除"},
 {"Space", "空格"},
 {"Delete", "删除"},
 // runtime/ui/pickup_flyin.mm

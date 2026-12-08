@@ -773,7 +773,8 @@
 {"Done", "Klaar"},
 // runtime/ui/osk.mm
 {"Enter text", "Tekst invoeren"},
-{"%s  type      %s  delete      %s  OK      (%d / %d)", "%s  typen      %s  wissen      %s  OK      (%d / %d)"},
+{"type", "typen"},
+{"delete", "wissen"},
 {"Space", "Spatie"},
 {"Delete", "Wissen"},
 // runtime/ui/pickup_flyin.mm
