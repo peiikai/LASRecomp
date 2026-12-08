@@ -33,6 +33,7 @@
 #include "plastic.h"
 #include "notice.h"
 #include "../discord.h"
+#include "../crashreport.h"
 #include "ios_export_ui.h"
 #include "live_preview.h"
 #include "menu.h"
@@ -2705,12 +2706,12 @@ extern "C" void launcher_run(const char *root) {
         static bool skip_once;
         bool first = !skip_once;  // (later ones: Return to Launcher, the whole start screen)
         bool can = g_menu_skip_ok && first && g_settings.skip_menu && status.empty() && !g_busy && page == MAIN &&
-                   g_settings.aspect_asked && g_old_app_state == 0 && g_notice.empty();
+                   g_settings.aspect_asked && g_old_app_state == 0 && g_notice.empty() && !crashreport_should_ask();
         skip_once = true;
         if (g_menu_skip_ok && g_settings.skip_menu && !can && first)
             fprintf(stderr, "[launcher] Skip ReAwakening Menu: the start screen this time (%s)\n",
                     !status.empty() || g_busy ? "game files not ready" : g_old_app_state || !g_notice.empty() ? "a notice"
-                                                                       : "the aspect ratio question");
+                    : !g_settings.aspect_asked ? "the aspect ratio question" : "the crash reports question");
         g_prep_only = can;
         if (can) {
             fprintf(stderr, "[launcher] Skip ReAwakening Menu: preparing shaders, then the game\n");
