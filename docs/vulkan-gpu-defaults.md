@@ -8,11 +8,11 @@ switch or the default for that GPU (`[vk] ...` lines near the start).
 
 The defaults are set in `runtime/nvn/vulkan/exec.c` (`vk_exec_init` and nearby) and `runtime/nvn/vulkan/device.c`.
 
-Vendor IDs: 0x13B5 Arm (Mali), 0x5143 Qualcomm (Adreno), 0x8086 Intel, 0x1002 AMD.
+Vendor IDs: 0x13B5 Arm (Mali), 0x5143 Qualcomm (Adreno), 0x10DE NVIDIA, 0x8086 Intel, 0x1002 AMD.
 
 | Default | Where it's on | Tested on | Added | Switch |
 |---|---|---|---|---|
-| Structured shaders (static branch stacks, no jump loop) | Mali, Adreno | PanVK (RK3588), Turnip | #562 | `LARECOMP_VK_STRUCTURE` |
+| Structured shaders (static branch stacks, no jump loop) | Mali, Adreno, NVIDIA, Intel, AMD | PanVK (RK3588), Turnip; RTX 3080 Ti, driver 610.88 (8-22% less GPU time at 4x resolution); Intel UHD Graphics 770 (i9-12900K), Windows: 15-17 ms instead of 20-27 ms per frame at full resolution, 47-55 fps instead of 30, about half the first-run shader build; ReTri #210: UHD Graphics (i3-1215U, driver 101.7088); AMD in ReTri (#137, #149 there): no problems; GPU time 1.49 -> 1.42 ms on one card; Linux RADV: RX 9070 XT about 5% less GPU time, a Vega APU 25-30 -> 30-40 fps | #562 | `LARECOMP_VK_STRUCTURE` with `LARECOMP_VK_STATIC_STACKS` (both `=0` for the old jump loop) |
 | c1 inlined, hot constant buffer words as push constants | Mali, Adreno | PanVK; Turnip (Adreno 643) | #563, #579 | `LARECOMP_VK_PUSH_CB`, `LARECOMP_VK_INLINE_C1` |
 | No constant-buffer push constants (c1 still inlined) | Qualcomm's own driver | Adreno X2-90, Windows driver E17.52.12.00: most of the picture black with them, or with fragment words only (`LARECOMP_VK_PUSH_VS=0`) the file select's text missing | #779 | `LARECOMP_VK_PUSH_CB` |
 | Fragment quad shuffles through derivatives (no subgroup operations in fragment shaders) | drivers that list subgroups for compute only (Turnip on Adreno 6xx) | Turnip 26.0 / 26.2, Adreno 650 (Retroid Pocket 5): a GPU hang in Marin and Tarin's house without it | | `LARECOMP_VK_QUAD_DERIV` |
