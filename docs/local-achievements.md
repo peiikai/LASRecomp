@@ -82,11 +82,12 @@ Stable IDs from LA-001 to LA-146 are in `runtime/achievement_rules.inc`. IDs tha
   lookup of a message by its label (`MSG_LABEL_SITE`, main+0x10aaf5c; 1.0.1 / 1.1.0: main+0x10ab02c) hands the
   label to `ach_events.c`, which compares it with the labels the event flows use. One line is enough for the talking
   trees, the Yarna skull, Kiki vs. Bow-Wow, Richard and Bow-Wow, powder on the Ghost's grave (its only entry plays the
-  powder), Marin at the Trendy Game and the Trendy Game closing. Bow-Wow's bark at a buried treasure
+  powder), the Trendy Game owner's line after Marin plays (`AngryGameCreek`) and the Trendy Game closing. Bow-Wow's bark at a buried treasure
   (`BowwowDigHole`) only arms LA-140: it unlocks when a Secret Seashell or Heart Piece is dug up in that level with
   Bow-Wow still along, within five minutes. The hippo's three
   lines count in one visit to the house; Marin's dungeon-exit lines, her pot, drawer and cucco lines, and her note,
-  the beach and the cliff count in one session. `LARECOMP_ACH_LIVE_LOG` logs every label shown.
+  the beach and the cliff count in one session. Marin's second pot line and her fourth dungeon-exit line
+  are 1 in 64 rolls in the game itself. `LARECOMP_ACH_LIVE_LOG` logs every label shown.
 - Not brought over: the photo achievements (no Switch photos), the Master Stalfos and Gohma mini-boss mashers
   (skipped), and You Monster! (Mabe Village's animals can't be hurt on Switch).
 - Missable (LA-096 to LA-106): each dungeon boss and the Evil Orb beaten without taking damage, all Shadow
