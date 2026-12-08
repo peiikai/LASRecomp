@@ -32,11 +32,12 @@ enum {
     ACH_EV_NAME_SONG,     // a secret name's song on the file select (Zelda, Totakeke or Marin)
     ACH_EV_COMPOSER,      // the song Richard's house plays after a long wait
     ACH_EV_CUCCOS,        // a cucco calls its flock
-};  // (at most 32: ach_events_take's bits)
+    ACH_EV_NOHIT,         // the game beaten on a file that was never hit (runtime/hle/nohit.c)
+};  // (at most 64: ach_events_take's bits)
 #ifdef __cplusplus
 extern "C" {
 #endif
-uint32_t ach_events_take(void);  // event bits raised since the last call (cleared)
+uint64_t ach_events_take(void);  // event bits raised since the last call (cleared)
 #ifdef __cplusplus
 }
 #endif

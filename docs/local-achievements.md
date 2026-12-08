@@ -98,7 +98,14 @@ Stable IDs from LA-001 to LA-146 are in `runtime/achievement_rules.inc`. IDs tha
   still never count in a seed. Each row is the seed beaten (the run timer's ending: the Wind Fish or the Triforce
   hunt) with the active seed's settings matching the row; the tab lists them easiest first. Three
   things the seed can't tell are marker files in its folder: `ach_hint_sheet_used`, `ach_tracker_used` (the check
-  tracker is an app setting) and `ach_save_edited` (any Save Editor change; it rules the whole seed out).
+  tracker is an app setting) and `ach_save_edited` (a Save Editor change, a one-time cheat, or an always-on cheat
+  left on; it rules the whole seed out). Glass Cannon (LR-041) needs the seed's own One-hit KO (Fun and Wacky), which
+  the Gameplay setting can't turn off in that seed.
+- Untouchable (LA-154, Challenge, runtime/hle/nohit.c): the game beaten on a file followed from a new game and never hit. The
+  first hit, cheat or Save Editor change marks the file's UUID in `achievements-nohit.log` at once, so reloading an
+  earlier save of it doesn't help.
+- Trophies (LT-001 to LT-007, Rule::Set): every achievement of a tab, and one for every achievement there is; the
+  overlay checks them whenever something is earned.
 - Not brought over: the photo achievements (no Switch photos), the Master Stalfos and Gohma mini-boss mashers
   (skipped), and You Monster! (Mabe Village's animals can't be hurt on Switch).
 - Missable (LA-096 to LA-106): each dungeon boss and the Evil Orb beaten without taking damage, all Shadow

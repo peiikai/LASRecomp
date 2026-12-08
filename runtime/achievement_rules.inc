@@ -57,10 +57,17 @@
     {"LA-073", "Color Below", "Meet the Color Dungeon guards", 0x5de3, 1, 0x01, 1, Rule::Bits, Badge::Dungeon, Section::Story},  // Lv10VisitClear (280)
     {"LA-074", "New Clothes!", "Claim the Fairy Queen's reward", 0x5ded, 1, 0x10, 1, Rule::Bits, Badge::Dungeon, Section::Story},  // Lv10DungeonClear (364)
     {"LA-075", "First Catch", "Land a small or big fish at the pond", 0x5dee, 1, 0x30, 1, Rule::Count, Badge::Fish, Section::Challenge},  // SmallFishFirstGet / BigFishFirstGet (372/373)
-    {"LA-076", "A Fish Tale", "Earn the 150 cm fishing reward", 0x5de8, 1, 0x08, 1, Rule::Bits, Badge::Fish, Section::Challenge},  // 150cmFirstGet (323)
     {"LA-077", "Trendy Treasure", "Win the Yoshi Doll at the Trendy Game", 0x555a, 1, 0xff, 1, Rule::Equal, Badge::Prize, Section::Challenge},
+    {"LA-124", "Beetles Are the Bomb!", "In the room left of Tail Cave's entrance, defeat both Hardhat Beetles at once", ACH_EV_BEETLES, 0, 0, 1, Rule::Event, Badge::Dungeon, Section::Challenge},  // runtime/hle/ach_events.c
+    {"LA-128", "The Giant Ghini and Friends", "Defeat the four Ghini in the top-right of the graveyard in one visit", ACH_EV_GHINI, 0, 0, 1, Rule::Event, Badge::Sword, Section::Challenge},
     {"LA-078", "Dungeon Designer", "Clear Dampe's first Chamber Dungeon challenge", 0x5df2, 1, 0x01, 1, Rule::Bits, Badge::Dungeon, Section::Challenge},  // PanelCharengeClear01 (400)
+    {"LA-149", "Nutty Power Freak", "Pick up a Guardian Acorn while a Piece of Power is active, or the other way round", ACH_EV_NUTTY, 0, 0, 1, Rule::Event, Badge::Upgrade, Section::Challenge},
+    {"LA-129", "Ballad of the Pol's Voice", "Defeat the three Pol's Voices in Face Shrine with the Ocarina", ACH_EV_POLS_VOICE, 0, 0, 1, Rule::Event, Badge::Music, Section::Challenge},
+    {"LA-076", "A Fish Tale", "Earn the 150 cm fishing reward", 0x5de8, 1, 0x08, 1, Rule::Bits, Badge::Fish, Section::Challenge},  // 150cmFirstGet (323)
     {"LA-079", "Rapid Rider", "Earn the one-minute Rapids Ride reward", 0x5de8, 1, 0x40, 1, Rule::Bits, Badge::Rapids, Section::Challenge},  // 1minGaul (326)
+    {"LA-133", "Money over Troubled Water", "Collect 100 Rupees on one raft ride", ACH_EV_RAFT_RUPEES, 0, 0, 1, Rule::Event, Badge::Rapids, Section::Challenge},
+    {"LA-150", "The Shroomless Raccoon", "Sprinkle Magic Powder on the raccoon before the witch ever makes powder from a Sleepy Toadstool", ACH_EV_RACCOON, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Challenge},
+    {"LA-154", "Untouchable", "Beat the game without ever getting hit. One hit ends it for that file, even after reloading", ACH_EV_NOHIT, 0, 0, 1, Rule::Event, Badge::Heart, Section::Challenge},
     {"LA-080", "It Was All A Dream", "Defeat the final Nightmare and awaken the Wind Fish", 0x5dde, 1, 0x01, 1, Rule::Bits, Badge::Moon, Section::Story},  // ShadowClear (240)
     // RetroAchievements titles (Link's Awakening DX set by Spaghety, SporyTike and others), checked against the game's
     // event flows and in game.
@@ -96,16 +103,12 @@
     {"LA-121", "Facing the Tiny Face Shrine", "Get the Face Key without taking damage in the Ancient Ruins, outside or inside", 0x556c, 1, 0x20ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Field:11M,11N,11O,11P,12M,12N,12O,12P|ArmosShrine", true},  // the SouthShrine map region (scanned in game) and the shrine
     {"LA-122", "More Holes Than Swiss Cheese", "Get the Slime Key without taking damage. Go back through the cave to retry", 0x556c, 1, 0x8ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Field<RichardCave", true},  // the attempt starts as Link comes out of the cave behind Richard's villa
     {"LA-123", "Richard's Golden Leaves", "Collect the 5 Golden Leaves without taking damage. Leave the castle grounds to retry", 0x5582, 1, 0x1fULL, 1, Rule::Live, Badge::Trade, Section::Missable, 0, 0, "Field:05I,05J,05K,05L,06I,06J,06K,06L,07I,07J,07K,07L|KanaletCastle|KanaletCastleEnter", true},  // the castle grounds (KanaletCastle map region, scanned in game) and the castle
-    {"LA-124", "Beetles Are the Bomb!", "In the room left of Tail Cave's entrance, defeat both Hardhat Beetles at once", ACH_EV_BEETLES, 0, 0, 1, Rule::Event, Badge::Dungeon, Section::Challenge},  // runtime/hle/ach_events.c
     {"LA-125", "Where the Swamp Flowers Grow", "Have Bow-Wow eat all 9 Goponga Flowers without getting hurt or pressing A, B, X or Y. Leave the swamp to retry", ACH_EV_SWAMP, 0, 0, 1, Rule::Event, Badge::Figurine, Section::Missable},
     {"LA-126", "Am I Not Supposed to Use These?", "Win the first fight with Master Stalfos with Bomb Arrows", ACH_EV_BOMB_ARROWS, 0, 0, 1, Rule::Event, Badge::Dungeon, Section::Missable},
     {"LA-127", "The Chests of Tal Tal Mountain", "Open all five chests in the cave room on Tal Tal Mountain", 0x5e0d, 1, 0x3eULL, 1, Rule::Bits, Badge::Prize, Section::Collection},  // TBOX_OPEN_Tamaranch05_04A_1..5 (617-621)
-    {"LA-128", "The Giant Ghini and Friends", "Defeat the four Ghini in the top-right of the graveyard in one visit", ACH_EV_GHINI, 0, 0, 1, Rule::Event, Badge::Sword, Section::Challenge},
-    {"LA-129", "Ballad of the Pol's Voice", "Defeat the three Pol's Voices in Face Shrine with the Ocarina", ACH_EV_POLS_VOICE, 0, 0, 1, Rule::Event, Badge::Music, Section::Challenge},
     {"LA-130", "The Great Fairies of Koholint Island", "Get healed by all four Great Fairies in one session", ACH_EV_FAIRIES, 0, 0, 1, Rule::Event, Badge::Heart, Section::Misc},
     {"LA-131", "A Ghostly Escort", "Take the Ghost to his house and his grave in one session", ACH_EV_GHOST_ESCORT, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Missable},
     {"LA-132", "Date Night - All Is Not Well", "Jump into the well with Marin", ACH_EV_WELL_MARIN, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
-    {"LA-133", "Money over Troubled Water", "Collect 100 Rupees on one raft ride", ACH_EV_RAFT_RUPEES, 0, 0, 1, Rule::Event, Badge::Rapids, Section::Challenge},
     {"LA-134", "The Confusing Owl Statues", "Read all nine owl statues outside the dungeons in one session", ACH_EV_OWLS, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
     {"LA-135", "The Talking Timber", "Talk to a talking tree", ACH_EV_TALKING_TREE, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
     {"LA-136", "Advice From the Dead", "Sprinkle Magic Powder on the skull in Yarna Desert", ACH_EV_DESERT_SKULL, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
@@ -121,8 +124,6 @@
     {"LA-146", "Date Night - A Walk on the Beach", "Read Marin's note, find her at the beach and take her to the cliff in one session", ACH_EV_BEACH_DATE, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     {"LA-147", "Chattin' with the Cukeman", "Hear all four of a Cukeman's lines without leaving the screen", ACH_EV_CUKEMAN, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
     {"LA-148", "Coo Coo Cachoo", "Play the Ballad of the Wind Fish for the Walrus after waking him", ACH_EV_WALRUS, 0, 0, 1, Rule::Event, Badge::Music, Section::Misc},
-    {"LA-149", "Nutty Power Freak", "Pick up a Guardian Acorn while a Piece of Power is active, or the other way round", ACH_EV_NUTTY, 0, 0, 1, Rule::Event, Badge::Upgrade, Section::Challenge},
-    {"LA-150", "The Shroomless Raccoon", "Sprinkle Magic Powder on the raccoon before the witch ever makes powder from a Sleepy Toadstool", ACH_EV_RACCOON, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Challenge},
     {"LA-151", "This Sounds... Familiar", "Hear a secret name's song on the file select", ACH_EV_NAME_SONG, 0, 0, 1, Rule::Event, Badge::Music, Section::Misc},
     {"LA-152", "A Composer's Secret", "Wait in Richard's villa until a special song plays", ACH_EV_COMPOSER, 0, 0, 1, Rule::Event, Badge::Music, Section::Misc},
     {"LA-153", "Cuccos Gone Wild", "Hit a cucco until its flock attacks", ACH_EV_CUCCOS, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
@@ -167,7 +168,16 @@
     {"LR-014", "Lost in the Maze", "Beat a seed with decoupled dungeon room shuffle", 14, 0, 0, 1, Rule::Rando, Badge::Dungeon, Section::Randomizer},
     {"LR-039", "No Help Wanted", "Beat a seed with Hints off, without ever using the Hint Sheet", 39, 0, 0, 1, Rule::Rando, Badge::Hidden, Section::Randomizer},
     {"LR-040", "Off the Grid", "Beat a decoupled entrance seed without ever turning on the check tracker", 40, 0, 0, 1, Rule::Rando, Badge::Moon, Section::Randomizer},
+    {"LR-041", "Glass Cannon", "Beat a seed with One-hit KO on", 41, 0, 0, 1, Rule::Rando, Badge::Heart, Section::Randomizer},
     {"LR-018", "Everything Everywhere", "Beat a seed with every sanity, all dungeon items, decoupled entrances and rooms, both souls, and random enemies with mini-bosses", 18, 0, 0, 1, Rule::Rando, Badge::Heart, Section::Randomizer},
+    // Trophies (LT-): every achievement of a tab (Rule::Set: offset = the Section, 99 = all of them but the Trophies)
+    {"LT-001", "Storyteller", "Earn every Story achievement", 0, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-002", "Collector", "Earn every Collection achievement", 1, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-003", "Challenger", "Earn every Challenge achievement", 2, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-004", "Odds and Ends", "Earn every Misc achievement", 3, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-005", "Nothing Missed", "Earn every Missable achievement", 4, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-006", "Seed Master", "Earn every Randomizer achievement", 5, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},
+    {"LT-007", "The Wind Fish's Dream", "Earn every other achievement", 99, 0, 0, 1, Rule::Set, Badge::Moon, Section::Trophies},
     // Live (Missable): the boss's own defeat flag (its first level switch) turning on with Link unhurt since he entered
     // the room. The second switch is the intro's DemoClear flag.
     {"LA-096", "Moldorm Mutilator", "Defeat Moldorm without taking damage", 0x5e20, 1, 0x2ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv01TailCave"},  // DoorOpen_Btl_L01_04G_Boss (769)

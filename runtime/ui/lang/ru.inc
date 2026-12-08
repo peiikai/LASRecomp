@@ -298,6 +298,8 @@
 {"How much damage each hit does, from half up to eight times normal.", "Сколько урона наносит каждый удар: от половины до восьмикратного."},
 {"One-hit KO", "С одного удара"},
 {"One hit and Link is down, no matter how many hearts he has.", "Один удар — и Линк повержен, сколько бы у него ни было сердец."},
+{"This seed has One-hit KO on.", "В этом сиде включено «С одного удара»."},
+{"One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.", "Один удар — и Линк повержен, сколько бы сердец у него ни было. Настройка игрового процесса не может отключить это в этом сиде."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Кукла"},
 {"Ribbon", "Бантик"},
@@ -563,6 +565,7 @@
 {"SET UP GAME FILES", "УСТАНОВИТЬ ФАЙЛЫ ИГРЫ"},
 {"QUIT", "ВЫХОД"},
 {"Randomizer", "Рандомайзер"},
+{"Trophies", "Трофеи"},
 {"Settings", "Настройки"},
 {"Recomp for iOS", "Recomp для iOS"},
 {"System", "Система"},

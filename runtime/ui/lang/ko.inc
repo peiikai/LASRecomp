@@ -298,6 +298,8 @@
 {"How much damage each hit does, from half up to eight times normal.", "공격 한 번에 받는 대미지입니다. 보통의 절반부터 8배까지 고를 수 있습니다."},
 {"One-hit KO", "한 방에 KO"},
 {"One hit and Link is down, no matter how many hearts he has.", "하트가 몇 개든 한 번 맞으면 링크가 쓰러집니다."},
+{"This seed has One-hit KO on.", "이 시드는 한 방에 KO가 켜져 있습니다."},
+{"One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.", "하트가 몇 개든 한 번 맞으면 링크가 쓰러집니다. 이 시드에서는 게임플레이 설정으로 끌 수 없습니다."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "인형"},
 {"Ribbon", "리본"},
@@ -563,6 +565,7 @@
 {"SET UP GAME FILES", "게임 파일 설정"},
 {"QUIT", "종료"},
 {"Randomizer", "랜더마이저"},
+{"Trophies", "트로피"},
 {"Settings", "설정"},
 {"Recomp for iOS", "iOS용 Recomp"},
 {"System", "시스템"},

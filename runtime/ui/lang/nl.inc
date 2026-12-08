@@ -298,6 +298,8 @@
 {"How much damage each hit does, from half up to eight times normal.", "Hoeveel schade elke treffer doet, van de helft tot acht keer normaal."},
 {"One-hit KO", "In één klap KO"},
 {"One hit and Link is down, no matter how many hearts he has.", "Eén treffer en Link gaat neer, hoeveel hartjes hij ook heeft."},
+{"This seed has One-hit KO on.", "Deze seed heeft In één klap KO aan."},
+{"One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.", "Eén klap en Link gaat neer, hoeveel harten hij ook heeft. De Gameplay-instelling kan het in deze seed niet uitzetten."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Knuffel"},
 {"Ribbon", "Strikje"},
@@ -563,6 +565,7 @@
 {"SET UP GAME FILES", "SPELBESTANDEN INSTELLEN"},
 {"QUIT", "AFSLUITEN"},
 {"Randomizer", "Randomizer"},
+{"Trophies", "Trofeeën"},
 {"Settings", "Instellingen"},
 {"Recomp for iOS", "Recomp voor iOS"},
 {"System", "Systeem"},

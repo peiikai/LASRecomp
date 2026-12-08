@@ -298,6 +298,8 @@
 {"How much damage each hit does, from half up to eight times normal.", "Cuánto daño hace cada golpe, desde la mitad hasta ocho veces lo normal."},
 {"One-hit KO", "Muerte súbita"},
 {"One hit and Link is down, no matter how many hearts he has.", "Un golpe y Link cae, tenga los corazones que tenga."},
+{"This seed has One-hit KO on.", "Esta semilla tiene Muerte súbita activada."},
+{"One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.", "Un golpe y Link cae, tenga los corazones que tenga. El ajuste de Jugabilidad no puede desactivarlo en esta semilla."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Figura"},
 {"Ribbon", "Lazo"},
@@ -563,6 +565,7 @@
 {"SET UP GAME FILES", "PREPARAR ARCHIVOS"},
 {"QUIT", "SALIR"},
 {"Randomizer", "Randomizer"},
+{"Trophies", "Trofeos"},
 {"Settings", "Ajustes"},
 {"Recomp for iOS", "Recomp para iOS"},
 {"System", "Sistema"},
