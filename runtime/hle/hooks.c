@@ -64,7 +64,9 @@ int rt_text_snap(void);
     X(EFFECT_BONE_SITE) \
     X(TEXT_RATE_SITE) \
     X(TEXT_SNAP_SITE) \
-    X(MSG_LABEL_SITE)
+    X(MSG_LABEL_SITE) \
+    X(BGM_PLAY_SITE) \
+    X(CUCCO_ATTACK_SITE)
 enum {
 #define X(name) H_##name,
     HOOK_SITES(X)
@@ -155,6 +157,16 @@ int rt_hook(Cpu *c, uint64_t site) {
     case H_MSG_LABEL_SITE: {  // MSG_LABEL_SITE - mov x8, x3: a message looked up by its label (x2, length x3)
         extern void ach_events_message(uint64_t label, uint64_t len);  // (achievements: ach_events.c)
         ach_events_message(c->x[2], c->x[3]);
+        return 0;
+    }
+    case H_BGM_PLAY_SITE: {  // BGM_PLAY_SITE - sub sp, sp, #0x100: a song started, x1 -> {name, length}
+        extern void ach_events_bgm(uint64_t name, uint64_t len);  // (achievements: ach_events.c)
+        if (c->x[1]) ach_events_bgm(LD64(c->x[1]), LD64(c->x[1] + 8));
+        return 0;
+    }
+    case H_CUCCO_ATTACK_SITE: {  // CUCCO_ATTACK_SITE - mov w8, #1: a cucco out of life calls its flock
+        extern void ach_events_cucco(void);  // (achievements: ach_events.c)
+        ach_events_cucco();
         return 0;
     }
     case H_TEXT_SNAP_SITE:  // TEXT_SNAP_SITE - b.lt: text short of the page's end; Instant takes the "at the end" path

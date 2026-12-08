@@ -1067,6 +1067,11 @@ TEXT_SNAP_SITE = A.TEXT_SNAP_SITE  # b.lt: the frame is short of the page's end
 # A message looked up by its label (main+0x10aaf40: x1 the message manager, x2 / x3 the label and its length, e.g.
 # "TalkingTree" of Npc:TalkingTree), as a message window opens: local achievements for dialogue (ach_events.c).
 MSG_LABEL_SITE = A.MSG_LABEL_SITE  # mov x8, x3
+# A song started (main+0x9fd60: x1 points at {name, length}, e.g. "BGM_ZELDA_NAME" from the file select's name
+# check or "BGM_RICHARD_230" from Richard's house): local achievements for songs (ach_events.c).
+BGM_PLAY_SITE = A.BGM_PLAY_SITE  # sub sp, sp, #0x100: the function's first instruction
+# A cucco out of life calls its flock (main+0x97d120 sets its attack byte here): Cuccos Gone Wild (ach_events.c).
+CUCCO_ATTACK_SITE = A.CUCCO_ATTACK_SITE  # mov w8, #1
 
 # ---- hook sites: the instruction stays as it is; just before it the runtime's rt_hook (runtime/hle/hooks.c) is asked
 # what to do - 0 run it, 1 the hook did it all, 2.. jump to the site's first.. target (each a label in its function).
@@ -1114,4 +1119,6 @@ HOOKS = {
     TEXT_RATE_SITE: (0xb9028408, (), 'str w8, [x0, #0x284]: a message pane\'s text step, set as a window opens (#681)'),
     TEXT_SNAP_SITE: (0x540002cb, (), 'b.lt: message text short of the page\'s end, Instant shows it all (#681)'),
     MSG_LABEL_SITE: (0xaa0303e8, (), 'mov x8, x3: a message looked up by its label (achievements)'),
+    BGM_PLAY_SITE: (0xd10403ff, (), 'sub sp, sp, #0x100: a song started by name (achievements)'),
+    CUCCO_ATTACK_SITE: (0x320003e8, (), 'mov w8, #1: a cucco calls its flock (achievements)'),
 }

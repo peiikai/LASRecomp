@@ -119,6 +119,13 @@
     {"LA-144", "Date Night - Gotta Be Strong For Your Woman", "Leave a dungeon with Marin waiting outside", ACH_EV_MARIN_WORRY, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     {"LA-145", "Date Night - Women Love Bad Boys", "Break a pot with Marin along", ACH_EV_BAD_BOYS, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
     {"LA-146", "Date Night - A Walk on the Beach", "Read Marin's note, find her at the beach and take her to the cliff in one session", ACH_EV_BEACH_DATE, 0, 0, 1, Rule::Event, Badge::Music, Section::Missable},
+    {"LA-147", "Chattin' with the Cukeman", "Hear all four of a Cukeman's lines without leaving the screen", ACH_EV_CUKEMAN, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
+    {"LA-148", "Coo Coo Cachoo", "Play the Ballad of the Wind Fish for the Walrus after waking him", ACH_EV_WALRUS, 0, 0, 1, Rule::Event, Badge::Music, Section::Misc},
+    {"LA-149", "Nutty Power Freak", "Pick up a Guardian Acorn while a Piece of Power is active, or the other way round", ACH_EV_NUTTY, 0, 0, 1, Rule::Event, Badge::Upgrade, Section::Challenge},
+    {"LA-150", "The Shroomless Raccoon", "Sprinkle Magic Powder on the raccoon before the witch ever makes powder from a Sleepy Toadstool", ACH_EV_RACCOON, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Challenge},
+    {"LA-151", "This Sounds... Familiar", "Hear a secret name's song on the file select", ACH_EV_NAME_SONG, 0, 0, 1, Rule::Event, Badge::Music, Section::Misc},
+    {"LA-152", "A Composer's Secret", "Wait in Richard's villa until a special song plays", ACH_EV_COMPOSER, 0, 0, 1, Rule::Event, Badge::Music, Section::Misc},
+    {"LA-153", "Cuccos Gone Wild", "Hit a cucco until its flock attacks", ACH_EV_CUCCOS, 0, 0, 1, Rule::Event, Badge::Hidden, Section::Misc},
     // Live (Missable): the boss's own defeat flag (its first level switch) turning on with Link unhurt since he entered
     // the room. The second switch is the intro's DemoClear flag.
     {"LA-096", "Moldorm Mutilator", "Defeat Moldorm without taking damage", 0x5e20, 1, 0x2ULL, 1, Rule::Live, Badge::Dungeon, Section::Missable, 0, 0, "Lv01TailCave"},  // DoorOpen_Btl_L01_04G_Boss (769)
