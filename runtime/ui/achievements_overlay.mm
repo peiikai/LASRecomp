@@ -23,7 +23,7 @@ extern "C" {
 #include "../hle.h"
 int game_in_play(void);
 const char *rando_seed_dir(void);
-uint64_t rando_ach_ruled_out(void);  // runtime/hle/rando_ach.c: Randomizer rows this seed can't earn
+uint64_t rando_ach_ruled_out(void);  // runtime/hle/rando_ach.c: Randomizer rows this seed has lost
 bool nohit_file_ruled_out(void);     // runtime/hle/nohit.c: Untouchable out of reach on the file in play
 uint64_t doorjump_player(uint64_t frame);  // runtime/hle/doorjump.c: PlayerCollision component, position at +0x80
 }
@@ -569,7 +569,7 @@ extern "C" void achievements_menu_draw(void) {
 
     // A note on rows the file (or the seed) in play can no longer earn: Untouchable after a hit, A Dream Come True after
     // a death, the raccoon once the witch has made powder or a Sleepy Toadstool is held (or he was already rescued),
-    // and in a seed the Randomizer rows it doesn't meet
+    // and in a seed the Randomizer rows it has lost (the Save Editor or a cheat, the Hint Sheet, the tracker)
     uint64_t seed_out = rando_seed_dir() && game_in_play() ? rando_ach_ruled_out() : 0;
     auto ruled_out = [&](const achievements::Rule &r) -> const char * {
         if (r.mode == achievements::Rule::Rando)
