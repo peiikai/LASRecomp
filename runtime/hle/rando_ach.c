@@ -1,6 +1,6 @@
 // Randomizer achievements (the LR- rules in runtime/achievement_rules.inc, Section::Randomizer): earned only in seeds,
-// each when its goal happens - the seed beaten (run_timer.c's ending, both goals) or a dungeon boss beaten (the boss's
-// own defeat flag) - while the active seed's settings (seed.json, runtime/rando/seed.h) match its row.
+// each when the seed is beaten (run_timer.c's ending: the Wind Fish or the Triforce hunt) while the active seed's
+// settings (seed.json, runtime/rando/seed.h) match its row.
 // The overlay (achievements_overlay.mm) takes the rows met and records them; vanilla rules never count in a seed.
 //
 // What the seed can't tell is kept per seed as marker files in its folder: the Hint Sheet used (hint_sheet.c), the
@@ -20,7 +20,6 @@
 #include "../hle.h"
 #include "../rt.h"
 
-enum { GOAL_SEED = 1, GOAL_BOSS = 2 };
 enum { ROWS = 40 };
 
 static _Atomic uint64_t g_met;  // rows met (bit n-1 = LR-00n), not yet taken by the overlay
@@ -60,9 +59,7 @@ static bool all_dungeon_items(void) {  // maps, compasses and stone beaks all sh
     return n == 0 || (n < 0 && str_is("dungeon-items", "all"));
 }
 
-static int goal(int row) { return (row >= 19 && row <= 28) || row == 37 || row == 38 ? GOAL_BOSS : GOAL_SEED; }
-
-static bool row_on(int row, bool companion) {
+static bool row_on(int row) {
     const RandoSeed *s = rando_seed();
     switch (row) {
     case 1: return true;
@@ -96,7 +93,7 @@ static bool row_on(int row, bool companion) {
     case 25: return str_is("shopsanity", "random") && rando_seed_has(s, "stealing") && !on("stealing") &&
                     !rando_seed_str(s, "stealing");
     case 26: return str_is("traps", "several") || str_is("traps", "many") || str_is("traps", "trapsanity");
-    case 27: return on("bad-pets") && companion;
+    case 27: return on("bad-pets");
     case 28: return on("randomize-enemies") && on("enemy-minibosses") && num("miniboss-frequency") >= 2;
     case 29: return rando_seed_str(s, "shopsanity") && !str_is("shopsanity", "off");
     case 30: return on("include-dampe");
@@ -120,41 +117,19 @@ static bool row_on(int row, bool companion) {
     return false;
 }
 
-// A goal reached: every row with that goal (the seed beaten covers the boss rows too) whose settings match
-static void reached(int g, bool companion) {
+// run_timer.c: the ending (the Wind Fish or the Triforce hunt) - every row whose settings match
+void rando_ach_seed_beaten(void) {
     if (!rando_seed()) return;
     if (marker("ach_save_edited")) { LOG("[achievements] rando: the Save Editor was used in this seed\n"); return; }
     uint64_t met = 0;
     for (int row = 1; row <= ROWS; row++)
-        if ((goal(row) == g || g == GOAL_SEED) && row_on(row, companion)) met |= 1ull << (row - 1);
-    LOG("[achievements] rando: %s, rows %llx\n", g == GOAL_SEED ? "seed beaten" : "dungeon boss beaten", (unsigned long long)met);
+        if (row_on(row)) met |= 1ull << (row - 1);
+    LOG("[achievements] rando: seed beaten, rows %llx\n", (unsigned long long)met);
     atomic_fetch_or(&g_met, met);
 }
-// run_timer.c: the ending (the Wind Fish or the Triforce hunt)
-void rando_ach_seed_beaten(void) {
-    const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
-    reached(GOAL_SEED, s[0x555d] != 0);
-}
 
-// Each dungeon boss's defeat flag (the same bytes as LA-096..104): Moldorm, Genie, Slime Eye, Angler Fish, Slime Eel,
-// Facade, Evil Eagle, Hot Head, Evil Orb
-static const struct { uint16_t off; uint8_t mask; } kBosses[] = {
-    {0x5e20, 0x02}, {0x5e23, 0x80}, {0x5e27, 0x10}, {0x5e29, 0x04}, {0x5e2f, 0x80},
-    {0x5e31, 0x08}, {0x5e36, 0x20}, {0x5e3b, 0x08}, {0x5e3f, 0x40},
-};
-static bool g_fresh = true;
-RT_ON_RESET(rando_ach_reset) { g_fresh = true; }
-
-// Game thread, every frame (ach_events.c)
+// Game thread, every frame (ach_events.c): the check tracker on while a seed is played
 int game_in_play(void);
 void rando_ach_tick(void) {
-    static uint16_t was;
-    if (!rando_seed_dir() || !game_in_play()) { g_fresh = true; return; }
-    if (g_settings.tracker) set_marker("ach_tracker_used");
-    const uint8_t *s = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
-    uint16_t now = 0;
-    for (int i = 0; i < 9; i++)
-        if (s[kBosses[i].off] & kBosses[i].mask) now |= 1u << i;
-    if (!g_fresh && (now & ~was)) reached(GOAL_BOSS, s[0x555d] != 0);
-    was = now, g_fresh = false;
+    if (rando_seed_dir() && game_in_play() && g_settings.tracker) set_marker("ach_tracker_used");
 }

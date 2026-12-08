@@ -96,7 +96,7 @@ Stable IDs from LA-001 to LA-146 are in `runtime/achievement_rules.inc`. IDs tha
   which Richard's house plays after 150 s; and a cucco calling its flock (`CUCCO_ATTACK_SITE`).
 - Randomizer tab (LR-001 to LR-040, runtime/hle/rando_ach.c): the only achievements a seed can earn; vanilla rules
   still never count in a seed. Each row is the seed beaten (the run timer's ending: the Wind Fish or the Triforce
-  hunt) or a dungeon boss beaten (the boss's defeat flag), with the active seed's settings matching the row. Three
+  hunt) with the active seed's settings matching the row; the tab lists them easiest first. Three
   things the seed can't tell are marker files in its folder: `ach_hint_sheet_used`, `ach_tracker_used` (the check
   tracker is an app setting) and `ach_save_edited` (any Save Editor change; it rules the whole seed out).
 - Not brought over: the photo achievements (no Switch photos), the Master Stalfos and Gohma mini-boss mashers
