@@ -2,7 +2,9 @@
 // runtime/nvn/display.c: shown, dropped or held. A thread waits for each present id in turn and passes on when it
 // completed. Only game frames get an id (not repeats, not Frame Generation's in-betweens: its presenter keeps its own
 // counts). After Super Odyssey PC Recomp (MIT, runtime/nvn/vulkan/pacing.c), which is built on this project.
-// On where the driver has both extensions; LARECOMP_VK_PRESENT_WAIT=0: off.
+// Only when asked for (LARECOMP_LOG_DISPLAY=1 or LARECOMP_VK_PRESENT_WAIT=1) and the driver has both extensions: the
+// counts are only logged then, and present wait has a history of driver and overlay trouble (only NVIDIA on Windows
+// has run it here). Otherwise the extensions aren't enabled, no present gets an id and no thread starts.
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -27,8 +29,8 @@ static pthread_mutex_t cmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 
 bool vk_pw_want(void) {
-    const char *e = getenv("LARECOMP_VK_PRESENT_WAIT");
-    return !e || atoi(e);
+    const char *e = getenv("LARECOMP_VK_PRESENT_WAIT"), *l = getenv("LARECOMP_LOG_DISPLAY");
+    return (e && atoi(e)) || (l && atoi(l));
 }
 
 static void *pw_thread(void *arg) {

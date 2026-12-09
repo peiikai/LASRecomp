@@ -381,9 +381,9 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_PACE` | 0 | Turn the frame pacer off (it holds the game's 30 fps mode when frames don't fit 60). |
 | `LARECOMP_VSYNC_LOCK` | 0 | Metal: don't lock the game's 60 Hz timer to the display. |
 | `LARECOMP_VSYNC_LOCK_AT` | ms | Where the lock puts each present's deadline: this long before the refresh that shows it. |
-| `LARECOMP_LOG_DISPLAY` | 0 / 1 | Every 10 s: images shown, dropped and held on screen, their spacing, and the lock's phase. |
+| `LARECOMP_LOG_DISPLAY` | 0 / 1 | Every 10 s: images shown, dropped and held on screen, their spacing, and the lock's phase (Vulkan: turns on present wait). |
 | `LARECOMP_LOG_SHOWN` | 0 / 1 | One line per image shown: when, the gap to the one before, and the vsync's time to screen. |
-| `LARECOMP_VK_PRESENT_WAIT` | 0 | Vulkan: don't time presents with present wait (no shown / held counts). |
+| `LARECOMP_VK_PRESENT_WAIT` | 1 | Vulkan: time presents with present wait (shown / held counts; also on with `LARECOMP_LOG_DISPLAY=1`). |
 | `LARECOMP_SIM_SLOW_FRAME_MS` | ms | Sleep this long every frame after frame 2600, to simulate a slow machine. |
 | `LARECOMP_SLOW_FRAME_UNTIL` | frame | With `LARECOMP_SIM_SLOW_FRAME_MS`: stop at that frame (recovery tests). |
 | `LARECOMP_SPIKE_MS` | ms | Stall the presenting thread this long every N frames. |
