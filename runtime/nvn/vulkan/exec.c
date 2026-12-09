@@ -4360,9 +4360,10 @@ static void gc_remembered_save(void) {
     if (!f) return;
     for (int k = 0; k < gc_n; k++)
         if (gc_remembered[k]) fprintf(f, "%llx\n", (unsigned long long)((uint64_t)k << gc_shift));
-    fclose(f);
-    remove("cache/gmem_chunks.txt");
-    rename("cache/gmem_chunks.txt.tmp", "cache/gmem_chunks.txt");
+    bool ok = !ferror(f);
+    ok &= fclose(f) == 0;
+    // (replaced in one step: removing the old list first lost it whenever the rename then failed)
+    if (!ok || !plat_replace_file("cache/gmem_chunks.txt.tmp", "cache/gmem_chunks.txt")) remove("cache/gmem_chunks.txt.tmp");
 }
 static void gc_remember(int k) {
     if (gc_remembered[k]) return;
