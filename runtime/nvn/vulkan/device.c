@@ -643,6 +643,8 @@ static void create_device(void) {
     if (g_vk.custom_border) ext[n_ext++] = VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
     g_vk.divisor = has_ext(ep, ne, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
     if (g_vk.divisor) ext[n_ext++] = VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME;
+    g_vk.stencil_export = has_ext(ep, ne, VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);  // (sharp UI's depth copy, exec.c)
+    if (g_vk.stencil_export) ext[n_ext++] = VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME;
     g_vk.host_import = has_ext(ep, ne, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);  // guest heap as a GPU buffer (exec.c)
     if (getenv("LARECOMP_VK_NO_HOST_IMPORT")) g_vk.host_import = false;  // (tests the copies, exec.c gmir_, on any GPU)
 #ifdef __ANDROID__
@@ -1786,6 +1788,8 @@ static int ip_mids(TexBackend *b, uint64_t frame) {  // (the in-betweens shown)
 // The GPU side of a present (the render thread when it's on, rqueue.c): the present pass, the overlay, shots.
 // frame: the number of this present (the game thread's frame when it was queued).
 void backend_present_now(NvnTexture *t, uint64_t frame) {
+    extern void vk_sharp_ui_flush(void);
+    vk_sharp_ui_flush();  // (sharp UI, exec.c: a composite with nothing drawn over it gets its cut first)
     if (pp_on < 0) pp_on = getenv("LARECOMP_VK_PROF") != NULL;
     if (pp_on) pp_t = SDL_GetTicksNS();
     TexBackend *b = vk_tex(t, true);
@@ -1870,6 +1874,17 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         extern void renderer_set_alloc_scale(float ax, float ay);
         renderer_set_alloc_scale((float)os.ax, (float)os.ay);
         renderer_set_scale((float)sx, (float)sy);
+        {   // sharp UI (textures.c tex_out, metal.m renderer_set_out_scale): presented images at the whole image's size in
+            // the window when that is larger than the render targets (Dynamic: their top) - the size FSR upscales to
+            static int sharp_ui = -1;
+            if (sharp_ui < 0) sharp_ui = !getenv("LARECOMP_SHARP_UI") || atoi(getenv("LARECOMP_SHARP_UI"));
+            double ox = t->width ? vw / crop[2] / t->width : 0, oy = t->height ? vh / crop[3] / t->height : 0;
+            // (Dynamic, its top at the window's size: enlarged whenever it steps down)
+            bool dyn = g_settings.dyn_res && ox > os.ax * 0.99 && oy > os.ay * 0.99;
+            bool enlarged = sharp_ui && (ox > os.ax * 1.01 || oy > os.ay * 1.01 || dyn);
+            extern void renderer_set_out_scale(float ox, float oy);
+            renderer_set_out_scale(enlarged ? (float)ox : 0, enlarged ? (float)oy : 0);
+        }
         pp_mark(PP_SCALE);
         VkCommandBuffer cb = vk_cmd();
         float pv[8] = {renderer_origin_lower_left() ? 1.0f : 0.0f, 0, 0, 0, crop[0], crop[1], crop[2], crop[3]};

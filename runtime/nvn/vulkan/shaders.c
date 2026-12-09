@@ -361,6 +361,20 @@ static const char *builtin_src(const char *name, int *stage) {
                "  gl_FragDepth = mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);\n"
                "}\n";
     }
+    // Sharp UI (exec.c sharp_ui_depth): depth and stencil, nearest, through stencil export. Push constants as depthup.
+    if (!strcmp(name, "dsup.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "#extension GL_ARB_shader_stencil_export : require\n"
+               "layout(set = 0, binding = 0) uniform sampler2D t;\n"
+               "layout(set = 0, binding = 1) uniform usampler2D ts;\n"
+               "layout(push_constant) uniform P { vec4 a; vec4 b; } p;\n"
+               "void main() {\n"
+               "  ivec2 q = clamp(ivec2(p.b.xy + (gl_FragCoord.xy - p.a.xy) * p.a.zw), ivec2(p.b.xy), ivec2(p.b.zw));\n"
+               "  gl_FragDepth = texelFetch(t, q, 0).r;\n"
+               "  gl_FragStencilRefARB = int(texelFetch(ts, q, 0).r);\n"
+               "}\n";
+    }
     if (!strcmp(name, "post.vert")) {
         *stage = STAGE_VERTEX;
         return "#version 450\n"
@@ -423,6 +437,15 @@ static const char *builtin_src(const char *name, int *stage) {
     // AMD FidelityFX Super Resolution 1 (MIT), EASU: edge-adaptive upscale. a = (in / out scale xy, offset zw),
     // b.xy = input size. 12 taps around the source pixel, direction / edge length from luma, Lanczos-2-like
     // weights stretched along the edge, clamped to the nearest 4 (no ringing).
+    // Sharp UI (exec.c sharp_ui_cut): a bilinear scale of the input's top-left part. a.xy = input uv per output pixel.
+    if (!strcmp(name, "scale.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D t;\n"
+               "layout(push_constant) uniform P { vec4 a; vec4 b; } pc;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "void main() { o = vec4(texture(t, gl_FragCoord.xy * pc.a.xy).rgb, 1.0); }\n";
+    }
     if (!strcmp(name, "easu.frag")) {
         *stage = STAGE_FRAGMENT;
         return "#version 450\n"
