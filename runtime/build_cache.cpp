@@ -12,6 +12,8 @@
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <vector>
 #ifdef _WIN32
 #include <windows.h>
 #else
