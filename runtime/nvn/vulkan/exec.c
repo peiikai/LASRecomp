@@ -1671,8 +1671,8 @@ static void begin_pass(void) {
         TexBackend *b = st.rt.depth->backend;
         // sharp UI: a window-size image with the scene's depth (the HUD's passes) gets a window-size copy of it - the
         // render area has to fit every attachment
-        if (v && w && pass_ncolor && st.rt.color[0] && renderer_texture_out(st.rt.color[0]) && b && b->width != w &&
-            !st.rt.has_dview) {
+        bool dbase = !st.rt.has_dview || !(st.rt.dview.setmask & 1) || st.rt.dview.base_level == 0;  // (level 0 views too)
+        if (v && w && pass_ncolor && st.rt.color[0] && renderer_texture_out(st.rt.color[0]) && b && b->width != w && dbase) {
             TexBackend *pb = sharp_ui_depth(st.rt.depth, b, st.rt.color[0], w, minh);
             static const VkComponentMapping id = {0};
             if (pb) b = pb, v = vk_image_view(pb, VK_IMAGE_VIEW_TYPE_2D, pb->format, 0, 1, 0, 1, id, pb->aspect);
