@@ -23,6 +23,8 @@ extern "C" {
 #include "../hle.h"
 int game_in_play(void);
 const char *rando_seed_dir(void);
+uint64_t rando_ach_ruled_out(void);  // runtime/hle/rando_ach.c: Randomizer rows this seed has lost
+bool nohit_file_ruled_out(void);     // runtime/hle/nohit.c: Untouchable out of reach on the file in play
 uint64_t doorjump_player(uint64_t frame);  // runtime/hle/doorjump.c: PlayerCollision component, position at +0x80
 }
 
@@ -501,7 +503,7 @@ extern "C" void achievements_menu_draw(void) {
     constexpr int N_FILTERS = 1 + (int)achievements::Section::Count;  // (Recent, then the categories)
     static const char *names[] = {LN("Recent"), LN("Story"), LN("Collection"), LN("Challenge"), LN("Misc"), LN("Missable"), LN("Randomizer"), LN("Trophies")};
     static_assert(sizeof names / sizeof *names == N_FILTERS, "a name for every tab");
-    static int filter = 0;
+    static int filter = getenv("LARECOMP_ACH_TAB") ? atoi(getenv("LARECOMP_ACH_TAB")) : 0;  // (tests: the tab to open on)
     static int drawn_frame = -10;
     bool opened = ImGui::GetFrameCount() - drawn_frame > 1;  // (the page just came up: the cursor onto the tabs)
     drawn_frame = ImGui::GetFrameCount();
@@ -565,6 +567,23 @@ extern "C" void achievements_menu_draw(void) {
         show_progress = save[0] == 14 && (save[0x5388] || save[0x5389]);
     }
 
+    // A note on rows the file (or the seed) in play can no longer earn: Untouchable after a hit, A Dream Come True after
+    // a death, the raccoon once the witch has made powder or a Sleepy Toadstool is held (or he was already rescued),
+    // and in a seed the Randomizer rows it has lost (the Save Editor or a cheat, the Hint Sheet, the tracker)
+    uint64_t seed_out = rando_seed_dir() && game_in_play() ? rando_ach_ruled_out() : 0;
+    auto ruled_out = [&](const achievements::Rule &r) -> const char * {
+        if (r.mode == achievements::Rule::Rando)
+            return seed_out >> (r.offset - 1) & 1 ? L("Not possible in this seed") : nullptr;
+        if (!show_progress) return nullptr;
+        bool out = false;
+        if (r.mode == achievements::Rule::Deathless) out = save[0x5384] || save[0x5385];
+        else if (!strcmp(r.id, "LA-154")) out = nohit_file_ruled_out();
+        else if (!strcmp(r.id, "LA-150"))
+            out = (save[0x5DC0 + 210 / 8] >> (210 % 8) & 1) || (save[0x5DC0 + 319 / 8] >> (319 % 8) & 1) ||
+                  (save[0x5568 + 1] >> 7 & 1);
+        return out ? L("Not possible on this save") : nullptr;
+    };
+
     if (previous_filter != filter) ImGui::SetNextWindowScroll(ImVec2(0, 0));
     if (ImGui::BeginChild("##achievement_list", ImVec2(0, 0), ImGuiChildFlags_NavFlattened)) {
         float w = ImGui::GetContentRegionAvail().x, cpad = 14 * scale, badge = 2.2f * fs;
@@ -587,8 +606,10 @@ extern "C" void achievements_menu_draw(void) {
                  rule.mode == achievements::Rule::AtLeast || rule.mode == achievements::Rule::Dungeons))
                 snprintf(count, sizeof count, "%u / %u", std::min(achievements::progress(rule, save.data()), rule.target),
                          rule.target);
+            const char *note = unlocked || hidden ? nullptr : ruled_out(rule);
             float dh = *desc ? ImGui::GetFont()->CalcTextSizeA(dfs, FLT_MAX, text_w, desc).y : 0;
-            float h = std::max(badge + 2 * cpad, cpad * 2 + fs * 1.15f + dh + (*count ? dfs * 1.2f : 0));
+            float h = std::max(badge + 2 * cpad,
+                               cpad * 2 + fs * 1.15f + dh + (*count ? dfs * 1.2f : 0) + (note ? dfs * 1.2f : 0));
 
             ImVec2 p = ImGui::GetCursorScreenPos();
             ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
@@ -616,7 +637,8 @@ extern "C" void achievements_menu_draw(void) {
             }
             y += fs * 1.15f;
             if (*desc) ldl->AddText(ImGui::GetFont(), dfs, ImVec2(p.x + tx, y), dim, desc, NULL, text_w), y += dh;
-            if (*count) ldl->AddText(ImGui::GetFont(), dfs, ImVec2(p.x + tx, y + dfs * .2f), dim, count);
+            if (*count) ldl->AddText(ImGui::GetFont(), dfs, ImVec2(p.x + tx, y + dfs * .2f), dim, count), y += dfs * 1.2f;
+            if (note) ldl->AddText(ImGui::GetFont(), dfs, ImVec2(p.x + tx, y + dfs * .2f), sel ? pt.text_sel : pt.warn, note);
             ImGui::Dummy(ImVec2(0, 2 * scale));
         }
     }

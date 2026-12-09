@@ -566,6 +566,8 @@
 {"QUIT", "SAIR"},
 {"Randomizer", "Randomizer"},
 {"Trophies", "Troféus"},
+{"Not possible on this save", "Não é mais possível neste arquivo salvo"},
+{"Not possible in this seed", "Não é possível nesta seed"},
 {"Settings", "Configurações"},
 {"Recomp for iOS", "Recomp para iOS"},
 {"System", "Sistema"},

@@ -566,6 +566,8 @@
 {"QUIT", "ESCI"},
 {"Randomizer", "Randomizer"},
 {"Trophies", "Trofei"},
+{"Not possible on this save", "Non più possibile in questo salvataggio"},
+{"Not possible in this seed", "Non possibile con questo seed"},
 {"Settings", "Impostazioni"},
 {"Recomp for iOS", "Recomp per iOS"},
 {"System", "Sistema"},

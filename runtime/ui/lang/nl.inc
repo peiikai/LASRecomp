@@ -566,6 +566,8 @@
 {"QUIT", "AFSLUITEN"},
 {"Randomizer", "Randomizer"},
 {"Trophies", "Trofeeën"},
+{"Not possible on this save", "Niet meer mogelijk met dit opslagbestand"},
+{"Not possible in this seed", "Niet mogelijk met deze seed"},
 {"Settings", "Instellingen"},
 {"Recomp for iOS", "Recomp voor iOS"},
 {"System", "Systeem"},

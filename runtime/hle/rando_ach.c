@@ -130,6 +130,15 @@ void rando_ach_seed_beaten(void) {
     atomic_fetch_or(&g_met, met);
 }
 
+// achievements_overlay.mm: the rows this seed has lost, for the list's note: all of them after the Save Editor or a
+// cheat, No Help Wanted after the Hint Sheet, Off the Grid after the tracker (rows its settings just don't match are
+// left alone)
+uint64_t rando_ach_ruled_out(void) {
+    if (!rando_seed()) return 0;
+    if (marker("ach_save_edited")) return (1ull << ROWS) - 1;
+    return (marker("ach_hint_sheet_used") ? 1ull << 38 : 0) | (marker("ach_tracker_used") ? 1ull << 39 : 0);
+}
+
 // Game thread, every frame (ach_events.c): the check tracker or a cheat on while a seed is played
 int game_in_play(void);
 void rando_ach_tick(void) {
