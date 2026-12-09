@@ -991,19 +991,20 @@ static void run_translate(void (*fn)(void *), void *arg) {
     pthread_mutex_unlock(&tjobs_lock);
 }
 
+// the worker threads, at the first job (run_job is called from the render, translator and worker threads: started
+// once): first entry into an area builds dozens of pipelines at once, so most of the CPU (draws wait for them)
+static void workers_start_once(void) {
+    int n = plat_cpu_count();  // (the process's affinity mask: a process held to a few cores, few workers)
+    if (n <= 0) n = SDL_GetNumLogicalCPUCores();
+    n -= 4;
+    if (n < 4) n = 4;
+    if (n > 16) n = 16;
+    for (int i = 0; i < n; i++) { pthread_t t; pthread_create(&t, NULL, worker, NULL); }
+}
 static void run_job(void (*fn)(void *), void *arg) {
     if (sync_shaders()) { fn(arg); return; }
-    static bool started;
-    if (!started) {
-        started = true;
-        // first entry into an area builds dozens of pipelines at once: use most of the CPU (draws wait for them)
-        int n = plat_cpu_count();  // (the process's affinity mask: a process held to a few cores, few workers)
-        if (n <= 0) n = SDL_GetNumLogicalCPUCores();
-        n -= 4;
-        if (n < 4) n = 4;
-        if (n > 16) n = 16;
-        for (int i = 0; i < n; i++) { pthread_t t; pthread_create(&t, NULL, worker, NULL); }
-    }
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, workers_start_once);
     Job *j = malloc(sizeof *j);
     j->fn = fn; j->arg = arg; j->next = NULL;
     pthread_mutex_lock(&jobs_lock);
@@ -1952,7 +1953,7 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
 
 // ================================================================== programs
 #define MAX_BIND 96
-typedef struct {
+typedef struct Prog_ {
     ShaderInfo *vi, *fi;
     uint64_t code[2], cmax[2];  // translation inputs (copied: translated on the translator thread)
     uint32_t csize[2];          // (their compiler constants' size, at code + cmax: maxwell_const_data)
@@ -1971,6 +1972,7 @@ typedef struct {
     struct PipeMemo *pmemo;     // (render thread) draw_'s pipeline key memo for this program
     bool reuse;                 // set reuse (stage_set): some uniform buffers are dynamic, sets are kept while their contents repeat
     struct SetCache *scache[2]; // (render thread) stage_set's last set per set index
+    uint64_t t_new;             // (game programs: when the draw path made it, for the miss log)
 } Prog;
 
 // ---- descriptor set reuse (graphics programs; port of vk-draw-cpu-2 d50bbce)
@@ -2094,6 +2096,7 @@ static void compact_varyings(Prog *p, uint32_t *sv, size_t nv, uint32_t *sf, siz
         LOG("[vk] varyings not renumbered, vs/fs %llx %llx: %s\n", (unsigned long long)v, (unsigned long long)f, info);
 }
 
+static void miss_prog_note(const struct Prog_ *p);
 static void compile_program(void *arg) {
     Prog *p = arg;
     uint64_t t0 = SDL_GetTicksNS();
@@ -2101,7 +2104,7 @@ static void compile_program(void *arg) {
     size_t nv = 0, nf = 0;
     uint32_t *sv = vk_glsl_to_spirv(p->vi->msl, STAGE_VERTEX, "vs", &nv);
     uint32_t *sf = sv ? vk_glsl_to_spirv(p->fi->msl, STAGE_FRAGMENT, "fs", &nf) : NULL;
-    if (!sv || !sf) { free(sv); free(sf); atomic_store(&p->state, 2); build_end(bs); return; }
+    if (!sv || !sf) { free(sv); free(sf); atomic_store(&p->state, 2); build_end(bs); miss_prog_note(p); return; }
     p->nbinds = vk_reflect(sv, nv, p->binds, MAX_BIND);
     p->nbinds += vk_reflect(sf, nf, p->binds + p->nbinds, MAX_BIND - p->nbinds);
     if (g_vk.compact_varyings) compact_varyings(p, sv, nv, sf, nf);
@@ -2117,6 +2120,7 @@ static void compile_program(void *arg) {
     atomic_store(&p->state, p->vs && p->fs ? 1 : 2);
     build_end(bs);
     slow_build(t0, "modules vs/fs", p->code[0], p->code[1]);
+    miss_prog_note(p);
 }
 
 // Translates both stages (false: failed, logged). Holds the translator for the whole program.
@@ -2142,11 +2146,13 @@ static bool translate_program_now(Prog *p) {
     if (!p->vi->msl) {
         LOG("[shader] VS translate failed: %s (code %llx)\n", p->vi->error, (unsigned long long)p->code[0]);
         atomic_store(&p->state, 2);
+        miss_prog_note(p);
         return false;
     }
     if (!p->fi->msl) {
         LOG("[shader] FS translate failed: %s\n", p->fi->error);
         atomic_store(&p->state, 2);
+        miss_prog_note(p);
         return false;
     }
     p->vs_uses_vid = strstr(p->vi->msl, "gl_VertexIndex") != NULL;
@@ -2275,6 +2281,7 @@ static Prog *get_program_(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
         shader_first_visit("program", vh, fh, ck);
     }
     Prog *p = calloc(1, sizeof *p);
+    p->t_new = SDL_GetTicksNS();  // (the miss log's program wait)
     prog_fp_check(p, np);  // (takes the fingerprint)
     prog_tab[slot].key = h;
     prog_tab[slot].prog = p;
@@ -2476,7 +2483,9 @@ typedef struct {
     uint32_t write_mask[8];
 } PipeKey;
 
-typedef struct Pipe { PipeKey k; uint64_t hash; VkPipeline pipe; _Atomic int state; _Atomic(struct Pipe *) recol_pp; } Pipe;  // state: 0 building, 1 ready, 2 failed; recol_pp: its RECOLOUR variant
+// state: 0 building, 1 ready, 2 failed; recol_pp: its RECOLOUR variant; t_miss: when the game's first draw needed it
+// (0: prepared), for the miss log
+typedef struct Pipe { PipeKey k; uint64_t hash; VkPipeline pipe; _Atomic int state; _Atomic(struct Pipe *) recol_pp; uint64_t t_miss; } Pipe;
 // (record.c, at the bind) the pipeline of a Pipe: NULL while it builds (wait: sleeps until it is done) or failed
 static VkPipeline pipe_resolve(void *obj, bool wait) {
     Pipe *pp = obj;
@@ -2614,10 +2623,19 @@ typedef struct {
     VkPipelineDynamicStateCreateInfo dy;
     VkPipelineRenderingCreateInfo ri;
     VkGraphicsPipelineCreateInfo pi;
-    VkSpecializationMapEntry spe;  // (k->recol: RECOLOUR = true)
-    VkBool32 spv;
-    VkSpecializationInfo spi;
+    VkSpecializationMapEntry spe[2];  // (k->recol: RECOLOUR = true; LARECOMP_VK_COLD: the nonce)
+    struct { VkBool32 recol; uint32_t nonce; } spv;
+    VkSpecializationInfo spi[2];      // [0] vertex, [1] fragment
 } PipeCI;
+
+// LARECOMP_VK_COLD=<n> (tests): every graphics pipeline gets a specialization constant no shader reads, with this
+// value, so the driver's own shader caches have none of them: a cold first launch, without clearing the driver's
+// cache (which other programs share). A new value per run. 0 / unset: off.
+static uint32_t cold_nonce(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("LARECOMP_VK_COLD"); v = e ? (int)(strtoul(e, NULL, 0) & 0x7fffffff) : 0; }
+    return (uint32_t)v;
+}
 
 static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
     memset(c, 0, sizeof *c);
@@ -2625,11 +2643,17 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
         .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = k->prog->vs, .pName = "main"};
     c->stages[1] = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
         .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = k->a2c && k->prog->fs_late ? k->prog->fs_late : k->prog->fs, .pName = "main"};
-    if (k->recol) {
-        c->spe = (VkSpecializationMapEntry){RECOLOUR_SPEC_ID, 0, sizeof(VkBool32)};
-        c->spv = VK_TRUE;
-        c->spi = (VkSpecializationInfo){1, &c->spe, sizeof c->spv, &c->spv};
-        c->stages[1].pSpecializationInfo = &c->spi;
+    uint32_t nonce = cold_nonce(), ne = 0;
+    if (k->recol) c->spe[ne++] = (VkSpecializationMapEntry){RECOLOUR_SPEC_ID, 0, sizeof(VkBool32)}, c->spv.recol = VK_TRUE;
+    if (nonce) {
+        c->spe[ne++] = (VkSpecializationMapEntry){0x7ffe, 4, 4};  // (no shader declares this id)
+        c->spv.nonce = nonce;
+        c->spi[0] = (VkSpecializationInfo){1, &c->spe[ne - 1], sizeof c->spv, &c->spv};
+        c->stages[0].pSpecializationInfo = &c->spi[0];
+    }
+    if (ne) {
+        c->spi[1] = (VkSpecializationInfo){ne, c->spe, sizeof c->spv, &c->spv};
+        c->stages[1].pSpecializationInfo = &c->spi[1];
     }
     uint32_t na = 0, nb = 0, nd = 0;
     for (int i = 0; i < 32; i++)
@@ -2683,6 +2707,43 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
                                            .pDynamicState = &c->dy, .layout = k->prog->layout};
 }
 
+// ---- miss log: how long the game's draws waited for a pipeline no list had (prepared ones aren't counted)
+// "[shader] miss ready" for the first 60, then a running summary every 25 misses and at exit: how long their draws
+// were skipped from the first draw that needed the pipeline, and apart from that how long new programs took to
+// translate and compile ("program wait"). For A/B runs of shader and pipeline work (with LARECOMP_VK_COLD for a cold
+// driver cache).
+static pthread_mutex_t miss_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { uint64_t n, wait_ns, wait_max, prog_n, prog_ns, prog_max; } miss;
+static void miss_summary(const char *when) {  // (miss_lock held)
+    if (!miss.n && !miss.prog_n) return;
+    LOG("[shader] misses %s: %llu pipelines, draws skipped for %.0f ms in all (avg %.1f, max %.0f); "
+        "program wait %llu programs, %.0f ms in all (avg %.1f, max %.0f)\n", when, (unsigned long long)miss.n,
+        miss.wait_ns / 1e6, miss.n ? miss.wait_ns / 1e6 / miss.n : 0.0, miss.wait_max / 1e6, (unsigned long long)miss.prog_n,
+        miss.prog_ns / 1e6, miss.prog_n ? miss.prog_ns / 1e6 / miss.prog_n : 0.0, miss.prog_max / 1e6);
+}
+static void miss_atexit(void) { pthread_mutex_lock(&miss_lock); miss_summary("at exit"); pthread_mutex_unlock(&miss_lock); }
+static void miss_note(const Pipe *pp) {
+    if (!pp->t_miss) return;
+    uint64_t w = SDL_GetTicksNS() - pp->t_miss;
+    pthread_mutex_lock(&miss_lock);
+    if (!miss.n && !miss.prog_n) atexit(miss_atexit);
+    miss.n++, miss.wait_ns += w;
+    if (w > miss.wait_max) miss.wait_max = w;
+    if (miss.n <= 60) LOG("[shader] miss ready: draws skipped for %.1f ms\n", w / 1e6);
+    if (miss.n % 25 == 0) miss_summary("so far");
+    pthread_mutex_unlock(&miss_lock);
+}
+static void miss_prog_note(const struct Prog_ *p_) {  // a game program's translation and modules are done (or failed)
+    const Prog *p = (const Prog *)p_;
+    if (!p->t_new) return;
+    uint64_t w = SDL_GetTicksNS() - p->t_new;
+    pthread_mutex_lock(&miss_lock);
+    if (!miss.n && !miss.prog_n) atexit(miss_atexit);
+    miss.prog_n++, miss.prog_ns += w;
+    if (w > miss.prog_max) miss.prog_max = w;
+    pthread_mutex_unlock(&miss_lock);
+}
+
 static void build_pipeline(void *arg) {
     Pipe *pp = arg;
     PipeKey *k = &pp->k;
@@ -2710,6 +2771,7 @@ static void build_pipeline(void *arg) {
     atomic_fetch_add(&stat_compiles, 1);
     atomic_store(&pp->state, r == VK_SUCCESS ? 1 : 2);
     slow_build(t0, "pipeline vs/fs", k->prog->code[0], k->prog->code[1]);
+    if (r == VK_SUCCESS) miss_note(pp);  // (a failed one's draws stay skipped: not a wait)
 }
 
 // Dynamic vertex input (g_vk.vids): the draw's layout, as build_pipeline would bake it in
@@ -7117,6 +7179,7 @@ static void draw_(CmdRec *r, bool indexed) {
                 }
                 pp = calloc(1, sizeof *pp);
                 pp->k = k;
+                pp->t_miss = SDL_GetTicksNS();
                 run_job(build_pipeline, pp);
             }
             pipe_tab[pslot].key = ph;
