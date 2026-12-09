@@ -11,6 +11,7 @@
 #include "../hle.h"
 #include "../settings.h"
 #include "../ipc.h"
+#include "../platform.h"  // (plat_sleep_ns)
 
 // ------------------------------------------------------------------ audren: a CPU mixer modelled on
 // Ryujinx's AudioRenderer (VoiceState / DataSourceHelper / StateUpdater; MIT, Ryujinx Team and Contributors,
@@ -670,14 +671,13 @@ static void *renderer_tick(void *arg) {
         int frame_bytes = (int)(N * r->out_ch * sizeof(float));
         if (r->stream) {
             while (SDL_GetAudioStreamQueued(r->stream) >= target && !r->quit) {
-                struct timespec ts = {0, 1000000};
-                nanosleep(&ts, NULL);
+                plat_sleep_ns(1000000);
             }
         } else {
             clock_gettime(CLOCK_MONOTONIC, &now);
             uint64_t t = now.tv_sec * 1000000000ull + now.tv_nsec;
             if (!next) next = t;
-            if (next > t) { struct timespec ts = {0, (long)(next - t)}; nanosleep(&ts, NULL); }
+            if (next > t) plat_sleep_ns(next - t);
             next += (uint64_t)N * 1000000000ull / r->sample_rate;
         }
         pthread_mutex_lock(&r->lock);
@@ -1180,16 +1180,14 @@ static void *audout_thread(void *arg) {
         uint64_t size = 0, tag = 0, data = 0;
         if (a->state == 0 && a->queued) { size = a->sizes[0]; tag = a->tags[0]; data = a->datas[0]; }
         pthread_mutex_unlock(&a->lock);
-        if (!size) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); continue; }
+        if (!size) { plat_sleep_ns(1000000); continue; }
         uint64_t frames = size / (2 * ch);
         if (a->stream) {
             apply_gain(a->stream);
             if (data) SDL_PutAudioStreamData(a->stream, (const void *)(uintptr_t)data, (int)size);
-            while (SDL_GetAudioStreamQueued(a->stream) > target && !a->quit) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
+            while (SDL_GetAudioStreamQueued(a->stream) > target && !a->quit) plat_sleep_ns(1000000);
         } else {
-            uint64_t ns = frames * 1000000000ull / (a->rate ? a->rate : 48000);
-            struct timespec ts = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
-            nanosleep(&ts, NULL);
+            plat_sleep_ns(frames * 1000000000ull / (a->rate ? a->rate : 48000));
         }
         if (a->wav && data) { fwrite((const void *)(uintptr_t)data, 1, size, a->wav); a->wav_bytes += (uint32_t)size; }
         pthread_mutex_lock(&a->lock);

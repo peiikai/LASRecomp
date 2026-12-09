@@ -17,6 +17,7 @@
 #endif
 
 #include "../../kernel.h"
+#include "../../platform.h"  // (plat_sleep_ns)
 #include "shaders.h"
 #include "spirv_varyings.h"
 #include "vk.h"
@@ -2483,8 +2484,7 @@ static VkPipeline pipe_resolve(void *obj, bool wait) {
     int st_;
     while ((st_ = atomic_load(&pp->state)) == 0) {
         if (!wait) return VK_NULL_HANDLE;
-        struct timespec ts = {0, 200000};
-        nanosleep(&ts, NULL);
+        plat_sleep_ns(200000);
     }
     return st_ == 1 ? pp->pipe : VK_NULL_HANDLE;
 }
