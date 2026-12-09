@@ -29,8 +29,9 @@ uint64_t vi_vsync_period_ns(void) { return timer_period; }
 // spacing of shown images and its phase from a fixed time after them (55% of a period). Here neither: that spacing
 // wanders exactly while images alternate (the lock never took hold), and the safe phase depends on where the deadline
 // falls within the display's own refresh (55% of 16.7 ms is 0.8 ms past a 120 Hz refresh: the latch).
-// Off while the reports stop (a pause, a hidden window, Frame Generation's own presenter) or on a display whose refresh
-// the game's 60 doesn't divide (100 or 144 Hz: no phase is steady there).
+// Metal only (Vulkan's mailbox presents showed no held images to fix). Off while the reports stop (a pause, a hidden
+// window, Frame Generation's own presenter) or on a display whose refresh the game's 60 doesn't divide (100 or 144 Hz:
+// no phase is steady there).
 static bool lock_on(void) {
     static int on = -1;
     if (on < 0) on = !getenv("LARECOMP_VSYNC_LOCK") || atoi(getenv("LARECOMP_VSYNC_LOCK"));

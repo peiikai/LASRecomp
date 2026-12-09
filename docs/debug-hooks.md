@@ -379,7 +379,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | Variable | Values | What it does |
 |---|---|---|
 | `LARECOMP_PACE` | 0 | Turn the frame pacer off (it holds the game's 30 fps mode when frames don't fit 60). |
-| `LARECOMP_VSYNC_LOCK` | 0 / 1 | Lock the game's 60 Hz timer to the display (on by default on Metal; Vulkan: only with 1). |
+| `LARECOMP_VSYNC_LOCK` | 0 | Metal: don't lock the game's 60 Hz timer to the display. |
 | `LARECOMP_VSYNC_LOCK_AT` | ms | Where the lock puts each present's deadline: this long before the refresh that shows it. |
 | `LARECOMP_LOG_DISPLAY` | 0 / 1 | Every 10 s: images shown, dropped and held on screen, their spacing, and the lock's phase. |
 | `LARECOMP_LOG_SHOWN` | 0 / 1 | One line per image shown: when, the gap to the one before, and the vsync's time to screen. |

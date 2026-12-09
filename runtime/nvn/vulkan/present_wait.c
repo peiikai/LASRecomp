@@ -83,11 +83,10 @@ uint64_t vk_pw_tag(uint64_t frame) {
 // (the present call's thread: record.c present_run) after id's present call: in flight, or never (failed)
 void vk_pw_presented(uint64_t id, uint64_t call_ns, bool ok) {
     if (!id) return;
-    // (the vsync lock's reference: the call. Not measured on Vulkan yet - where a mailbox present's image lands depends
-    // on when the GPU finishes, not on the call - so the lock is only on there with LARECOMP_VSYNC_LOCK=1)
-    static int lock = -1;
-    if (lock < 0) lock = getenv("LARECOMP_VSYNC_LOCK") && atoi(getenv("LARECOMP_VSYNC_LOCK"));
-    if (ok && lock) disp_present_call(ids[id % 256].frame, call_ns);
+    // (no deadline for the vsync lock here: measured on an RTX 3080 Ti at 120 Hz, 2026-12-09, mailbox replaces a queued
+    // image instead of holding it a refresh, so no images were held with or without the lock, and the lock only chased
+    // noise - locking and unlocking every second, its period at the 1% limit)
+    (void)call_ns;
     atomic_store(&ids[id % 256].ok, ok);
     pthread_mutex_lock(&cmx);
     atomic_store(&queued, id);
