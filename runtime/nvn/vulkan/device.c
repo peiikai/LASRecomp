@@ -100,6 +100,7 @@ static bool whole_import_fits(bool budget_ext, bool *probe) {
 // addresses, and on RADV enabling them puts every allocation on the driver's global BO list (amdgpu checks all of
 // them each submission): a device that imports the heap another way shouldn't pay for that.
 // *probe: one import is to be tried first (whole_import_fits), lazy chunks if it runs out of memory.
+static bool heapdiag_ext;  // (test build #812)
 static bool lazy_heap_predicted(bool budget_ext, bool *probe) {
     *probe = false;
     const char *e = getenv("LARECOMP_VK_GMEM_LAZY");
@@ -643,6 +644,7 @@ static void create_device(void) {
     if (g_vk.custom_border) ext[n_ext++] = VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
     g_vk.divisor = has_ext(ep, ne, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
     if (g_vk.divisor) ext[n_ext++] = VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME;
+    heapdiag_ext = has_ext(ep, ne, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
     g_vk.host_import = has_ext(ep, ne, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);  // guest heap as a GPU buffer (exec.c)
     if (getenv("LARECOMP_VK_NO_HOST_IMPORT")) g_vk.host_import = false;  // (tests the copies, exec.c gmir_, on any GPU)
 #ifdef __ANDROID__
@@ -958,6 +960,19 @@ static void create_device(void) {
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f, .queueCreateInfoCount = 1,
                              .pQueueCreateInfos = &qi, .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext};
     VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
+    // (test build #812: the guest heap setup on an AMD Vega 8 logged nothing at all; these are its inputs)
+    LOG("[heapdiag] device: host_import %d (ext %d), bda %d (feature %d), lazy_heap %d, heap_probe %d, ssbo_chunks %d "
+        "(fragment stores %d, vertex stores %d, robust %d), type %d, vendor %04x, storage range %llu MB, NO_GMEM %s, "
+        "GMEM_LAZY %s, NO_HOST_IMPORT %s, GMEM_MIRROR %s, GMEM_CHUNK_MB %s\n",
+        g_vk.host_import, heapdiag_ext, g_vk.bda, have12.bufferDeviceAddress,
+        g_vk.lazy_heap, g_vk.heap_probe, g_vk.ssbo_chunks, h->fragmentStoresAndAtomics, h->vertexPipelineStoresAndAtomics,
+        h->robustBufferAccess, (int)g_vk.props.deviceType, g_vk.props.vendorID,
+        (unsigned long long)g_vk.props.limits.maxStorageBufferRange >> 20,
+        getenv("LARECOMP_VK_NO_GMEM") ? getenv("LARECOMP_VK_NO_GMEM") : "-",
+        getenv("LARECOMP_VK_GMEM_LAZY") ? getenv("LARECOMP_VK_GMEM_LAZY") : "-",
+        getenv("LARECOMP_VK_NO_HOST_IMPORT") ? getenv("LARECOMP_VK_NO_HOST_IMPORT") : "-",
+        getenv("LARECOMP_VK_GMEM_MIRROR") ? getenv("LARECOMP_VK_GMEM_MIRROR") : "-",
+        getenv("LARECOMP_VK_GMEM_CHUNK_MB") ? getenv("LARECOMP_VK_GMEM_CHUNK_MB") : "-");
 #ifdef __ANDROID__
     volkLoadDevice(g_vk.dev);
 #endif

@@ -4203,6 +4203,7 @@ static bool guest_heap_dmabuf(void) {
 
 void backend_guest_heap_prepare(void) {
     gmem_userptr = false;
+    LOG("[heapdiag] heap prepare: device %s\n", g_vk.dev ? "made" : "NOT YET MADE");
 #ifdef __linux__
     guest_heap_dmabuf();
 #endif
@@ -4264,6 +4265,12 @@ static uint64_t gmem_tried;  // heap size the import was last attempted for (gme
 static VkDescriptorBufferInfo gmem_info(void) {
     static int off = -1;
     if (off < 0) off = getenv("LARECOMP_VK_NO_GMEM") != NULL || !g_vk.host_import || gc_lazy;  // (lazy: chunks instead)
+    static bool said;
+    if (!said) {
+        said = true;
+        LOG("[heapdiag] first heap bind: import %s (host_import %d, lazy %d), heap %llu MB\n", off ? "off" : "on",
+            g_vk.host_import, gc_lazy, (unsigned long long)gmem_heap_size() >> 20);
+    }
     uint64_t want = gmem_heap_size();
     if (!off && want > gmem_size && !gmem_import(want)) {
         LOG("[vk] guest heap import failed (%llu MB): shader global memory reads return zero\n", (unsigned long long)(want >> 20));
@@ -4382,6 +4389,9 @@ static uint32_t gmem_chunk_shift(void) {
     return (uint32_t)gc_shift_decided;
 }
 static void gmem_chunk_decide(void) {
+    LOG("[heapdiag] decide: device %s, host_import %d, bda %d, lazy_heap %d, heap_probe %d, ssbo_chunks %d, storage range %llu MB\n",
+        g_vk.dev ? "made" : "NOT YET MADE", g_vk.host_import, g_vk.bda, g_vk.lazy_heap, g_vk.heap_probe, g_vk.ssbo_chunks,
+        (unsigned long long)g_vk.props.limits.maxStorageBufferRange >> 20);
     if (gmir_on()) {  // (copies: no heap binding at all, every stage goes through the table)
         gc_lazy = false, gc_shift = 0, gc_n = 0;
         maxwell_gmem_lazy = maxwell_gmem_fs_miss = false;
@@ -4427,6 +4437,7 @@ static void gmem_chunk_decide(void) {
     if (shift) LOG("[vk] guest heap bound to shaders in %llu MB %s (storage buffers up to %llu MB here)\n",
                    (unsigned long long)(1ull << shift) >> 20, gc_lazy ? "chunks, imported as the game binds them" : "windows", (unsigned long long)lim >> 20);
     gc_shift_decided = shift;
+    LOG("[heapdiag] decided: lazy %d, chunk shift %d, chunks %d, copies %d\n", gc_lazy, shift, gc_n, (int)maxwell_gmem_mirror);
 }
 
 // The heap mapped so far, as the imports see it (SetHeapSize; pages beyond it don't exist yet).
@@ -4986,7 +4997,8 @@ static int gmir_memo_at;
 static bool gmir_on(void) {
     static int on = -1;
     if (on < 0) {
-        if (!g_vk.dev) return false;  // (not decided before the device)
+        static bool said;
+        if (!g_vk.dev) { if (!said) said = true, LOG("[heapdiag] copies asked before the device\n"); return false; }  // (not decided before the device)
         const char *e = getenv("LARECOMP_VK_GMEM_MIRROR");
         on = !g_vk.host_import && !getenv("LARECOMP_VK_NO_GMEM") && (!e || atoi(e) != 0);
 #ifdef __linux__
