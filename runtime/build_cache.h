@@ -21,10 +21,16 @@ bool build_cache_present(const char *game_dir);
 bool build_cache_clear(const char *game_dir, char *why, size_t cap);
 bool build_cache_generation(BuildCache *cache, const char *module, int *chunks);
 bool build_cache_save_generation(BuildCache *cache, const char *module, int chunks, char *why, size_t cap);
+// The object store every game folder and game version shares (<dir>/<build identity>/<source hash>.o): a game
+// version switched back to, or another game folder, reuses the objects of any earlier build with the same compiler,
+// flags and headers. NULL or "" turns it off. Set it before opening a cache, and before present/clear (they cover it).
+void build_cache_set_store(const char *dir);
 // -1: source unavailable, 0: compile needed, 1: validated completed object. Always fills source_hash on success.
-int build_cache_object(BuildCache *cache, const char *stem, const char *source, char source_hash[65]);
+// shared: the object depends only on its source and the build identity (not the game code entry, which embeds the
+// library id), so the store may give it and keep it.
+int build_cache_object(BuildCache *cache, const char *stem, const char *source, bool shared, char source_hash[65]);
 bool build_cache_save_object(BuildCache *cache, const char *stem, const char *source, const char *source_hash,
-                             char *why, size_t cap);
+                             bool shared, char *why, size_t cap);
 // Publishes <name>.tmp with its .id, preserving the old pair on failure. Success keeps only objects and receipts.
 bool build_cache_publish(BuildCache *cache, const char *name, const char *runtime_id, char *why,
                          size_t cap);

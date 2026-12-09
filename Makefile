@@ -82,6 +82,11 @@ GEN_SRC  := $(strip $(wildcard $(GEN)/main/*.c) $(wildcard $(GEN)/sdk/*.c))
 # The game code generator (runtime/gen/): in the app (the start screen's setup runs it) and the lasgen tool (cli.cpp)
 LASGEN_SRC := $(filter-out runtime/gen/cli.cpp,$(wildcard runtime/gen/*.cpp))
 GEN_OBJ  := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(GEN_SRC))) $(B)/obj/tools/gamelib_entry.o
+# The same objects, slowest to compile first (the generator's compile_order.txt): make -j starts them in this order,
+# so the few files that take minutes don't end the build alone. The library links GEN_OBJ, in its own order.
+GEN_FIRST := $(filter $(GEN_OBJ),$(patsubst %,$(B)/obj/%.o,$(shell cat $(GEN)/main/compile_order.txt \
+               $(GEN)/sdk/compile_order.txt 2>/dev/null | sort -s -k1,1nr | cut -d' ' -f2)))
+GEN_OBJ_BUILD := $(GEN_FIRST) $(filter-out $(GEN_FIRST),$(GEN_OBJ))
 RT_SRC   := $(wildcard runtime/*.c runtime/*.cpp) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) \
             $(wildcard runtime/rando/*.c runtime/rando/fmt/*.cpp runtime/rando/apply/*.cpp runtime/rando/solve/*.cpp) $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(PLATFORM).c \
             $(LASGEN_SRC)
@@ -362,8 +367,8 @@ endif
 endif
 
 # its id file (<library>.id) says what it was built from without loading it (runtime/gamelib.c)
-$(GAMELIB): $(GEN_OBJ) | $(EXE)
-	$(CC) $(GAMELIB_LDFLAGS) -o $@.tmp $^
+$(GAMELIB): $(GEN_OBJ_BUILD) | $(EXE)
+	$(CC) $(GAMELIB_LDFLAGS) -o $@.tmp $(GEN_OBJ)
 	mv -f $@.tmp $@
 	echo $(GAMELIB_FULL_ID) > $@.id
 
@@ -399,7 +404,7 @@ gen: $(LASGEN)
 	$(LASGEN) sdk extracted/exefs/sdk 0x7004000000 $(GEN)/sdk --hle runtime/hle/hle_symbols.txt $(GENSIMD)
 	$(LASGEN) main extracted/exefs/main 0x7000000000 $(GEN)/main $(GENSIMD)
 
-gen-objs: $(GEN_OBJ)
+gen-objs: $(GEN_OBJ_BUILD)
 
 # Runtime objects only (no generated code, no link): quick compile check
 runtime-objs: $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ)

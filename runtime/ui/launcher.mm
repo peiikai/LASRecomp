@@ -353,6 +353,7 @@ static void game_files_changed(void) { g_romfs_count = -1; g_build_cache_changed
 static bool g_resumable, g_has_build_cache;
 static void read_build_cache(void) {
     if (!g_build_cache_changed.exchange(false)) return;
+    gamebuild_use_store();
     g_resumable = build_cache_resumable(g_root.c_str());
     g_has_build_cache = build_cache_present(g_root.c_str());
 }
@@ -3380,6 +3381,7 @@ extern "C" void launcher_run(const char *root) {
                         iosexport_build_dir(ios_build, sizeof ios_build);
                         plat_remove_tree(ios_build);
 #endif
+                        gamebuild_use_store();
                         if (build_cache_clear(g_root.c_str(), why, sizeof why)) set_job(LN("Build cache cleared."));
                         else set_job(LN("Couldn't clear the build cache."), true, why);
                     }

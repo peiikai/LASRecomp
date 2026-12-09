@@ -54,33 +54,33 @@ int main(int argc, char **argv) {
     assert(!build_cache_generation(cache, "main", &chunks));
     assert(build_cache_save_generation(cache, "main", 1, why, sizeof why));
     assert(build_cache_generation(cache, "main", &chunks) && chunks == 1);
-    assert(build_cache_object(cache, "main_000", source.c_str(), hash) == 0);
+    assert(build_cache_object(cache, "main_000", source.c_str(), false, hash) == 0);
     write(work / "main_000.o.tmp", "partial or completed object");
-    assert(build_cache_object(cache, "main_000", source.c_str(), hash) == 0); // no success receipt yet
-    assert(build_cache_save_object(cache, "main_000", source.c_str(), hash, why, sizeof why));
-    assert(build_cache_object(cache, "main_000", source.c_str(), hash) == 1);
+    assert(build_cache_object(cache, "main_000", source.c_str(), false, hash) == 0); // no success receipt yet
+    assert(build_cache_save_object(cache, "main_000", source.c_str(), hash, false, why, sizeof why));
+    assert(build_cache_object(cache, "main_000", source.c_str(), false, hash) == 1);
     build_cache_close(cache);
     assert(build_cache_resumable(game.c_str())); // closing an unfinished build leaves Resume available
     cache = open();
     assert(cache);
     assert(build_cache_generation(cache, "main", &chunks));
-    assert(build_cache_object(cache, "main_000", source.c_str(), hash) == 1);
+    assert(build_cache_object(cache, "main_000", source.c_str(), false, hash) == 1);
     assert(build_cache_prepare_generation(cache, "generator 2", inputs, 1, why, sizeof why));
     assert(!build_cache_generation(cache, "main", &chunks));
     assert(fs::exists(work / "main_000.receipt"));
     write(work / "main/main_000.c", "int example;");
     write(work / "main/main_table.c", "int table;");
-    assert(build_cache_object(cache, "main_000", source.c_str(), hash) == 1);
+    assert(build_cache_object(cache, "main_000", source.c_str(), false, hash) == 1);
     assert(build_cache_save_generation(cache, "main", 1, why, sizeof why));
     write(work / "main_000.o", "damaged object");
-    assert(build_cache_object(cache, "main_000", source.c_str(), hash) == 0);
+    assert(build_cache_object(cache, "main_000", source.c_str(), false, hash) == 0);
     write(work / "main_000.o.tmp", "repaired object");
-    assert(build_cache_save_object(cache, "main_000", source.c_str(), hash, why, sizeof why));
+    assert(build_cache_save_object(cache, "main_000", source.c_str(), hash, false, why, sizeof why));
     write(fs::u8path(source), "changed source");
     assert(!build_cache_generation(cache, "main", &chunks));
-    assert(!build_cache_save_object(cache, "main_000", source.c_str(), hash, why, sizeof why));
+    assert(!build_cache_save_object(cache, "main_000", source.c_str(), hash, false, why, sizeof why));
     write(fs::u8path(source), "int example;");
-    assert(build_cache_object(cache, "main_000", source.c_str(), hash) == 1);
+    assert(build_cache_object(cache, "main_000", source.c_str(), false, hash) == 1);
     write(fs::u8path(game) / "lasgame.dll", "old library");
     write(fs::u8path(game) / "lasgame.dll.id", "old id");
     assert(!build_cache_publish(cache, "lasgame.dll", "new-runtime", why, sizeof why));
@@ -148,6 +148,91 @@ int main(int argc, char **argv) {
         assert(!open());
         fs::remove(work / "linked-inside");
     }
+    // The shared object store: another game folder (or game version) gets an object of the same source and build
+    // identity without compiling; a damaged store object is never used; other identities don't share; Clear empties it.
+    {
+        fs::path store = root / "store";
+        build_cache_set_store(store.u8string().c_str());
+        std::string a = (root / "game-a").u8string(), b = (root / "game-b").u8string();
+        auto open_in = [&](const std::string &g, const char *spec) {
+            return build_cache_open(g.c_str(), spec, inputs, 1, why, sizeof why);
+        };
+        BuildCache *ca = open_in(a, "flags");
+        assert(ca);
+        fs::path wa = fs::u8path(a) / ".gamebuild", wb = fs::u8path(b) / ".gamebuild";
+        write(wa / "main/main_000.c", "int shared_code;");
+        write(wa / "main/main_001.c", "int only_in_a;");
+        auto sa0 = (wa / "main/main_000.c").u8string(), sa1 = (wa / "main/main_001.c").u8string();
+        assert(build_cache_object(ca, "main_000", sa0.c_str(), true, hash) == 0);
+        write(wa / "main_000.o.tmp", "object of shared_code");
+        assert(build_cache_save_object(ca, "main_000", sa0.c_str(), hash, true, why, sizeof why));
+        std::string shared_hash = hash;
+        assert(fs::exists(store) && build_cache_present(a.c_str()));
+        assert(build_cache_object(ca, "main_001", sa1.c_str(), true, hash) == 0);
+        write(wa / "main_001.o.tmp", "object of only_in_a");
+        assert(build_cache_save_object(ca, "main_001", sa1.c_str(), hash, false, why, sizeof why));  // (not shared)
+        write(wa / "lasgame.dll.tmp", "library a");
+        assert(build_cache_publish(ca, "lasgame.dll", "id-a", why, sizeof why));
+        build_cache_close(ca);
+        // another folder, the same source at another file name: reused from the store
+        BuildCache *cb = open_in(b, "flags");
+        assert(cb);
+        write(wb / "main/main_007.c", "int shared_code;");
+        write(wb / "main/main_008.c", "int only_in_a;");
+        auto sb7 = (wb / "main/main_007.c").u8string(), sb8 = (wb / "main/main_008.c").u8string();
+        assert(build_cache_object(cb, "main_007", sb7.c_str(), true, hash) == 1 && hash == shared_hash);
+        assert(read(wb / "main_007.o") == "object of shared_code");
+        assert(build_cache_object(cb, "main_007", sb7.c_str(), true, hash) == 1);  // (its own receipt now)
+        assert(build_cache_object(cb, "main_008", sb8.c_str(), true, hash) == 0);  // never stored
+        assert(build_cache_object(cb, "main_000", sb7.c_str(), false, hash) == 0);  // not shared: no store lookup
+        // a damaged store object is rejected and leaves nothing behind
+        fs::path stored;
+        for (auto &env : fs::directory_iterator(store))
+            for (auto &e : fs::directory_iterator(env.path()))
+                if (e.path().extension() == ".o") stored = e.path();
+        assert(!stored.empty());
+        fs::remove(stored);  // (a hard link: replace the name, as the cache itself does)
+        write(stored, "damaged");
+        write(wb / "main/main_009.c", "int shared_code;");
+        auto sb9 = (wb / "main/main_009.c").u8string();
+        assert(build_cache_object(cb, "main_009", sb9.c_str(), true, hash) == 0);
+        assert(!fs::exists(wb / "main_009.o") && !fs::exists(wb / "main_009.o.tmp"));
+        assert(read(wb / "main_007.o") == "object of shared_code");  // (the build's own copy is untouched)
+        build_cache_close(cb);
+        // another build identity (compiler, flags, headers) never sees these objects
+        cb = open_in(b, "other flags");
+        assert(cb);
+        write(wb / "main/main_007.c", "int only_in_a;");
+        write(wb / "main/main_000.c", "int shared_code;");
+        auto sb0 = (wb / "main/main_000.c").u8string();
+        assert(build_cache_object(cb, "main_000", sb0.c_str(), true, hash) == 0);
+        build_cache_failed(cb);
+        build_cache_close(cb);
+        // pruning after a publish: at most twice this build's objects stay, least recently used go first
+        BuildCache *cc = open_in(a, "flags");
+        assert(cc);
+        for (int i = 0; i < 6; i++) {
+            std::string stem = "main_10" + std::to_string(i);
+            write(wa / "main" / (stem + ".c"), "int unique_" + std::to_string(i) + ";");
+            auto src = (wa / "main" / (stem + ".c")).u8string();
+            assert(build_cache_object(cc, stem.c_str(), src.c_str(), true, hash) == 0);
+            write(wa / (stem + ".o.tmp"), std::string(1000, char('a' + i)));
+            assert(build_cache_save_object(cc, stem.c_str(), src.c_str(), hash, true, why, sizeof why));
+        }
+        for (int i = 0; i < 6; i++) fs::remove(wa / ("main_10" + std::to_string(i) + ".o"));  // (this build: none)
+        write(wa / "main_200.o", std::string(1500, 'z'));
+        write(wa / "lasgame.dll.tmp", "library a2");
+        assert(build_cache_publish(cc, "lasgame.dll", "id-a2", why, sizeof why));
+        uintmax_t kept = 0;
+        for (auto &env : fs::directory_iterator(store))
+            for (auto &e : fs::directory_iterator(env.path()))
+                if (e.path().extension() == ".o") kept += e.file_size();
+        assert(kept <= 3000 && kept >= 2000);
+        build_cache_close(cc);
+        assert(build_cache_clear(a.c_str(), why, sizeof why) && !fs::exists(store));
+        build_cache_set_store(NULL);
+    }
+    std::cout << "Object store passed\n";
     std::cout << "SHA-256, legacy upgrade, resume markers, success cleanup, locks, corruption, recovery and link boundaries "
                  "passed\n";
 }
