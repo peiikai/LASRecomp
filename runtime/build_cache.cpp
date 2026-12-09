@@ -7,13 +7,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <algorithm>
-#include <chrono>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
-#include <string>
-#include <vector>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -24,7 +20,6 @@
 namespace fs = std::filesystem;
 struct BuildCache {
     fs::path root;
-    fs::path store;  // this build identity's folder of the shared object store (empty: no store)
 #ifdef _WIN32
     HANDLE handle = INVALID_HANDLE_VALUE;
     ~BuildCache() {
@@ -42,7 +37,6 @@ struct BuildCache {
 #endif
 };
 namespace {
-std::string g_store;  // build_cache_set_store
 void need(bool ok, const char *why) {
     if (!ok)
         throw std::runtime_error(why);
@@ -122,146 +116,6 @@ void write(const fs::path &p, const std::string &data) {
 bool valid_stem(const std::string &s) {
     return !s.empty() && s.size() < 64 &&
            s.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") == std::string::npos;
-}
-// The shared object store (build_cache_set_store) is outside .gamebuild, so plain() would check only a path's last
-// part: here no part from the store's folder down may be a link.
-void plain_store(const fs::path &p) {
-    fs::path root = fs::u8path(g_store), part = root;
-    need(!is_link(root), "The object store cannot be a symlink or junction.");
-    for (const auto &c : p.lexically_relative(root)) {
-        need(c != "..", "Path outside the object store.");
-        if (c == ".") continue;
-        part /= c;
-        need(!is_link(part), "The object store cannot contain symlinks or junctions.");
-    }
-}
-// A hard link where the file system allows one (no second copy on disk), else a copy. Objects are only ever replaced
-// by renaming a new file over them, never written in place, so the linked names never see each other's changes.
-void link_or_copy(const fs::path &from, const fs::path &to) {
-    std::error_code ec;
-    fs::remove(to, ec);
-    fs::create_hard_link(from, to, ec);
-    if (ec) fs::copy_file(from, to, fs::copy_options::overwrite_existing);
-}
-void touch(const fs::path &p) {  // (the store's pruning keeps the most recently used objects)
-    std::error_code ec;
-    fs::last_write_time(p, fs::file_time_type::clock::now(), ec);
-}
-std::string object_receipt(const std::string &source_hash, const std::string &object_hash) {
-    return "LASOBJ1\n" + source_hash + "\n" + object_hash + "\n";
-}
-// Keeps a completed object in the store. A store failure never fails the build: it only costs a later compile.
-void store_put(BuildCache *c, const fs::path &obj, const std::string &source_hash, const std::string &object_hash) {
-    if (c->store.empty()) return;
-    try {
-        auto o = c->store / (source_hash + ".o"), rec = c->store / (source_hash + ".receipt");
-        plain_store(rec);
-        plain_store(o);
-        auto expected = object_receipt(source_hash, object_hash);
-        if (fs::exists(o) && fs::exists(rec) && read(rec, 256) == expected) {
-            touch(o);
-            return;
-        }
-        fs::create_directories(c->store);
-        auto tmp = c->store / (source_hash + ".o." + std::to_string((long long)
-#ifdef _WIN32
-                                                                    GetCurrentProcessId()
-#else
-                                                                    getpid()
-#endif
-                                                                    ) + ".tmp");
-        plain_store(tmp);
-        link_or_copy(obj, tmp);
-        replace(tmp, o);
-        write(rec, expected);
-    } catch (const std::exception &e) {
-        fprintf(stderr, "[gamebuild] object store: %s\n", e.what());
-    }
-}
-// The store's object for this source as <stem>.o with its receipt; false when it has none (or a damaged one).
-bool store_get(BuildCache *c, const std::string &stem, const std::string &source_hash) {
-    if (c->store.empty()) return false;
-    auto tmp = c->root / (stem + ".o.tmp");
-    try {
-        auto o = c->store / (source_hash + ".o"), rec = c->store / (source_hash + ".receipt");
-        plain_store(rec);
-        plain_store(o);
-        if (!fs::exists(o) || !fs::exists(rec)) return false;
-        std::istringstream in(read(rec, 256));
-        std::string magic, source, object;
-        if (!(in >> magic >> source >> object) || magic != "LASOBJ1" || source != source_hash) return false;
-        link_or_copy(o, tmp);
-        if (digest(tmp) != object) {  // (checked as the build's own file: a store file replaced meanwhile can't slip in)
-            fs::remove(tmp);
-            return false;
-        }
-        replace(tmp, c->root / (stem + ".o"));
-        write(c->root / (stem + ".receipt"), object_receipt(source_hash, object));
-        touch(o);
-        return true;
-    } catch (...) {
-        std::error_code ec;
-        fs::remove(tmp, ec);
-        return false;
-    }
-}
-// After a published build: the least recently used objects go until the store holds at most twice this build's
-// objects (this build plus about one more: the other game version, or the build before an update changed the
-// compiler or headers). Folders of other build identities are pruned the same way and removed once empty.
-// Clear: the whole store (every game folder's objects), so the space really comes back
-void store_clear() {
-    fs::path root = fs::u8path(g_store);
-    if (g_store.empty() || !fs::exists(root)) return;
-    plain_store(root);
-    for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it)
-        need(it.depth() < 4 && !is_link(it->path()), "Unsafe object store entry.");
-    fs::remove_all(root);
-}
-void store_prune(BuildCache *c) {
-    if (c->store.empty()) return;
-    fs::path root = fs::u8path(g_store);
-    if (!fs::exists(root)) return;
-    plain_store(root);
-    uintmax_t mine = 0;
-    for (auto &e : fs::directory_iterator(c->root))
-        if (e.path().extension() == ".o" && valid_stem(e.path().stem().u8string()) && e.is_regular_file())
-            mine += e.file_size();
-    struct Entry {
-        fs::file_time_type time;
-        uintmax_t size;
-        fs::path path;
-    };
-    std::vector<Entry> all;
-    uintmax_t total = 0;
-    auto old = fs::file_time_type::clock::now() - std::chrono::hours(1);
-    for (auto &env : fs::directory_iterator(root)) {
-        plain_store(env.path());
-        if (!env.is_directory()) continue;
-        for (auto &e : fs::directory_iterator(env.path())) {
-            plain_store(e.path());
-            auto ext = e.path().extension();
-            if (ext == ".tmp" || ext == ".writing") {  // (a build that stopped while storing)
-                if (e.last_write_time() < old) fs::remove(e.path());
-            } else if (ext == ".o" && e.is_regular_file()) {
-                all.push_back({e.last_write_time(), e.file_size(), e.path()});
-                total += all.back().size;
-            }
-        }
-    }
-    std::sort(all.begin(), all.end(), [](const Entry &a, const Entry &b) { return a.time < b.time; });
-    for (auto &e : all) {
-        if (total <= 2 * mine) break;
-        auto rec = e.path;
-        rec.replace_extension(".receipt");
-        std::error_code ec;
-        fs::remove(rec, ec);
-        fs::remove(e.path, ec);
-        total -= e.size;
-    }
-    for (auto &env : fs::directory_iterator(root)) {
-        std::error_code ec;
-        if (env.is_directory() && fs::is_empty(env.path(), ec)) fs::remove(env.path(), ec);
-    }
 }
 std::string generation(BuildCache *c, const char *module, int chunks) {
     need((!strcmp(module, "main") || !strcmp(module, "sdk")) && chunks > 0 && chunks <= 10000,
@@ -376,8 +230,7 @@ extern "C" BuildCache *build_cache_open(const char *game_dir, const char *spec, 
             auto h = digest(fs::canonical(fs::u8path(inputs[i])));
             key.add(h.data(), h.size());
         }
-        std::string key_hex = key.finish(), identity = "LASBUILD3\n" + key_hex + "\n";
-        if (!g_store.empty()) c->store = fs::u8path(g_store) / key_hex.substr(0, 32);
+        std::string identity = "LASBUILD3\n" + key.finish() + "\n";
         auto record = c->root / "identity";
         if (!fs::exists(record) || read(record, 128) != identity) {
             for (auto &e : fs::directory_iterator(c->root))
@@ -433,8 +286,6 @@ extern "C" bool build_cache_present(const char *game_dir) {
         auto game = fs::weakly_canonical(fs::absolute(fs::u8path(game_dir)));
         if (fs::exists(game / ".zigcache")) return true;
         std::error_code ec;
-        if (!g_store.empty() && fs::exists(fs::u8path(g_store), ec) && !fs::is_empty(fs::u8path(g_store), ec))
-            return true;
         for (auto &e : fs::directory_iterator(game / ".gamebuild", ec)) {
             auto name = e.path().filename();
             if (name != ".lock" && name != "owner") return true;
@@ -468,31 +319,24 @@ extern "C" bool build_cache_save_generation(BuildCache *c, const char *module, i
         return false;
     }
 }
-extern "C" void build_cache_set_store(const char *dir) {
-    g_store = dir ? dir : "";
-}
-extern "C" int build_cache_object(BuildCache *c, const char *stem, const char *source, bool shared,
-                                  char source_hash[65]) {
+extern "C" int build_cache_object(BuildCache *c, const char *stem, const char *source, char source_hash[65]) {
     try {
         auto h = digest(fs::u8path(source));
         memcpy(source_hash, h.c_str(), 65);
     } catch (...) {
         return -1;
     }
-    if (!valid_stem(stem)) return 0;
     try {
-        auto obj = c->root / (std::string(stem) + ".o");
-        auto object = digest(obj);
-        if (read(c->root / (std::string(stem) + ".receipt"), 256) == object_receipt(source_hash, object)) {
-            if (shared) store_put(c, obj, source_hash, object);  // (objects from before the store, too)
-            return 1;
-        }
+        need(valid_stem(stem), "Invalid object name.");
+        std::string expected =
+            "LASOBJ1\n" + std::string(source_hash) + "\n" + digest(c->root / (std::string(stem) + ".o")) + "\n";
+        return read(c->root / (std::string(stem) + ".receipt"), 256) == expected ? 1 : 0;
     } catch (...) {
+        return 0;
     }
-    return shared && store_get(c, stem, source_hash) ? 1 : 0;
 }
 extern "C" bool build_cache_save_object(BuildCache *c, const char *stem, const char *source, const char *source_hash,
-                                        bool shared, char *why, size_t cap) {
+                                        char *why, size_t cap) {
     try {
         need(valid_stem(stem), "Invalid object name.");
         need(digest(fs::u8path(source)) == source_hash, "Generated source changed while being compiled.");
@@ -500,8 +344,7 @@ extern "C" bool build_cache_save_object(BuildCache *c, const char *stem, const c
         need(fs::file_size(tmp) > 0, "The compiler did not produce an object.");
         auto hash = digest(tmp);
         replace(tmp, obj);
-        write(c->root / (std::string(stem) + ".receipt"), object_receipt(source_hash, hash));
-        if (shared) store_put(c, obj, source_hash, hash);
+        write(c->root / (std::string(stem) + ".receipt"), "LASOBJ1\n" + std::string(source_hash) + "\n" + hash + "\n");
         return true;
     } catch (const std::exception &e) {
         error(why, cap, e);
@@ -539,8 +382,6 @@ extern "C" bool build_cache_publish(BuildCache *c, const char *name, const char 
             fprintf(stderr, "[gamebuild] cache cleanup: %s\n", e.what());
             build_cache_failed(c);
         }
-        try { store_prune(c); }
-        catch (const std::exception &e) { fprintf(stderr, "[gamebuild] object store cleanup: %s\n", e.what()); }
         return true;
     } catch (const std::exception &e) {
         error(why, cap, e);
@@ -559,11 +400,9 @@ extern "C" bool build_cache_clear(const char *game_dir, char *why, size_t cap) {
         if (!fs::exists(game / ".gamebuild")) {  // (nothing to lock: don't create the cache just to clear it)
             auto old = game / ".zigcache";
             if (fs::exists(old)) { plain_tree(old); fs::remove_all(old); }
-            store_clear();
             return true;
         }
         auto c = acquire(game_dir);
-        store_clear();
         // Finish rollback before deleting the only copy of a previously working library.
         recover(c.get());
         clear_old_zig_cache(c.get());

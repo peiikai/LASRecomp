@@ -649,11 +649,6 @@ static long unit_cost(const char *src) {
     return n;
 }
 
-void gamebuild_use_store(void) {
-    char dir[1200];
-    snprintf(dir, sizeof dir, "%s" SEP "cache" SEP "objects", rt_data_root());
-    build_cache_set_store(dir);
-}
 
 // The flags the game code was built with (GAMELIB_CFLAGS, part of its id). zig cc reads -march=<cpu> with its own CPU
 // names (x86_64_v3) and takes "-<feature>" off the end, so x86-64-v3 would be CPU "x86": the same CPU as -mcpu there.
@@ -742,7 +737,6 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
              ios ? " target=" : t.zig && ZIG_TARGET[0] ? " target=" : "",  // (+ the target: objects from before
              ios ? "aarch64-ios" : t.zig ? ZIG_TARGET : "");                  // it are rebuilt once)
     if (o->progress) o->progress(0, LN("Checking completed build files..."));
-    gamebuild_use_store();
     bool resuming = build_cache_resumable(game_dir);  // (a cancelled or interrupted build; read before open marks this one)
     BuildCache *cache = build_cache_open(game_dir, spec, inputs, 5, why, why_size);
     if (!cache) return false;
@@ -884,14 +878,13 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         if (!ok) break;
         for (int k = 0; k < units.n; k++) written += units.u[k].bytes;
 
-        // the new files: completed objects (this folder's, or the store's), or what each costs to compile
+        // the new files: completed objects, or what each costs to compile
         for (; checked < units.n; checked++) {
             Unit *u = &units.u[checked];
 #ifdef __ANDROID__  // (before the cache hashes the file; unit 0 is the shipped entry file)
             if (checked > 0 && g_nhot && !mark_cold(u->src)) LOG("[gamebuild] couldn't mark cold functions in %s\n", u->src);
 #endif
-            // (unit 0, the entry, is always compiled: it embeds the library id, so it is never in the shared store)
-            int cached = build_cache_object(cache, u->stem, u->src, checked != 0, u->source_hash);
+            int cached = build_cache_object(cache, u->stem, u->src, u->source_hash);
             if (cached < 0) { snprintf(why, why_size, LN("A generated source file is missing or unreadable.")); ok = false; break; }
             if (cached && checked != 0) { done_bytes += u->bytes; ++reused; u->cost = UNIT_DONE; continue; }
             u->cost = unit_cost(u->src);
@@ -919,7 +912,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
                 snprintf(why, why_size, LN("the game code didn't compile"));
                 helper_failed(what, r, u->log, why, why_size);
                 ok = false;
-            } else if (!build_cache_save_object(cache, u->stem, u->src, u->source_hash, run[k].unit != 0, why, why_size)) {
+            } else if (!build_cache_save_object(cache, u->stem, u->src, u->source_hash, why, why_size)) {
                 ok = false;
             } else {
                 ++compiled;
