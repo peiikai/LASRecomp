@@ -51,8 +51,8 @@ void plat_wake_signal(void *w) { SetEvent(w); }
 
 bool plat_wake_wait(void *w, uint64_t deadline) {
     uint64_t now = plat_now_ns();
+    if (deadline && now >= deadline) return WaitForSingleObject(w, 0) == WAIT_OBJECT_0;  // (first: deadline - now below)
     if (!deadline || deadline - now > 1000000000000000ull) { WaitForSingleObject(w, INFINITE); return true; }  // (none, or days away)
-    if (now >= deadline) return WaitForSingleObject(w, 0) == WAIT_OBJECT_0;
     HANDLE timer = thread_timer();
     if (!arm_timer(timer, deadline - now))
         return WaitForSingleObject(w, (DWORD)((deadline - now + 999999) / 1000000)) == WAIT_OBJECT_0;
