@@ -184,6 +184,11 @@ COMPONENTS = [
          source='https://github.com/encounter/borealis', packages=DESKTOP,
          notes='Discord Rich Presence: its Discord IPC client, adapted into runtime/discord.c.',
          texts=[('LICENSE', gh('encounter/borealis', '8e9427fab92c1935a5d6bacadc6053c687f10c1e', 'LICENSE'))]),
+    dict(id='super-odyssey-pc-recomp', name='Super Odyssey PC Recomp (display timing and vsync lock, adapted)',
+         version='51da1eeb3804', license='MIT', source='https://github.com/Simon3Sarkis/super-odyssey-pc-recomp',
+         packages=ALL, notes='Counting the images the display showed and locking the game timer to the display, adapted '
+                             'into runtime/nvn/display.c, runtime/nvn/vulkan/present_wait.c and runtime/hle/vi.c.',
+         texts=[('LICENSE', gh('Simon3Sarkis/super-odyssey-pc-recomp', '51da1eeb3804a3759270693135d953a72f88f2c3', 'LICENSE'))]),
     dict(id='rgbcx', name='rgbcx', version='1.12', license='MIT or public domain',
          source='https://github.com/richgel999/bc7enc', packages=ALL,
          notes='Encodes the randomizer\'s textures; built into the executable (third_party/rgbcx).',

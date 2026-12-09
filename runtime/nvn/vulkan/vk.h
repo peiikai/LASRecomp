@@ -182,3 +182,10 @@ VkShaderModule vk_builtin_shader(const char *name);  // internal shaders (clear,
 
 // ---- device / window (device.c)
 void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h);
+
+// present_wait.c: when game frames' images reached the screen (VK_KHR_present_wait), for runtime/nvn/display.c
+bool vk_pw_want(void);              // (device creation) the extensions are wanted (LARECOMP_VK_PRESENT_WAIT)
+void vk_pw_init(bool enabled);      // (after device creation) enabled: the features are on
+uint64_t vk_pw_tag(uint64_t frame); // an id for game frame `frame`'s present (0: not timed)
+void vk_pw_presented(uint64_t id, uint64_t call_ns, bool ok);  // (after the present call made at call_ns)
+void vk_pw_retire(void);            // (before a swapchain is destroyed: no wait is on it after this returns)
