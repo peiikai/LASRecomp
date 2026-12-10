@@ -1674,7 +1674,7 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
             // call waits in nextDrawable for an image the display frees at a refresh, so "the call + 16.7 ms" sat at a
             // display refresh for good - shown at that refresh or, a fraction of a ms later, at the next one (a 120 Hz
             // display: one image in five for 25 ms and the next for 8.3). From the vsync, its place on the display's
-            // refresh is the timer's, which the vsync lock keeps half a refresh from it (runtime/hle/vi.c). A frame
+            // refresh is the timer's, which the vsync lock keeps 4 ms before a refresh (runtime/hle/vi.c). A frame
             // already past it: 2 ms from now. LARECOMP_DEADLINE_VSYNC=0: the call + 16.7 ms (as before).
             // (This deadline is used on every display, also those the lock leaves alone - 90, 100, 144, 165 Hz -, and
             // there it wasn't measured against the call's: wanted, a log from such a display with LARECOMP_LOG_DISPLAY=1,
