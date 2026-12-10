@@ -169,6 +169,10 @@ pages: Linux, or macOS with `-arch x86_64` (Rosetta).
 `clang -std=gnu11 -O1 tools/test_vsync_lock.c -lm -o build/test-vsync-lock && build/test-vsync-lock` checks the vsync
 lock (runtime/nvn/vsync_lock.h) against model displays: 60 / 120 / 240 Hz, adaptive sync, pauses, refresh changes.
 
+`clang -std=gnu11 -O1 tools/test_present_wait.c -o build/test-present-wait && build/test-present-wait` checks which
+Vulkan present-wait completions count as an image's time on screen (runtime/nvn/vulkan/present_time.h): steady
+frames, replaced images, stalls, coarse timers.
+
 Build-cache regression tests use synthetic inputs and the production scheduler:
 `python tools/test_build_cache.py` and `python tools/test_gamebuild_resume.py`.
 On Windows, also run `python tools/test_windows_processes.py` to check independent

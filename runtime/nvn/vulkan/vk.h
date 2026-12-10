@@ -190,4 +190,5 @@ bool vk_pw_want(void);              // (device creation) the extensions are want
 void vk_pw_init(bool enabled);      // (after device creation) enabled: the features are on
 uint64_t vk_pw_tag(uint64_t frame); // an id for game frame `frame`'s present (0: not timed)
 void vk_pw_presented(uint64_t id, uint64_t call_ns, bool ok);  // (after the present call made at call_ns)
-void vk_pw_retire(void);            // (before a swapchain is destroyed: no wait is on it after this returns)
+void vk_pw_retire(void);            // (before the swapchain in use is retired or destroyed: no wait is on it after this returns)
+void vk_pw_quit(void);              // (quitting, the recorder stopped: no wait is in the driver after this returns)

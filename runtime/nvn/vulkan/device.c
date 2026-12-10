@@ -1174,6 +1174,8 @@ static void create_swapchain(void) {
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = present_mode(), .clipped = VK_TRUE,
         .oldSwapchain = old};
     sc_mode = ci.presentMode;
+    // (present_wait.c: its thread may not wait on a retired swapchain, and creating the new one retires the old)
+    if (old) vk_pw_retire();
 #ifdef __ANDROID__
     {   // (the window went away after its surface was made - sent to the background right then: no swapchain now, the
         // next frame makes the surface and swapchain again instead of stopping. From mamcjr's LASRecompAndroid, MIT,
@@ -1183,8 +1185,8 @@ static void create_swapchain(void) {
             LOG("[vk] window surface lost while making the swapchain (%d): made again at the next frame\n", r);
             for (uint32_t i = 0; i < g_vk.sc_count; i++) vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
             g_vk.sc_count = 0;
-            if (old) vk_pw_retire(), vkDestroySwapchainKHR(g_vk.dev, old, NULL);
             g_vk.swapchain = VK_NULL_HANDLE;
+            if (old) vkDestroySwapchainKHR(g_vk.dev, old, NULL);
             return;
         }
         VK_CHECK(r);
@@ -1196,7 +1198,7 @@ static void create_swapchain(void) {
     LOG("[vk] swapchain %ux%u, %u images, %s\n", phys.width, phys.height, count,
         ci.presentMode < 4 ? modes[ci.presentMode] : "other present mode");
     for (uint32_t i = 0; i < g_vk.sc_count; i++) vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
-    if (old) vk_pw_retire(), vkDestroySwapchainKHR(g_vk.dev, old, NULL);
+    if (old) vkDestroySwapchainKHR(g_vk.dev, old, NULL);
     g_vk.sc_format = sf.format;
     g_vk.sc_extent = ext;
     g_vk.sc_phys = phys;
@@ -2124,6 +2126,7 @@ void backend_quit(void) {
     rq_stop();
     if (trace) LOG("[vk] quit: stopping the recorder\n");
     rec_quit();  // (what it still had is dropped, not run: no submission or present after this; the queue idle for the wait)
+    vk_pw_quit();  // (present_wait.c's thread: out of the driver too)
     if (!g_vk.dev) return;
     if (trace) LOG("[vk] quit: waiting for the GPU\n");
     vkDeviceWaitIdle(g_vk.dev);

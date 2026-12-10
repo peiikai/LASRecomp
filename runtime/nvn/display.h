@@ -23,6 +23,9 @@ int64_t disp_lock_at(void);
 bool disp_phase_report(VlReport *r);
 // (any thread) frame's image reached the screen at shown_ns (plat_now_ns's clock), or never did (shown_ns 0)
 void disp_shown(uint64_t frame, uint64_t shown_ns);
-// (any thread) Vulkan's present wait: when frame's present completed (ok false: unknown). Two completions within a
-// few ms of each other: the first was replaced before it was shown (mailbox), so it counts as dropped
-void disp_present_done(uint64_t frame, uint64_t t, bool ok);
+// (Vulkan's present wait thread) frame's present completed. DISP_PW_TIMED: at t. Two of those within a few ms of each
+// other: the first was replaced before it was shown (mailbox), so it counts as dropped. DISP_PW_UNTIMED: at a time
+// nobody saw (it came out of a stall; vulkan/present_time.h): counted as shown and as untimed, in no spacing.
+// DISP_PW_LOST: not known to have completed at all: not counted
+enum { DISP_PW_LOST, DISP_PW_TIMED, DISP_PW_UNTIMED };
+void disp_present_done(uint64_t frame, uint64_t t, int what);

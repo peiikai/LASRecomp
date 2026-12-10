@@ -9,7 +9,9 @@
 //   held     - refreshes an image stayed on screen past the game's spacing (the display showed the previous image
 //              again while the game's frame was on time - what a display-locked timer removes);
 //   early    - images shown sooner than the game's spacing (usually the one right after a held image);
-//   late     - game frames that took more than one emulated vsync (a slow frame, or the game's 30 fps mode).
+//   late     - game frames that took more than one emulated vsync (a slow frame, or the game's 30 fps mode);
+//   untimed  - (Vulkan, in the line only when there were any) images among the shown whose time on screen nobody
+//              saw: they came out of a stall of the process or the machine (vulkan/present_time.h).
 // Metal: the drawable's presentedTime (metal.m present_direct). Vulkan: VK_KHR_present_wait (vulkan/device.c).
 // Method after Super Odyssey PC Recomp (MIT, runtime/nvn/vulkan/pacing.c), which is built on this project.
 // LARECOMP_LOG_DISPLAY=1: a [display] line every 10 s; LARECOMP_LOG_SHOWN=1: a [shown] line per image.
@@ -95,7 +97,7 @@ bool disp_phase_report(VlReport *r) {
 
 #define NS 1024
 static struct {
-    uint64_t t0, shown, dropped, held, early, late;
+    uint64_t t0, shown, dropped, held, early, late, untimed;
     float iv[NS];  // spacing of shown images, ms
     int niv;
     double lat_sum, lat_min, lat_max;  // emulated vsync to screen, ms
@@ -117,10 +119,12 @@ static void report(uint64_t now) {
     }
     double r = atomic_load(&refresh_ns) / 1e6, dm = atan2(st.dl_s, st.dl_c) / (2 * M_PI) * r;
     double spread = st.ndl ? sqrt(st.dl_c * st.dl_c + st.dl_s * st.dl_s) / st.ndl : 0;  // (1: all at one phase)
-    LOG("[display] %.0fs: %llu shown, %llu dropped, %llu held, %llu early, %llu late; spacing p50 %.2f p99 %.2f max %.2f ms; "
+    char unt[40] = "";
+    if (st.untimed) snprintf(unt, sizeof unt, ", %llu untimed", (unsigned long long)st.untimed);
+    LOG("[display] %.0fs: %llu shown, %llu dropped, %llu held, %llu early, %llu late%s; spacing p50 %.2f p99 %.2f max %.2f ms; "
         "vsync to screen %.1f ms (%.1f-%.1f); deadline to refresh %.2f of %.2f ms (steady %.2f); timer %.4f ms%s\n",
         (now - st.t0) / 1e9, (unsigned long long)st.shown, (unsigned long long)st.dropped, (unsigned long long)st.held,
-        (unsigned long long)st.early, (unsigned long long)st.late, p50, p99, mx_, st.nlat ? st.lat_sum / st.nlat : 0,
+        (unsigned long long)st.early, (unsigned long long)st.late, unt, p50, p99, mx_, st.nlat ? st.lat_sum / st.nlat : 0,
         st.lat_min, st.lat_max, dm < 0 ? dm + r : dm, r, spread, vi_vsync_period_ns() / 1e6, vi_vsync_locked() ? " (locked)" : "");
     memset(&st, 0, sizeof st);
     st.t0 = now;
@@ -182,14 +186,21 @@ void disp_shown(uint64_t frame, uint64_t shown_ns) {
     pthread_mutex_unlock(&mx);
 }
 
-void disp_present_done(uint64_t frame, uint64_t t, bool ok) {
-    static uint64_t pend_frame, pend_t;  // (the previous completion: shown, unless this one came right after it)
+void disp_present_done(uint64_t frame, uint64_t t, int what) {
+    static uint64_t pend_frame, pend_t;  // (the previous timed completion: shown, unless this one came right after it)
     static bool pend;
     static pthread_mutex_t pmx = PTHREAD_MUTEX_INITIALIZER;
+    bool timed = what == DISP_PW_TIMED;
     pthread_mutex_lock(&pmx);
     uint64_t f = pend_frame, ft = pend_t;
     bool had = pend;
-    pend = ok, pend_frame = frame, pend_t = t;
+    pend = timed, pend_frame = frame, pend_t = t;
     pthread_mutex_unlock(&pmx);
-    if (had) disp_shown(f, ok && t - ft < 3000000ull ? 0 : ft);
+    if (had) disp_shown(f, timed && t - ft < 3000000ull ? 0 : ft);
+    if (what == DISP_PW_UNTIMED) {  // (shown at a time not known: in the counts, in no spacing - as a dropped image's)
+        pthread_mutex_lock(&mx);
+        if (!st.t0) st.t0 = plat_now_ns();
+        st.shown++, st.untimed++, tot_shown++;
+        pthread_mutex_unlock(&mx);
+    }
 }
