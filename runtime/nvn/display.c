@@ -11,7 +11,8 @@
 //   early    - images shown sooner than the game's spacing (usually the one right after a held image);
 //   late     - game frames that took more than one emulated vsync (a slow frame, or the game's 30 fps mode);
 //   untimed  - (Vulkan, in the line only when there were any) images among the shown whose time on screen nobody
-//              saw: they came out of a stall of the process or the machine (vulkan/present_time.h).
+//              saw: they came out of a stall of the process or the machine (vulkan/present_time.h). The spacing
+//              starts over after one, so the stall itself is in no spacing and no held count: it is this count.
 // Metal: the drawable's presentedTime (metal.m present_direct). Vulkan: VK_KHR_present_wait (vulkan/device.c).
 // Method after Super Odyssey PC Recomp (MIT, runtime/nvn/vulkan/pacing.c), which is built on this project.
 // LARECOMP_LOG_DISPLAY=1: a [display] line every 10 s; LARECOMP_LOG_SHOWN=1: a [shown] line per image.
@@ -197,10 +198,11 @@ void disp_present_done(uint64_t frame, uint64_t t, int what) {
     pend = timed, pend_frame = frame, pend_t = t;
     pthread_mutex_unlock(&pmx);
     if (had) disp_shown(f, timed && t - ft < 3000000ull ? 0 : ft);
-    if (what == DISP_PW_UNTIMED) {  // (shown at a time not known: in the counts, in no spacing - as a dropped image's)
+    if (what == DISP_PW_UNTIMED) {  // (shown at a time not known: in the counts, in no spacing)
         pthread_mutex_lock(&mx);
         if (!st.t0) st.t0 = plat_now_ns();
         st.shown++, st.untimed++, tot_shown++;
+        last_shown = 0;  // (the next image starts a new spacing: measured across this one it would count as late)
         pthread_mutex_unlock(&mx);
     }
 }

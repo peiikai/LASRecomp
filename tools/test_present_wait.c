@@ -19,8 +19,8 @@ int main(void) {
             CHECK(pw_waited(&c, t + 50 * US, t + 7 * MS, true), "steady frame %d untimed", i);
         }
     }
-    {   // mailbox: an image replaced in the queue completes together with the one that replaced it - both timed (the
-        // pair is what display.c counts as a dropped image)
+    {   // mailbox: an image replaced in the queue completes together with the one that replaced it: the second wait
+        // returns at once, right after a timed one - both are timed
         PwClock c = {0};
         pw_begin(&c, 100 * MS);
         CHECK(pw_waited(&c, 100 * MS + 50 * US, 108 * MS, true), "replaced image untimed");
@@ -56,6 +56,15 @@ int main(void) {
         PwClock c = {0};
         pw_begin(&c, 600 * MS);
         CHECK(!pw_waited(&c, 640 * MS, 640 * MS + 10 * US, true), "image seen 40 ms late was timed");
+    }
+    {   // held up before the wait began, but the id wasn't complete yet: the wait blocks, and its end is the time
+        PwClock c = {0};
+        pw_begin(&c, 600 * MS);
+        CHECK(pw_waited(&c, 640 * MS, 646 * MS, true), "image that blocked a late wait untimed");
+    }
+    {   // nothing known yet (no present time, no wait before): complete at once is at no known time
+        PwClock c = {0};
+        CHECK(!pw_waited(&c, 1 * MS, 1 * MS + 10 * US, true), "image with nothing known before it was timed");
     }
     {   // a wait times out, the next one returns at once: it completed between the two - timed
         PwClock c = {0};

@@ -35,6 +35,7 @@ static uint64_t given;            // (the presenting thread) the last id handed 
 static _Atomic uint64_t queued;   // the last id whose present call was made
 static _Atomic uint64_t done;     // the last id the thread finished with
 static _Atomic uint32_t gen;      // the swapchain's generation (written with wait_mx held)
+static _Atomic int retiring;      // vk_pw_retire wants wait_mx: the thread keeps off it meanwhile
 static struct {
     uint64_t frame, ready_ns;  // (ready_ns: its present call returned)
     VkSwapchainKHR sc;
@@ -71,6 +72,9 @@ static void *pw_thread(void *arg) {
         int what = DISP_PW_LOST;
         if (atomic_load(&ids[i].ok)) {  // (else its present failed)
             if (!began) began = plat_now_ns(), pw_begin(&clk, ids[i].ready_ns);
+            // (on the timeout path the thread is back at wait_mx within microseconds: without this the render thread
+            // could wait for it through many waits)
+            while (atomic_load(&retiring)) plat_sleep_until_ns(plat_now_ns() + 200000);
             pthread_mutex_lock(&wait_mx);
             bool live = !atomic_load(&stop) && ids[i].gen == atomic_load(&gen);
             uint64_t t0 = plat_now_ns();
@@ -141,9 +145,11 @@ void vk_pw_presented(uint64_t id, uint64_t call_ns, bool ok) {
 // (create_swapchain, recreate_surface; every present of the swapchain in use made - rec_drain) that swapchain is about
 // to be retired or destroyed: no wait is on it when this returns, and none begins on it after
 void vk_pw_retire(void) {
+    atomic_fetch_add(&retiring, 1);
     pthread_mutex_lock(&wait_mx);
     atomic_fetch_add(&gen, 1);
     pthread_mutex_unlock(&wait_mx);
+    atomic_fetch_sub(&retiring, 1);
 }
 // (backend_quit, after the recorder stopped) no wait is in the driver when this returns, and none begins: layers tear
 // their swapchain state down as the process exits
