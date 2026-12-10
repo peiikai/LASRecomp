@@ -35,6 +35,7 @@ typedef struct {
     double secs;
     double stop_at, stop_for;  // no frames at all for this long (a pause, a load)
     double hz2, hz2_at;        // another refresh rate from here on
+    int64_t place;             // a backend's place for the deadline, ns before the refresh (0: AT, half a refresh)
 } Case;
 
 typedef struct {
@@ -76,7 +77,12 @@ static Out run(Case c) {
         VlReport rep = vl_phase_report(&ph);
         VlEvent ev;
         uint64_t seq_before = lk.seq;
-        uint64_t step = vl_tick(&lk, &rep, now, AT, &ev);
+        int64_t at = c.place ? vl_place(c.place, (uint64_t)told) : AT;
+        uint64_t step = vl_tick(&lk, &rep, now, at, &ev);
+        // (every step: the game's vsync, at most the correction's 1% and one tick's 0.25 ms off it; unlocked, exactly it)
+        double off = fabs((double)step - (double)VL_PERIOD);
+        CHECK(off <= (double)VL_PERIOD / 100 + 250000 + 1 && (lk.locked || step == VL_PERIOD), "%.2f Hz: a step of %llu ns (%s)",
+              c.hz, (unsigned long long)step, lk.locked ? "locked" : "unlocked");
         if (lk.seq != seq_before && (int64_t)(now - rep.shown_ns) > (int64_t)VL_STALE_NS) o.stepped_stale++;
         if (ev == VL_EV_LOCKED) { o.locks++; if (o.first_lock < 0) o.first_lock = t; }
         if (ev == VL_EV_UNLOCKED) {
@@ -109,7 +115,7 @@ static Out run(Case c) {
                 q[qt % QN].shown = (uint64_t)shown, q[qt % QN].deadline = (uint64_t)dl, q[qt % QN].refresh = (uint64_t)told;
                 qt++;
                 if (last5) {
-                    double d = (shown - dl - r / 2) / MS;
+                    double d = (shown - dl - (at < 0 ? r / 2 : (double)at)) / MS;
                     if (d < o.place_min) o.place_min = d;
                     if (d > o.place_max) o.place_max = d;
                 }
@@ -137,10 +143,12 @@ int main(int argc, char **argv) {
     //    refresh before the refresh, the period's correction never reaches its limit and no frame is held.
     static const double good[] = {60, 59.94, 120, 119.88, 240, 239.76, 60 * 1.004, 60 * 0.996, 120 * 1.004, 120 * 0.996, 240 * 1.004, 240 * 0.996};
     static const int everys[] = {1, 2, 4, 8};
+    static const int64_t places[] = {0, 2000000, 4000000};  // (half a refresh; 2 and 4 ms, at most half a refresh)
+    for (unsigned pl = 0; pl < sizeof places / sizeof *places; pl++)
     for (unsigned h = 0; h < sizeof good / sizeof *good; h++)
         for (unsigned e = 0; e < sizeof everys / sizeof *everys; e++)
             for (int p = 0; p < 16; p++) {
-                Case c = {.hz = good[h], .phase = p / 16.0, .every = everys[e], .secs = 60};
+                Case c = {.hz = good[h], .phase = p / 16.0, .every = everys[e], .secs = 60, .place = places[pl]};
                 Out o = run(c);
                 show("locks", c, o);
                 // (a display 0.4% off turns a whole refresh against the timer in 1-4 s. With every frame reported the
@@ -155,7 +163,7 @@ int main(int argc, char **argv) {
                 CHECK(o.locks == 1 && o.unlocks == 0, "%.2f Hz phase %d 1/%d: locks %d unlocks %d (why %d)", c.hz, p, c.every, o.locks, o.unlocks, o.last_why);
                 CHECK(o.first_lock >= 0 && o.first_lock < 0.6 * c.every + 0.2, "%.2f Hz phase %d 1/%d: first lock at %.2f s", c.hz, p, c.every, o.first_lock);
                 CHECK(o.max_corr < lim && o.max_at_limit == 0, "%.2f Hz phase %d 1/%d: correction reached %.0f ns", c.hz, p, c.every, o.max_corr);
-                CHECK(o.place_min > -0.5 && o.place_max < 0.5, "%.2f Hz phase %d 1/%d: deadline %+.2f to %+.2f ms from half a refresh", c.hz, p, c.every, o.place_min, o.place_max);
+                CHECK(o.place_min > -0.5 && o.place_max < 0.5, "%.2f Hz phase %d 1/%d: deadline %+.2f to %+.2f ms from its place", c.hz, p, c.every, o.place_min, o.place_max);
                 CHECK(o.held == 0, "%.2f Hz phase %d 1/%d: %d held", c.hz, p, c.every, o.held);
                 // (the period follows the display's: 60 * 1.004 Hz is a period 0.4% shorter)
                 double base = good[h] < 90 ? good[h] : good[h] < 180 ? good[h] / 2 : good[h] / 4, want = 1e9 / base - (double)VL_PERIOD;
@@ -175,6 +183,10 @@ int main(int argc, char **argv) {
         o = run(c);
         show("adaptive sync, retry", c, o);
         CHECK(o.guards == 2 && o.locks == 2 && o.locked_secs < 50, "adaptive retry: locks %d guards %d locked %.1f s", o.locks, o.guards, o.locked_secs);
+        c.secs = 1300;  // (dropped VL_GUARD_DROPS times at this refresh rate: no third try)
+        o = run(c);
+        show("adaptive sync, no third try", c, o);
+        CHECK(o.guards == VL_GUARD_DROPS && o.locks == VL_GUARD_DROPS && !o.locked_end, "adaptive, 21 min: locks %d guards %d", o.locks, o.guards);
     }
 
     // 3. Reports stop (a pause, a load) and come back at another phase: unlocked while they are away, nothing stepped
@@ -218,6 +230,16 @@ int main(int argc, char **argv) {
             guards += ev == VL_EV_UNLOCKED && lk.why == VL_WHY_GUARD, locks += ev == VL_EV_LOCKED;
         }
         CHECK(guards == 2 && locks == 2, "adaptive, 60 -> 120 Hz: locks %d guards %d", locks, guards);
+    }
+    {   // (the guard's count of drops: kept while the lock is off, from none again once a lock held for a retry's time)
+        VlLock lk = {.guard_drops = 1, .refresh_ns = 8333333};
+        VlEvent ev;
+        VlReport rep = {.seq = 100, .n = 100, .shown_ns = SEC, .refresh_ns = 8333333, .phase_ns = 4166666, .steady = 1};
+        uint64_t now = SEC;
+        for (uint64_t i = 0; i + 1 < VL_RETRY_NS / VL_PERIOD; i++) rep.seq++, rep.shown_ns = now, now += vl_tick(&lk, &rep, now, AT, &ev);
+        CHECK(lk.locked && lk.guard_drops == 1, "the guard's count forgotten before a lock held %d s", (int)(VL_RETRY_NS / SEC));
+        rep.seq++, rep.shown_ns = now, now += vl_tick(&lk, &rep, now, AT, &ev);
+        CHECK(lk.locked && lk.guard_drops == 0, "the guard's count kept after a lock held %d s", (int)(VL_RETRY_NS / SEC));
     }
 
     // 5. Displays the lock isn't for: never locked, the period untouched.

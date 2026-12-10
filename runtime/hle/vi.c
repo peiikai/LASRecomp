@@ -33,9 +33,13 @@ bool vi_vsync_locked(void) { return timer_locked; }
 // alternate (the lock never took hold), and the safe phase depends on where the deadline falls within the display's
 // own refresh. Metal only (Vulkan's mailbox presents showed no held images to fix).
 static bool lock_on(void) {
+#ifdef __APPLE__  // (the Metal backend: only it gives its presents' deadlines to display.c)
     static int on = -1;
     if (on < 0) on = !getenv("LARECOMP_VSYNC_LOCK") || atoi(getenv("LARECOMP_VSYNC_LOCK"));
     return on;
+#else
+    return false;
+#endif
 }
 
 // (the lock's log lines: the first 200, then one a minute and how many were left out. A pause or a load that stops
@@ -52,7 +56,8 @@ static void lock_log(const VlLock *l, VlEvent ev, const VlReport *r, uint64_t no
     else if (l->why == VL_WHY_UNSTEADY) LOG("[vi] vsync timer unlocked: the deadlines' place on the refresh isn't steady (%.2f)\n", r->steady);
     else if (l->why == VL_WHY_GUARD)
         LOG("[vi] vsync timer unlocked: the deadline stays %+.2f ms from its place whatever the timer does (adaptive "
-            "sync?); tried again in %d min or at another refresh rate\n", l->err / 1e6, (int)(VL_RETRY_NS / 60000000000ull));
+            "sync?); tried again %s\n", l->err / 1e6,
+            l->guard_drops >= VL_GUARD_DROPS ? "at another refresh rate only" : "in 5 min or at another refresh rate");
     else LOG("[vi] vsync timer unlocked: no display reports (a pause, a load, late frames, a covered window)\n");
 }
 
