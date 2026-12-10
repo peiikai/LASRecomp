@@ -1668,6 +1668,9 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
             // display: one image in five for 25 ms and the next for 8.3). From the vsync, its place on the display's
             // refresh is the timer's, which the vsync lock keeps half a refresh from it (runtime/hle/vi.c). A frame
             // already past it: 2 ms from now. LARECOMP_DEADLINE_VSYNC=0: the call + 16.7 ms (as before).
+            // (This deadline is used on every display, also those the lock leaves alone - 90, 100, 144, 165 Hz -, and
+            // there it wasn't measured against the call's: wanted, a log from such a display with LARECOMP_LOG_DISPLAY=1,
+            // once as it is and once with LARECOMP_DEADLINE_VSYNC=0.)
             static int from_vsync = -1;
             if (from_vsync < 0) from_vsync = !getenv("LARECOMP_DEADLINE_VSYNC") || atoi(getenv("LARECOMP_DEADLINE_VSYNC"));
             uint64_t vs = from_vsync ? disp_vsync_ns(frame) : 0;
@@ -2677,7 +2680,7 @@ int ui_run(void) {
             // freed when a display goes away (the render thread asked before, a crash window on unplugging a monitor)
             static uint64_t hz_at;
             uint64_t now = plat_now_ns();
-            if (now - hz_at > 2000000000ull) {
+            if (now - hz_at > 1000000000ull) {
                 SDL_DisplayID did = SDL_GetDisplayForWindow(window);
                 const SDL_DisplayMode *dm = did ? SDL_GetCurrentDisplayMode(did) : NULL;
                 if (dm && dm->refresh_rate > 1) disp_set_refresh_hz(dm->refresh_rate);
