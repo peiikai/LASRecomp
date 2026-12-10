@@ -6,6 +6,7 @@
 #include "../hle.h"
 #include "../kernel.h"
 #include "../nvn/display.h"
+#include "../waitstats.h"
 #include "../settings.h"
 
 static uint32_t vsync_r, vsync_w;
@@ -40,6 +41,7 @@ static bool lock_on(void) {
 
 static void *vsync_thread(void *arg) {
     (void)arg;
+    waitstats_thread("vsync timer");
     const uint64_t period = VSYNC_PERIOD;
     plat_thread_realtime(period);
     plat_thread_perf_core(PLAT_PERF_VSYNC);

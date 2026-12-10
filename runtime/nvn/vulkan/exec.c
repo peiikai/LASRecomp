@@ -17,6 +17,8 @@
 #endif
 
 #include "../../kernel.h"
+#include "../../platform.h"  // (plat_sleep_ns)
+#include "../../waitstats.h"
 #include "shaders.h"
 #include "spirv_varyings.h"
 #include "vk.h"
@@ -964,6 +966,7 @@ static pthread_mutex_t tjobs_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t tjobs_cond = PTHREAD_COND_INITIALIZER;
 static void *translator(void *a) {
     (void)a;
+    waitstats_thread("vk shader translator");
     plat_thread_default_core();
     for (;;) {
         pthread_mutex_lock(&tjobs_lock);
@@ -2512,8 +2515,7 @@ static VkPipeline pipe_resolve(void *obj, bool wait) {
     int st_;
     while ((st_ = atomic_load(&pp->state)) == 0) {
         if (!wait) return VK_NULL_HANDLE;
-        struct timespec ts = {0, 200000};
-        nanosleep(&ts, NULL);
+        plat_sleep_ns(200000);
     }
     return st_ == 1 ? pp->pipe : VK_NULL_HANDLE;
 }

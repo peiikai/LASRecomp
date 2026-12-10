@@ -174,24 +174,16 @@ uint64_t plat_thread_cpu_ns(void) {
     return (kt + ut) * 100;  // (100 ns units)
 }
 
-#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
-#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x2
-#endif
+#include "windows_wait.h"  // (plat_sleep_ns, plat_wake_*: tools/test_condvar.c includes it as well)
 
 void plat_sleep_until_ns(uint64_t t) {
-    static __thread HANDLE timer;
-    if (!timer) {
-        timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-        if (!timer) timer = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);
-    }
     for (;;) {
         uint64_t now = plat_now_ns();
         if (now >= t) return;
         uint64_t left = t - now;
         if (left < 200000) { YieldProcessor(); continue; }  // last 0.2 ms: spin (timer slack)
-        LARGE_INTEGER due = {.QuadPart = -(LONGLONG)((left - 100000) / 100)};  // relative, 100 ns units
-        if (!timer || !SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) { Sleep(1); continue; }
-        WaitForSingleObject(timer, INFINITE);
+        if (!arm_timer(thread_timer(), left - 100000)) { Sleep(1); continue; }
+        WaitForSingleObject(thread_timer(), INFINITE);
     }
 }
 

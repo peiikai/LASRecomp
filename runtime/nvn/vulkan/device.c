@@ -15,6 +15,7 @@
 #include "../rqueue.h"
 #include "vk.h"
 #include "../../platform.h"
+#include "../../waitstats.h"
 #include "record.h"
 #include "../output_scale.h"
 #include "../renderer.h"
@@ -2020,6 +2021,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
     if (hitch_ms < 0) hitch_ms = getenv("LARECOMP_LOG_HITCH_MS") ? atof(getenv("LARECOMP_LOG_HITCH_MS")) : 0;
     if (hitch_ms > 0 && prev_present > 0 && (now - prev_present) * 1000 > hitch_ms)
         LOG("[hitch] t=%.2f frame %llu gap %.0f ms\n", now, (unsigned long long)frame, (now - prev_present) * 1000);
+    if (prev_present > 0) waitstats_present((uint64_t)((now - prev_present) * 1e9));  // (LARECOMP_WAIT_STATS)
     prev_present = now;
     pp_mark(PP_REST);  // (the fps line itself is not counted)
     if (now - last_fps_time >= fps_iv) {
