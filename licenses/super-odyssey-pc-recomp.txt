@@ -1,0 +1,35 @@
+Super Odyssey PC Recomp (display timing and vsync lock, adapted)
+  Version:  51da1eeb3804
+  License:  MIT
+  Source:   https://github.com/Simon3Sarkis/super-odyssey-pc-recomp
+  Packages: Windows, macOS, Linux, Android, iOS
+  Notes:    Counting the images the display showed and locking the game timer to the display, adapted into runtime/nvn/display.c, runtime/nvn/vulkan/present_wait.c and runtime/hle/vi.c.
+
+----- LICENSE -----
+
+MIT License
+
+Copyright (c) 2026 Peiikai (LAS Recomp)
+Copyright (c) 2026 Power Moon Recomp contributors
+Copyright (c) 2026 Super Odyssey PC Recomp contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+This license covers this project's own code. It does not cover Super Mario Odyssey or any other Nintendo property,
+nor the third-party components in third_party/, which keep their own licenses.

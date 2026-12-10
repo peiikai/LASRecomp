@@ -361,6 +361,15 @@ void renderer_texture_scale(NvnTexture *t, float *sx, float *sy);
 void renderer_texture_fraction(NvnTexture *t, float *fx, float *fy);  // (metal.m: the part the contents occupy)
 void renderer_get_scale(float *sx, float *sy);
 static float pass_sx = 1, pass_sy = 1;  // allocation scale of the current pass's attachments
+// Sharp UI (metal.m renderer_set_out_scale): the window-size image the scene's composite was just drawn into, at the
+// render scale (cut_sx, cut_sy) in its top-left part; sharp_ui_cut() upscales it into the whole image before anything
+// else draws into it or reads it (the HUD, text, menus: drawn at the window's size)
+static NvnTexture *cut_tex;
+static float cut_sx, cut_sy;
+static bool cut_draw;  // the current draw is the composite: drawn at the render scale
+static void sharp_ui_cut(void);
+bool renderer_texture_out(NvnTexture *t);  // metal.m
+static id<MTLTexture> sharp_ui_depth(NvnTexture *d, id<MTLTexture> dt, NvnTexture *c, NSUInteger w, NSUInteger h);
 static int pass_rt_w, pass_rt_h;        // the current pass's render area (0: its attachments' whole size)
 bool renderer_texture_presented(NvnTexture *t);
 // Widescreen UI: 2D draws into the swapchain image use a centred 16:9 region (uniform scale) instead of
@@ -474,7 +483,11 @@ static void td_flush_targets(const RtState *rt) {
     td_flush(rt->depth);
 }
 
-void renderer_texture_will_read(NvnTexture *t) { td_flush(t); }  // (metal.m: the presented image)
+void renderer_sharp_ui_flush(void) { if (cut_tex) sharp_ui_cut(); }  // (metal.m: at the present, before the tape closes)
+void renderer_texture_will_read(NvnTexture *t) {  // (metal.m: the presented image)
+    if (cut_tex) sharp_ui_cut();  // (a composite with nothing drawn over it)
+    td_flush(t);
+}
 static void end_pass(void) {
     if (!td_defer_on() && !opening_pass) td_flush_targets(&st.rt);  // (off mode: as before, the clear gets its pass now)
     if (enc) {
@@ -635,6 +648,7 @@ static void drain_gone(void) {
     for (int i = 0; i < n; i++) {
         if (local[i].mtl) views_forget(local[i].mtl);
         if (local[i].nvn) {
+            if (local[i].nvn == cut_tex) cut_tex = NULL;
             td_forget(local[i].nvn);
             if (g_snap_copies) [g_snap_copies removeObjectForKey:[NSValue valueWithPointer:local[i].nvn]];
             for (int k = 0; k < 8; k++) if (snap_tex[k] == local[i].nvn) { snap_tex[k] = NULL; snap_ok[k] = false; }
@@ -994,6 +1008,10 @@ static void begin_pass(void) {
     if (st.rt.depth) {
         renderer_mark_gpu_owned(st.rt.depth);
         id<MTLTexture> tex = view_texture(st.rt.depth, &st.rt.dview, st.rt.has_dview, true, nil);
+        // sharp UI: a window-size image with the scene's depth (the HUD's passes) gets a window-size copy of it - a pass
+        // only covers its smallest attachment
+        if (w && tex && (NSUInteger)w != tex.width && st.rt.ncolor && renderer_texture_out(st.rt.color[0]))
+            tex = sharp_ui_depth(st.rt.depth, tex, st.rt.color[0], (NSUInteger)w, (NSUInteger)h);
         TexDefer *e = td_pending ? td_get(st.rt.depth, false) : NULL;
         bool has_d = renderer_format_is_depth(st.rt.depth->format) && st.rt.depth->format != 0x31;
         bool has_s = renderer_format_has_stencil(st.rt.depth->format);
@@ -1183,6 +1201,9 @@ static bool record_clear(int index, int kind, const void *color, uint32_t mask, 
 
 static void clear(int index, int kind, const void *color, uint32_t mask, bool depth, float dval, bool stencil,
                   uint32_t sval, uint32_t smask) {
+    if (cut_tex)
+        for (int i = 0; i < st.rt.ncolor; i++)
+            if (st.rt.color[i] == cut_tex) { sharp_ui_cut(); break; }
     if (record_clear(index, kind, color, mask, depth, dval, stencil, sval, smask)) return;
     begin_pass();
     if (g_debug_frame) {
@@ -4316,6 +4337,20 @@ static void draw_one(CmdRec *r, bool indexed) {
                 mirror_layout_fill((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size);
         }
         wx_composite = composite;
+        // sharp UI: anything after the composite that draws into its image or reads it comes after the cut
+        if (cut_tex && !composite) {
+            bool touches = false;
+            for (int i = 0; i < st.rt.ncolor && !touches; i++) touches = st.rt.color[i] == cut_tex;
+            for (int i = 0; i < pr->fi->ntex && i < 64 && !touches; i++) touches = shader_texture_object(1, &pr->fi->tex[i]) == cut_tex;
+            for (int i = 0; i < pr->vi->ntex && i < 64 && !touches; i++) touches = shader_texture_object(0, &pr->vi->tex[i]) == cut_tex;
+            if (touches) sharp_ui_cut();
+        }
+        cut_draw = composite && renderer_texture_out(st.rt.color[0]);
+        if (cut_draw) {
+            if (cut_tex && cut_tex != st.rt.color[0]) sharp_ui_cut();  // (another image's composite: that one first)
+            cut_tex = st.rt.color[0];
+            renderer_get_scale(&cut_sx, &cut_sy);
+        }
         if (mirror_draw(composite)) {  // (the vertex flip mirrors a composite drawn with uvs, the fragment one a
             vkey.flip_x = fkey.flip_x = true;  // composite reading pixel positions; get_program keys on vkey)
             wx_mirror = true;
@@ -4755,6 +4790,7 @@ static void draw_one(CmdRec *r, bool indexed) {
             if (!hud_u) hud_u = hud_corners_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
         }
     }
+    if (cut_draw) { vp_sx = cut_sx; vp_sy = cut_sy; vp_ox = vp_oy = 0; }  // (sharp UI: the composite at the render scale)
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);
         float k = hud_u ? hud_k : widescreen_effect_stretch(g_cur_fs_hash);
@@ -5415,6 +5451,7 @@ static void weather_encode(void) {
     if (why) return;
     float wsx, wsy, dsx, dsy;
     renderer_texture_scale(win, &wsx, &wsy);
+    if (win == cut_tex) wsx = cut_sx, wsy = cut_sy;  // (sharp UI: over the composite, at the render scale)
     renderer_texture_scale(dep, &dsx, &dsy);
     id<MTLTexture> dt = renderer_texture(dep, nil, true);
     if (!dt) return;
@@ -5607,6 +5644,164 @@ static bool hud_bars_clear(void) {  // (false: not at the window's image yet, e.
     return true;
 }
 
+// Sharp UI, the cut: the composite in the top-left part of cut_tex (render scale) is anti-aliased and upscaled into the
+// whole image (metal.m renderer_cut_post: SMAA, MetalFX), or scaled bilinearly (Bilinear, or no MetalFX). The UI is
+// then drawn over it at the window's size; the present shows the image 1:1. One block on the tape: the frame
+// interpolation's replays make the same cut after their composite.
+static void draw_copy(id<MTLTexture> s, int sx0, int sy0, int sw, int sh, id<MTLTexture> d, int dx0, int dy0, int dw, int dh,
+                      bool linear, bool mirror_y);
+id<MTLTexture> renderer_cut_post(id<MTLCommandBuffer> cb, id<MTLTexture> in, NSUInteger w, NSUInteger h, id<MTLTexture> *aa);
+id<MTLTexture> renderer_raw_view(id<MTLTexture> t);
+static void sharp_ui_cut(void) {
+    NvnTexture *t = cut_tex;
+    cut_tex = NULL;
+    if (!t || !renderer_texture_out(t)) return;
+    td_flush(t);
+    end_pass();
+    st.rt_dirty = true;
+    id<MTLTexture> img = renderer_raw_view(renderer_texture(t, nil, true));
+    if (!img) return;
+    NSUInteger cw = (NSUInteger)lroundf(t->width * cut_sx), ch = (NSUInteger)lroundf(t->height * cut_sy);
+    cw = cw < 1 ? 1 : cw > img.width ? img.width : cw;
+    ch = ch < 1 ? 1 : ch > img.height ? img.height : ch;
+    if (cw == img.width && ch == img.height) return;  // (not enlarged after all: drawn at its size)
+    static uint64_t nlog;
+    if (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI"))
+        LOG("[sharp-ui] frame %llu cut %lux%lu -> %lux%lu\n", (unsigned long long)renderer_exec_frame(), (unsigned long)cw,
+            (unsigned long)ch, (unsigned long)img.width, (unsigned long)img.height);
+    void (^cut)(void) = ^{
+        static id<MTLTexture> lo;  // the composite on its own (the post passes can't read and write one image)
+        if (!lo || lo.width != cw || lo.height != ch || lo.pixelFormat != img.pixelFormat) {
+            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:img.pixelFormat width:cw
+                                                                                          height:ch mipmapped:NO];
+            td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            td.storageMode = MTLStorageModePrivate;
+            lo = [dev newTextureWithDescriptor:td];
+        }
+        id<MTLBlitCommandEncoder> bl = [cb() blitCommandEncoder];
+        [bl copyFromTexture:img sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(cw, ch, 1)
+                  toTexture:lo destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [bl endEncoding];
+        id<MTLTexture> aa = lo;
+        id<MTLTexture> up = renderer_cut_post(cb(), lo, img.width, img.height, &aa);
+        if (up) {
+            bl = [cb() blitCommandEncoder];
+            [bl copyFromTexture:up sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                     sourceSize:MTLSizeMake(img.width, img.height, 1) toTexture:img destinationSlice:0 destinationLevel:0
+              destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [bl endEncoding];
+        } else {
+            tape_mute++;  // (inside this block's tape entry)
+            draw_copy(aa, 0, 0, (int)cw, (int)ch, img, 0, 0, (int)img.width, (int)img.height, true, false);
+            tape_mute--;
+        }
+        stat_passes++;
+    };
+    cut();
+    tape_block(cut);
+}
+
+// Sharp UI: the scene's depth / stencil (dt, render scale) as a w x h copy for a pass into the window-size image c,
+// made once a frame (nearest texels, the stencil through stencil export). The UI's depth tests and writes go to the
+// copy; the game's own depth image keeps the scene's.
+static id<MTLTexture> sharp_ui_depth(NvnTexture *d, id<MTLTexture> dt, NvnTexture *c, NSUInteger w, NSUInteger h) {
+    static id<MTLTexture> ds;
+    static NvnTexture *ds_src;
+    static uint64_t ds_frame;
+    static id<MTLRenderPipelineState> pipe[4];  // depth, stencil, both (by has_d | has_s << 1)
+    static id<MTLDepthStencilState> dss;
+    static id<MTLLibrary> lib;
+    uint64_t frame = renderer_exec_frame();
+    MTLPixelFormat pf = dt.pixelFormat;
+    if (ds && ds_src == d && ds_frame == frame && ds.width == w && ds.height == h && ds.pixelFormat == pf) return ds;
+    bool has_d = pf != MTLPixelFormatStencil8, has_s = pf == MTLPixelFormatStencil8 || pf == MTLPixelFormatDepth32Float_Stencil8;
+    int k = (has_d ? 1 : 0) | (has_s ? 2 : 0);
+    if (!lib) {
+        NSError *err = nil;
+        lib = TIMED_COMPILE([dev newLibraryWithSource:@(
+            "#include <metal_stdlib>\nusing namespace metal;\n"
+            "vertex float4 vs(uint vid [[vertex_id]]) {\n"
+            "  float2 p = float2((vid << 1) & 2, vid & 2); return float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1); }\n"
+            "struct D { float d [[depth(any)]]; };\n"
+            "struct S { uint s [[stencil]]; };\n"
+            "struct DS { float d [[depth(any)]]; uint s [[stencil]]; };\n"
+            "fragment D fs_d(float4 p [[position]], depth2d<float> td [[texture(0)]], constant float2 &k [[buffer(0)]]) {\n"
+            "  D o; o.d = td.read(uint2(p.xy * k)); return o; }\n"
+            "fragment S fs_s(float4 p [[position]], texture2d<uint> ts [[texture(1)]], constant float2 &k [[buffer(0)]]) {\n"
+            "  S o; o.s = ts.read(uint2(p.xy * k)).r; return o; }\n"
+            "fragment DS fs_ds(float4 p [[position]], depth2d<float> td [[texture(0)]], texture2d<uint> ts [[texture(1)]],\n"
+            "                  constant float2 &k [[buffer(0)]]) {\n"
+            "  DS o; uint2 q = uint2(p.xy * k); o.d = td.read(q); o.s = ts.read(q).r; return o; }\n") options:nil error:&err]);
+        if (!lib) { LOG("[sharp-ui] depth copy shaders: %s\n", err.localizedDescription.UTF8String); return dt; }
+    }
+    if (!pipe[k] || pipe[k].label.integerValue != (NSInteger)pf) {
+        MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
+        pd.vertexFunction = [lib newFunctionWithName:@"vs"];
+        pd.fragmentFunction = [lib newFunctionWithName:k == 3 ? @"fs_ds" : k == 2 ? @"fs_s" : @"fs_d"];
+        if (has_d) pd.depthAttachmentPixelFormat = pf;
+        if (has_s) pd.stencilAttachmentPixelFormat = pf;
+        pd.label = [NSString stringWithFormat:@"%ld", (long)pf];
+        NSError *err = nil;
+        pipe[k] = TIMED_COMPILE([dev newRenderPipelineStateWithDescriptor:pd error:&err]);
+        if (!pipe[k]) { LOG("[sharp-ui] depth copy pipeline: %s\n", err.localizedDescription.UTF8String); return dt; }
+    }
+    if (!dss) {
+        MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
+        dd.depthCompareFunction = MTLCompareFunctionAlways;
+        dd.depthWriteEnabled = YES;
+        MTLStencilDescriptor *sd = [MTLStencilDescriptor new];
+        sd.stencilCompareFunction = MTLCompareFunctionAlways;
+        sd.depthStencilPassOperation = MTLStencilOperationReplace;  // (the shader's value: stencil export)
+        sd.writeMask = 0xFF;
+        dd.frontFaceStencil = dd.backFaceStencil = sd;
+        dss = [dev newDepthStencilStateWithDescriptor:dd];
+    }
+    if (!ds || ds.width != w || ds.height != h || ds.pixelFormat != pf) {
+        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:pf width:w height:h mipmapped:NO];
+        td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        td.storageMode = MTLStorageModePrivate;
+        ds = [dev newTextureWithDescriptor:td];
+        if (!ds) return dt;
+    }
+    ds_src = d, ds_frame = frame;
+    float dsx, dsy, csx, csy;
+    renderer_texture_scale(d, &dsx, &dsy);
+    renderer_texture_scale(c, &csx, &csy);
+    float kx = dsx / csx, ky = dsy / csy;  // (window pixels -> the depth's texels)
+    id<MTLTexture> sv = !has_s ? nil : pf == MTLPixelFormatStencil8 ? dt
+                      : [dt newTextureViewWithPixelFormat:MTLPixelFormatX32_Stencil8];
+    id<MTLTexture> out = ds, src = dt;
+    id<MTLRenderPipelineState> p = pipe[k];
+    id<MTLDepthStencilState> st_ = dss;
+    void (^copy)(void) = ^{
+        MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+        if (has_d) {
+            rp.depthAttachment.texture = out;
+            rp.depthAttachment.loadAction = MTLLoadActionDontCare;
+            rp.depthAttachment.storeAction = MTLStoreActionStore;
+        }
+        if (has_s) {
+            rp.stencilAttachment.texture = out;
+            rp.stencilAttachment.loadAction = MTLLoadActionDontCare;
+            rp.stencilAttachment.storeAction = MTLStoreActionStore;
+        }
+        rp.renderTargetWidth = out.width, rp.renderTargetHeight = out.height;
+        id<MTLRenderCommandEncoder> e = [cb() renderCommandEncoderWithDescriptor:rp];
+        [e setRenderPipelineState:p];
+        [e setDepthStencilState:st_];
+        float kk[2] = {kx, ky};
+        [e setFragmentBytes:kk length:sizeof kk atIndex:0];
+        if (has_d) [e setFragmentTexture:src atIndex:0];
+        if (has_s) [e setFragmentTexture:sv atIndex:1];
+        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [e endEncoding];
+        stat_passes++;
+    };
+    copy();
+    tape_block(copy);
+    return ds;
+}
+
 static void draw(CmdRec *r, bool indexed) {
     {   // Shadows Off (output_scale_shadow_off): nothing is drawn into the game's shadow map
         NvnTexture *d = st.rt.depth;
@@ -5615,8 +5810,9 @@ static void draw(CmdRec *r, bool indexed) {
     }
     static bool hud_bars;  // (the scene composite was drawn, its bars not cleared yet)
     extern bool hud_corners_active(void);
+    if (hud_bars && cut_tex && st.rt.ncolor && st.rt.color[0] == cut_tex) sharp_ui_cut();
     if (hud_bars && hud_bars_clear()) hud_bars = false;
-    wx_composite = wx_mirror = pause_backdrop = false;
+    wx_composite = wx_mirror = pause_backdrop = cut_draw = false;
     draw_one(r, indexed);
     hud_bars = (hud_bars || wx_composite || pause_backdrop) && hud_corners_active();
     if (wx_composite) weather_encode();
@@ -5759,6 +5955,7 @@ static void draw_copy(id<MTLTexture> s, int sx0, int sy0, int sw, int sh, id<MTL
 static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     NvnTexture *t = (NvnTexture *)(uintptr_t)src->tex;
     if (!t || !dst || dst < HEAP_BASE) return;
+    if (t == cut_tex) sharp_ui_cut();
     td_flush(t);
     end_pass();
     const FormatInfo *fi;
@@ -5804,6 +6001,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     snap_reason = "tex2tex"; snapshots_invalidate(NULL);
     NvnTexture *st_ = (NvnTexture *)(uintptr_t)src->tex, *dt = (NvnTexture *)(uintptr_t)dst->tex;
     if (!st_ || !dt) return;
+    if (cut_tex && (st_ == cut_tex || dt == cut_tex)) sharp_ui_cut();
     td_flush(st_); td_flush(dt);  // (recorded clears happen before the copy)
     end_pass();
     id<MTLTexture> s = sampled_texture(st_, &src->view, src->has_view, TEXTYPE_2D);
@@ -6405,6 +6603,7 @@ void renderer_interp_replay(void) {
     interp_replay_begin();
     @autoreleasepool {
         for (uint32_t i = 0; i < n; i++) exec_list(h[i], 0);
+        if (cut_tex) sharp_ui_cut();  // (a composite with nothing drawn over it)
         renderer_submit();
     }
     interp_replay_end();

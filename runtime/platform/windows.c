@@ -1056,6 +1056,10 @@ static bool remove_tree_w(wchar_t *w, size_t len, DWORD attr, DWORD tag) {
     return RemoveDirectoryW(w) != 0 && ok;
 }
 
+bool plat_replace_file(const char *from, const char *to) {
+    return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
 bool plat_remove_tree(const char *dir) {
     static __thread wchar_t rel[MAX_PATH * 4], w[32768];
     if (MultiByteToWideChar(CP_UTF8, 0, dir, -1, rel, MAX_PATH * 4) <= 1) return false;

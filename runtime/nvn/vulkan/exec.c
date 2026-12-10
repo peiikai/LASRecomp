@@ -994,19 +994,20 @@ static void run_translate(void (*fn)(void *), void *arg) {
     pthread_mutex_unlock(&tjobs_lock);
 }
 
+// the worker threads, at the first job (run_job is called from the render, translator and worker threads: started
+// once): first entry into an area builds dozens of pipelines at once, so most of the CPU (draws wait for them)
+static void workers_start_once(void) {
+    int n = plat_cpu_count();  // (the process's affinity mask: a process held to a few cores, few workers)
+    if (n <= 0) n = SDL_GetNumLogicalCPUCores();
+    n -= 4;
+    if (n < 4) n = 4;
+    if (n > 16) n = 16;
+    for (int i = 0; i < n; i++) { pthread_t t; pthread_create(&t, NULL, worker, NULL); }
+}
 static void run_job(void (*fn)(void *), void *arg) {
     if (sync_shaders()) { fn(arg); return; }
-    static bool started;
-    if (!started) {
-        started = true;
-        // first entry into an area builds dozens of pipelines at once: use most of the CPU (draws wait for them)
-        int n = plat_cpu_count();  // (the process's affinity mask: a process held to a few cores, few workers)
-        if (n <= 0) n = SDL_GetNumLogicalCPUCores();
-        n -= 4;
-        if (n < 4) n = 4;
-        if (n > 16) n = 16;
-        for (int i = 0; i < n; i++) { pthread_t t; pthread_create(&t, NULL, worker, NULL); }
-    }
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, workers_start_once);
     Job *j = malloc(sizeof *j);
     j->fn = fn; j->arg = arg; j->next = NULL;
     pthread_mutex_lock(&jobs_lock);
@@ -1473,6 +1474,15 @@ void renderer_texture_mark_presented(NvnTexture *t);
 uint64_t renderer_present_count(void);
 void renderer_save_texture_tex(TexBackend *b, const char *path);
 static float pass_sx = 1, pass_sy = 1;
+// Sharp UI (textures.c tex_out; as renderer.m): the window-size image the scene's composite was just drawn into, at
+// the render scale (cut_sx, cut_sy) in its top-left part, waiting for sharp_ui_cut()
+static NvnTexture *cut_tex;
+static float cut_sx, cut_sy;
+static bool cut_draw;  // the current draw is the composite: drawn at the render scale
+static void sharp_ui_cut(void);
+bool renderer_texture_out(NvnTexture *t);  // textures.c
+static TexBackend *sharp_ui_depth(NvnTexture *d, TexBackend *db, NvnTexture *c, uint32_t w, uint32_t h);
+void renderer_get_scale(float *sx, float *sy);
 static float vp_sx = 1, vp_sy = 1, vp_ox = 0, vp_oy = 0;
 static float tex_sc[2][64][2];
 static float tex_fr[2][64][2];  // per bound texture slot: the part of the texture the contents occupy (Dynamic)
@@ -1663,6 +1673,14 @@ static void begin_pass(void) {
         renderer_mark_gpu_owned(st.rt.depth);
         VkImageView v = vk_view(st.rt.depth, &st.rt.dview, st.rt.has_dview, true, TEXTYPE_2D);
         TexBackend *b = st.rt.depth->backend;
+        // sharp UI: a window-size image with the scene's depth (the HUD's passes) gets a window-size copy of it - the
+        // render area has to fit every attachment
+        bool dbase = !st.rt.has_dview || !(st.rt.dview.setmask & 1) || st.rt.dview.base_level == 0;  // (level 0 views too)
+        if (v && w && pass_ncolor && st.rt.color[0] && renderer_texture_out(st.rt.color[0]) && b && b->width != w && dbase) {
+            TexBackend *pb = sharp_ui_depth(st.rt.depth, b, st.rt.color[0], w, minh);
+            static const VkComponentMapping id = {0};
+            if (pb) b = pb, v = vk_image_view(pb, VK_IMAGE_VIEW_TYPE_2D, pb->format, 0, 1, 0, 1, id, pb->aspect);
+        }
         if (v && renderer_format_is_depth(st.rt.depth->format)) {
             VkRenderingAttachmentInfo a = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = v,
                                            .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
@@ -1906,6 +1924,9 @@ static VkPipeline clear_pipeline(int index, int kind, uint32_t mask, bool depth,
 
 static void clear(int index, int kind, const void *color, uint32_t mask, bool depth, float dval, bool stencil, uint32_t sval,
                   uint32_t smask) {
+    if (cut_tex)
+        for (int i = 0; i < st.rt.ncolor; i++)
+            if (st.rt.color[i] == cut_tex) { sharp_ui_cut(); break; }
     begin_pass();
     VkCommandBuffer cb = vk_cmd();
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
@@ -1955,7 +1976,7 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
 
 // ================================================================== programs
 #define MAX_BIND 96
-typedef struct {
+typedef struct Prog_ {
     ShaderInfo *vi, *fi;
     uint64_t code[2], cmax[2];  // translation inputs (copied: translated on the translator thread)
     uint32_t csize[2];          // (their compiler constants' size, at code + cmax: maxwell_const_data)
@@ -1974,6 +1995,7 @@ typedef struct {
     struct PipeMemo *pmemo;     // (render thread) draw_'s pipeline key memo for this program
     bool reuse;                 // set reuse (stage_set): some uniform buffers are dynamic, sets are kept while their contents repeat
     struct SetCache *scache[2]; // (render thread) stage_set's last set per set index
+    uint64_t t_new;             // (game programs: when the draw path made it, for the miss log)
 } Prog;
 
 // ---- descriptor set reuse (graphics programs; port of vk-draw-cpu-2 d50bbce)
@@ -2097,6 +2119,7 @@ static void compact_varyings(Prog *p, uint32_t *sv, size_t nv, uint32_t *sf, siz
         LOG("[vk] varyings not renumbered, vs/fs %llx %llx: %s\n", (unsigned long long)v, (unsigned long long)f, info);
 }
 
+static void miss_prog_note(const struct Prog_ *p);
 static void compile_program(void *arg) {
     Prog *p = arg;
     uint64_t t0 = SDL_GetTicksNS();
@@ -2104,7 +2127,7 @@ static void compile_program(void *arg) {
     size_t nv = 0, nf = 0;
     uint32_t *sv = vk_glsl_to_spirv(p->vi->msl, STAGE_VERTEX, "vs", &nv);
     uint32_t *sf = sv ? vk_glsl_to_spirv(p->fi->msl, STAGE_FRAGMENT, "fs", &nf) : NULL;
-    if (!sv || !sf) { free(sv); free(sf); atomic_store(&p->state, 2); build_end(bs); return; }
+    if (!sv || !sf) { free(sv); free(sf); atomic_store(&p->state, 2); build_end(bs); miss_prog_note(p); return; }
     p->nbinds = vk_reflect(sv, nv, p->binds, MAX_BIND);
     p->nbinds += vk_reflect(sf, nf, p->binds + p->nbinds, MAX_BIND - p->nbinds);
     if (g_vk.compact_varyings) compact_varyings(p, sv, nv, sf, nf);
@@ -2120,6 +2143,7 @@ static void compile_program(void *arg) {
     atomic_store(&p->state, p->vs && p->fs ? 1 : 2);
     build_end(bs);
     slow_build(t0, "modules vs/fs", p->code[0], p->code[1]);
+    miss_prog_note(p);
 }
 
 // Translates both stages (false: failed, logged). Holds the translator for the whole program.
@@ -2145,11 +2169,13 @@ static bool translate_program_now(Prog *p) {
     if (!p->vi->msl) {
         LOG("[shader] VS translate failed: %s (code %llx)\n", p->vi->error, (unsigned long long)p->code[0]);
         atomic_store(&p->state, 2);
+        miss_prog_note(p);
         return false;
     }
     if (!p->fi->msl) {
         LOG("[shader] FS translate failed: %s\n", p->fi->error);
         atomic_store(&p->state, 2);
+        miss_prog_note(p);
         return false;
     }
     p->vs_uses_vid = strstr(p->vi->msl, "gl_VertexIndex") != NULL;
@@ -2278,6 +2304,7 @@ static Prog *get_program_(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
         shader_first_visit("program", vh, fh, ck);
     }
     Prog *p = calloc(1, sizeof *p);
+    p->t_new = SDL_GetTicksNS();  // (the miss log's program wait)
     prog_fp_check(p, np);  // (takes the fingerprint)
     prog_tab[slot].key = h;
     prog_tab[slot].prog = p;
@@ -2479,7 +2506,9 @@ typedef struct {
     uint32_t write_mask[8];
 } PipeKey;
 
-typedef struct Pipe { PipeKey k; uint64_t hash; VkPipeline pipe; _Atomic int state; _Atomic(struct Pipe *) recol_pp; } Pipe;  // state: 0 building, 1 ready, 2 failed; recol_pp: its RECOLOUR variant
+// state: 0 building, 1 ready, 2 failed; recol_pp: its RECOLOUR variant; t_miss: when the game's first draw needed it
+// (0: prepared), for the miss log
+typedef struct Pipe { PipeKey k; uint64_t hash; VkPipeline pipe; _Atomic int state; _Atomic(struct Pipe *) recol_pp; uint64_t t_miss; } Pipe;
 // (record.c, at the bind) the pipeline of a Pipe: NULL while it builds (wait: sleeps until it is done) or failed
 static VkPipeline pipe_resolve(void *obj, bool wait) {
     Pipe *pp = obj;
@@ -2616,10 +2645,19 @@ typedef struct {
     VkPipelineDynamicStateCreateInfo dy;
     VkPipelineRenderingCreateInfo ri;
     VkGraphicsPipelineCreateInfo pi;
-    VkSpecializationMapEntry spe;  // (k->recol: RECOLOUR = true)
-    VkBool32 spv;
-    VkSpecializationInfo spi;
+    VkSpecializationMapEntry spe[2];  // (k->recol: RECOLOUR = true; LARECOMP_VK_COLD: the nonce)
+    struct { VkBool32 recol; uint32_t nonce; } spv;
+    VkSpecializationInfo spi[2];      // [0] vertex, [1] fragment
 } PipeCI;
+
+// LARECOMP_VK_COLD=<n> (tests): every graphics pipeline gets a specialization constant no shader reads, with this
+// value, so the driver's own shader caches have none of them: a cold first launch, without clearing the driver's
+// cache (which other programs share). A new value per run. 0 / unset: off.
+static uint32_t cold_nonce(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("LARECOMP_VK_COLD"); v = e ? (int)(strtoul(e, NULL, 0) & 0x7fffffff) : 0; }
+    return (uint32_t)v;
+}
 
 static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
     memset(c, 0, sizeof *c);
@@ -2627,11 +2665,17 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
         .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = k->prog->vs, .pName = "main"};
     c->stages[1] = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
         .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = k->a2c && k->prog->fs_late ? k->prog->fs_late : k->prog->fs, .pName = "main"};
-    if (k->recol) {
-        c->spe = (VkSpecializationMapEntry){RECOLOUR_SPEC_ID, 0, sizeof(VkBool32)};
-        c->spv = VK_TRUE;
-        c->spi = (VkSpecializationInfo){1, &c->spe, sizeof c->spv, &c->spv};
-        c->stages[1].pSpecializationInfo = &c->spi;
+    uint32_t nonce = cold_nonce(), ne = 0;
+    if (k->recol) c->spe[ne++] = (VkSpecializationMapEntry){RECOLOUR_SPEC_ID, 0, sizeof(VkBool32)}, c->spv.recol = VK_TRUE;
+    if (nonce) {
+        c->spe[ne++] = (VkSpecializationMapEntry){0x7ffe, 4, 4};  // (no shader declares this id)
+        c->spv.nonce = nonce;
+        c->spi[0] = (VkSpecializationInfo){1, &c->spe[ne - 1], sizeof c->spv, &c->spv};
+        c->stages[0].pSpecializationInfo = &c->spi[0];
+    }
+    if (ne) {
+        c->spi[1] = (VkSpecializationInfo){ne, c->spe, sizeof c->spv, &c->spv};
+        c->stages[1].pSpecializationInfo = &c->spi[1];
     }
     uint32_t na = 0, nb = 0, nd = 0;
     for (int i = 0; i < 32; i++)
@@ -2685,6 +2729,43 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
                                            .pDynamicState = &c->dy, .layout = k->prog->layout};
 }
 
+// ---- miss log: how long the game's draws waited for a pipeline no list had (prepared ones aren't counted)
+// "[shader] miss ready" for the first 60, then a running summary every 25 misses and at exit: how long their draws
+// were skipped from the first draw that needed the pipeline, and apart from that how long new programs took to
+// translate and compile ("program wait"). For A/B runs of shader and pipeline work (with LARECOMP_VK_COLD for a cold
+// driver cache).
+static pthread_mutex_t miss_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { uint64_t n, wait_ns, wait_max, prog_n, prog_ns, prog_max; } miss;
+static void miss_summary(const char *when) {  // (miss_lock held)
+    if (!miss.n && !miss.prog_n) return;
+    LOG("[shader] misses %s: %llu pipelines, draws skipped for %.0f ms in all (avg %.1f, max %.0f); "
+        "program wait %llu programs, %.0f ms in all (avg %.1f, max %.0f)\n", when, (unsigned long long)miss.n,
+        miss.wait_ns / 1e6, miss.n ? miss.wait_ns / 1e6 / miss.n : 0.0, miss.wait_max / 1e6, (unsigned long long)miss.prog_n,
+        miss.prog_ns / 1e6, miss.prog_n ? miss.prog_ns / 1e6 / miss.prog_n : 0.0, miss.prog_max / 1e6);
+}
+static void miss_atexit(void) { pthread_mutex_lock(&miss_lock); miss_summary("at exit"); pthread_mutex_unlock(&miss_lock); }
+static void miss_note(const Pipe *pp) {
+    if (!pp->t_miss) return;
+    uint64_t w = SDL_GetTicksNS() - pp->t_miss;
+    pthread_mutex_lock(&miss_lock);
+    if (!miss.n && !miss.prog_n) atexit(miss_atexit);
+    miss.n++, miss.wait_ns += w;
+    if (w > miss.wait_max) miss.wait_max = w;
+    if (miss.n <= 60) LOG("[shader] miss ready: draws skipped for %.1f ms\n", w / 1e6);
+    if (miss.n % 25 == 0) miss_summary("so far");
+    pthread_mutex_unlock(&miss_lock);
+}
+static void miss_prog_note(const struct Prog_ *p_) {  // a game program's translation and modules are done (or failed)
+    const Prog *p = (const Prog *)p_;
+    if (!p->t_new) return;
+    uint64_t w = SDL_GetTicksNS() - p->t_new;
+    pthread_mutex_lock(&miss_lock);
+    if (!miss.n && !miss.prog_n) atexit(miss_atexit);
+    miss.prog_n++, miss.prog_ns += w;
+    if (w > miss.prog_max) miss.prog_max = w;
+    pthread_mutex_unlock(&miss_lock);
+}
+
 static void build_pipeline(void *arg) {
     Pipe *pp = arg;
     PipeKey *k = &pp->k;
@@ -2712,6 +2793,7 @@ static void build_pipeline(void *arg) {
     atomic_fetch_add(&stat_compiles, 1);
     atomic_store(&pp->state, r == VK_SUCCESS ? 1 : 2);
     slow_build(t0, "pipeline vs/fs", k->prog->code[0], k->prog->code[1]);
+    if (r == VK_SUCCESS) miss_note(pp);  // (a failed one's draws stay skipped: not a wait)
 }
 
 // Dynamic vertex input (g_vk.vids): the draw's layout, as build_pipeline would bake it in
@@ -4362,9 +4444,10 @@ static void gc_remembered_save(void) {
     if (!f) return;
     for (int k = 0; k < gc_n; k++)
         if (gc_remembered[k]) fprintf(f, "%llx\n", (unsigned long long)((uint64_t)k << gc_shift));
-    fclose(f);
-    remove("cache/gmem_chunks.txt");
-    rename("cache/gmem_chunks.txt.tmp", "cache/gmem_chunks.txt");
+    bool ok = !ferror(f);
+    ok &= fclose(f) == 0;
+    // (replaced in one step: removing the old list first lost it whenever the rename then failed)
+    if (!ok || !plat_replace_file("cache/gmem_chunks.txt.tmp", "cache/gmem_chunks.txt")) remove("cache/gmem_chunks.txt.tmp");
 }
 static void gc_remember(int k) {
     if (gc_remembered[k]) return;
@@ -6675,6 +6758,7 @@ static void weather_encode(void) {
     if (why) return;
     float wsx, wsy, dsx, dsy;
     renderer_texture_scale(win, &wsx, &wsy);
+    if (win == cut_tex) wsx = cut_sx, wsy = cut_sy;  // (sharp UI: over the composite, at the render scale)
     renderer_texture_scale(dep, &dsx, &dsy);
     TexBackend *cb_ = vk_tex(win, true), *db = vk_tex(dep, true);
     VkImageView cv = vk_view(win, &st.rt.cview[0], st.rt.has_cview[0], true, TEXTYPE_2D);
@@ -6935,8 +7019,9 @@ static void draw(CmdRec *r, bool indexed) {
     PROF_T0();
     static bool hud_bars;  // (the scene composite was drawn, its bars not cleared yet)
     extern bool hud_corners_active(void);
+    if (hud_bars && cut_tex && st.rt.ncolor && st.rt.color[0] == cut_tex) sharp_ui_cut();
     if (hud_bars && hud_bars_clear()) hud_bars = false;
-    wx_composite = wx_mirror = pause_backdrop = false;
+    wx_composite = wx_mirror = pause_backdrop = cut_draw = false;
     draw_(r, indexed);
     hud_bars = (hud_bars || wx_composite || pause_backdrop) && hud_corners_active();
     if (wx_composite) weather_encode();
@@ -6989,6 +7074,20 @@ static void draw_(CmdRec *r, bool indexed) {
                 mirror_layout_fill((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size);
         }
         wx_composite = composite;
+        // sharp UI: anything after the composite that draws into its image or reads it comes after the cut
+        if (cut_tex && !composite) {
+            bool touches = false;
+            for (int i = 0; i < st.rt.ncolor && !touches; i++) touches = st.rt.color[i] == cut_tex;
+            for (int i = 0; i < pr->fi->ntex && i < 64 && !touches; i++) touches = shader_texture_object(1, &pr->fi->tex[i]) == cut_tex;
+            for (int i = 0; i < pr->vi->ntex && i < 64 && !touches; i++) touches = shader_texture_object(0, &pr->vi->tex[i]) == cut_tex;
+            if (touches) sharp_ui_cut();
+        }
+        cut_draw = composite && renderer_texture_out(st.rt.color[0]);
+        if (cut_draw) {
+            if (cut_tex && cut_tex != st.rt.color[0]) sharp_ui_cut();  // (another image's composite: that one first)
+            cut_tex = st.rt.color[0];
+            renderer_get_scale(&cut_sx, &cut_sy);
+        }
         if (mirror_draw(composite)) {
             vkey.flip_x = fkey.flip_x = true;
             wx_mirror = true;
@@ -7119,6 +7218,7 @@ static void draw_(CmdRec *r, bool indexed) {
                 }
                 pp = calloc(1, sizeof *pp);
                 pp->k = k;
+                pp->t_miss = SDL_GetTicksNS();
                 run_job(build_pipeline, pp);
             }
             pipe_tab[pslot].key = ph;
@@ -7410,6 +7510,7 @@ static void draw_(CmdRec *r, bool indexed) {
         ndyn = 0;
         vset = stage_set(pr, pr->set_layout[0], 0, 0, pr->vi, NULL, NULL, 0, 0, 0, NULL, dyn, &ndyn);
     }
+    if (cut_draw) { vp_sx = cut_sx; vp_sy = cut_sy; vp_ox = vp_oy = 0; }  // (sharp UI: the composite at the render scale)
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);
         float k = hud_u ? hud_k : widescreen_effect_stretch(g_cur_fs_hash);
@@ -7706,6 +7807,7 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
 static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     NvnTexture *t = (NvnTexture *)(uintptr_t)src->tex;
     if (!t || !dst || dst < HEAP_BASE) return;
+    if (t == cut_tex) sharp_ui_cut();
     t = alias_read(t);
     vk_end_pass();
     const FormatInfo *fi;
@@ -7851,10 +7953,13 @@ static void depth_blit_via_color(VkCommandBuffer cb, TexBackend *s, TexBackend *
 
 static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy,
                                 int sw, int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh);
+static bool depth_copy_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy, int sw,
+                            int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh, bool sten_export);
 static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t flags) {
     snap_reason = "tex2tex"; snapshots_invalidate(NULL);
     NvnTexture *st_ = (NvnTexture *)(uintptr_t)src->tex, *dt = (NvnTexture *)(uintptr_t)dst->tex;
     if (!st_ || !dt) return;
+    if (cut_tex && (st_ == cut_tex || dt == cut_tex)) sharp_ui_cut();
     vk_end_pass();
     if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each copy its own submission, waited on)
     gp_mark(vk_cmd(), "copy texture %ux%u -> %ux%u", st_->width, st_->height, dt->width, dt->height);
@@ -8159,9 +8264,11 @@ static void post_layout_init(void) {  // (post passes and depth_upsample_draw: u
 
 // kind: 0 a plain post pass; 1 SMAA edges also writing stencil 1 where they draw, 2 SMAA weights only where the
 // stencil is 1 (g_vk.smaa_stencil; dsfmt: the stencil format)
-static VkPipeline post_pipeline_kind(const char *fs, int kind, VkFormat dsfmt) {
-    static struct { const char *fs; int kind; VkFormat f; VkPipeline p; } cache[16];
-    for (int i = 0; i < 16; i++) if (cache[i].p && cache[i].fs == fs && cache[i].kind == kind && cache[i].f == dsfmt) return cache[i].p;
+// cfmt: the colour attachment's format (post images: RGBA8; sharp UI writes the game's image through its raw view)
+static VkPipeline post_pipeline_kind(const char *fs, int kind, VkFormat dsfmt, VkFormat cfmt) {
+    static struct { const char *fs; int kind; VkFormat f, c; VkPipeline p; } cache[24];
+    for (int i = 0; i < 24; i++)
+        if (cache[i].p && cache[i].fs == fs && cache[i].kind == kind && cache[i].f == dsfmt && cache[i].c == cfmt) return cache[i].p;
     post_layout_init();
     VkPipelineShaderStageCreateInfo stages[2] = {
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -8183,7 +8290,7 @@ static VkPipeline post_pipeline_kind(const char *fs, int kind, VkFormat dsfmt) {
     uint32_t ndyn = 2;
     fullscreen_vertex_dyn(dyn, &ndyn, 3);
     VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = ndyn, .pDynamicStates = dyn};
-    VkFormat fmt = VK_FORMAT_R8G8B8A8_UNORM;
+    VkFormat fmt = cfmt;
     VkPipelineRenderingCreateInfo ri = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1,
                                         .pColorAttachmentFormats = &fmt};
     VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -8201,14 +8308,16 @@ static VkPipeline post_pipeline_kind(const char *fs, int kind, VkFormat dsfmt) {
                                        .pColorBlendState = &cb, .pDynamicState = &dy, .layout = post_layout};
     VkPipeline p;
     VK_CHECK(vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p));
-    for (int i = 0; i < 16; i++) if (!cache[i].p) { cache[i].fs = fs; cache[i].kind = kind; cache[i].f = dsfmt; cache[i].p = p; break; }
+    for (int i = 0; i < 24; i++)
+        if (!cache[i].p) { cache[i].fs = fs; cache[i].kind = kind; cache[i].f = dsfmt; cache[i].c = cfmt; cache[i].p = p; break; }
     return p;
 }
 
 // Post image `i` at w x h (RGBA8, kept until the size changes). 0, 1: SMAA edges / weights, 2: SMAA output,
-// 3, 4: FSR EASU / RCAS.
+// 3, 4: FSR EASU / RCAS; 5-9 the same for sharp UI's cut (sharp_ui_cut: 8 the upscale, 9 the sharpen).
+enum { POST_CUT_BASE = 5 };
 static TexBackend *post_image(int i, uint32_t w, uint32_t h) {
-    static TexBackend img[5];
+    static TexBackend img[10];
     TexBackend *d = &img[i];
     if (d->image && (d->width != w || d->height != h)) {
         vk_views_forget(d);
@@ -8306,15 +8415,20 @@ static void post_pass(VkCommandBuffer cb, const char *fs, const VkImageView *src
     post_pass_ex(cb, fs, srcs, n, dst, pc, clear, NULL, 0);
 }
 // sten / kind (g_vk.smaa_stencil): kind 1 clears sten and writes 1 where the pass draws, kind 2 draws only there
+// (sharp UI) post_dst_view / post_dst_fmt: draw into this view (a game image's raw view) instead of dst's own
+static VkImageView post_dst_view;
+static VkFormat post_dst_fmt;
 static void post_pass_ex(VkCommandBuffer cb, const char *fs, const VkImageView *srcs, int n, TexBackend *dst, const float pc[8],
                          bool clear, TexBackend *sten, int kind) {
     if (!sten) kind = 0;
     uint32_t aw = post_area_w && post_area_w < dst->width ? post_area_w : dst->width;
     uint32_t ah = post_area_h && post_area_h < dst->height ? post_area_h : dst->height;
     // (before the rendering begins: created inside it, the NVIDIA driver crashed)
-    VkPipeline pipe = post_pipeline_kind(fs, kind, sten ? sten->format : VK_FORMAT_UNDEFINED);
+    VkPipeline pipe = post_pipeline_kind(fs, kind, sten ? sten->format : VK_FORMAT_UNDEFINED,
+                                         post_dst_view ? post_dst_fmt : VK_FORMAT_R8G8B8A8_UNORM);
     vk_full_barrier(cb);
-    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = post_view(dst),
+    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                    .imageView = post_dst_view ? post_dst_view : post_view(dst),
                                     .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
                                     .loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                     .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
@@ -8359,15 +8473,22 @@ static void post_pass_ex(VkCommandBuffer cb, const char *fs, const VkImageView *
 // (a depth-only pass crashed the UHD 630's driver). False: the copy falls back to the nearest paths.
 static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy,
                                 int sw, int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh) {
+    return depth_copy_draw(cb, s, d, slv, sly, sx, sy, sw, sh, dlv, dly, dx, dy, dw, dh, false);
+}
+// sten_export (sharp UI, g_vk.stencil_export): nearest depth and the stencil too (dsup.frag), else bilinear depth only
+static bool depth_copy_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy, int sw,
+                            int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh, bool sten_export) {
     if (s->samples != 1 || d->samples != 1 || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return false;
-    static VkPipeline pipes[4];
-    static VkFormat fmts[4];
+    static VkPipeline pipes[8];
+    static VkFormat fmts[8];
+    static bool exps[8];
     VkFormat df = d->format;
     bool sten = (d->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    sten_export = sten_export && sten && (s->aspect & VK_IMAGE_ASPECT_STENCIL_BIT);
     VkPipeline pipe = VK_NULL_HANDLE;
     int slot = -1;
-    for (int i = 0; i < 4; i++) {
-        if (pipes[i] && fmts[i] == df) { pipe = pipes[i]; break; }
+    for (int i = 0; i < 8; i++) {
+        if (pipes[i] && fmts[i] == df && exps[i] == sten_export) { pipe = pipes[i]; break; }
         if (!pipes[i] && slot < 0) slot = i;
     }
     if (!pipe) {  // (before the rendering begins, as post_pass_ex)
@@ -8377,7 +8498,7 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
             {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
              .module = vk_builtin_shader("post.vert"), .pName = "main"},
             {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-             .module = vk_builtin_shader("depthup.frag"), .pName = "main"}};
+             .module = vk_builtin_shader(sten_export ? "dsup.frag" : "depthup.frag"), .pName = "main"}};
         VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
                                                      .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
@@ -8393,6 +8514,13 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
         VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
                                                     .depthTestEnable = VK_TRUE, .depthWriteEnable = VK_TRUE,
                                                     .depthCompareOp = VK_COMPARE_OP_ALWAYS};
+        if (sten_export) {  // (the shader's value replaces the stencil: stencil export)
+            VkStencilOpState so = {.failOp = VK_STENCIL_OP_REPLACE, .passOp = VK_STENCIL_OP_REPLACE,
+                                   .depthFailOp = VK_STENCIL_OP_REPLACE, .compareOp = VK_COMPARE_OP_ALWAYS,
+                                   .compareMask = 0xFF, .writeMask = 0xFF};
+            ds.stencilTestEnable = VK_TRUE;
+            ds.front = ds.back = so;
+        }
         VkDynamicState dyn[3] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
         uint32_t ndyn = 2;
         fullscreen_vertex_dyn(dyn, &ndyn, 3);
@@ -8408,8 +8536,9 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
                                            .pDepthStencilState = &ds, .pColorBlendState = &cbs, .pDynamicState = &dy,
                                            .layout = post_layout};
         if (vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pipe) != VK_SUCCESS) return false;
-        pipes[slot] = pipe; fmts[slot] = df;
-        LOG("[vk] upsampling depth copies interpolate (format %d)\n", df);
+        pipes[slot] = pipe; fmts[slot] = df; exps[slot] = sten_export;
+        LOG("[vk] %s (format %d)\n", sten_export ? "sharp UI: depth and stencil copies by stencil export"
+                                                  : "upsampling depth copies interpolate", df);
     }
     static const VkComponentMapping id = {0};
     VkImageView src = vk_image_view(s, VK_IMAGE_VIEW_TYPE_2D, s->format, slv, 1, sly, 1, id, VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -8429,10 +8558,16 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
                           .pStencilAttachment = sten ? &da : NULL};
     rec_CmdBeginRendering(cb, &ri);
     VkDescriptorSet set = vk_alloc_set(post_set_layout);
-    VkDescriptorImageInfo ii = {vk_default_sampler(false), src, VK_IMAGE_LAYOUT_GENERAL};
-    VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 0, .descriptorCount = 1,
-                              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
-    rec_UpdateDescriptorSets(1, &w);
+    VkImageView ssrc = sten_export ? vk_image_view(s, VK_IMAGE_VIEW_TYPE_2D, s->format, slv, 1, sly, 1, id, VK_IMAGE_ASPECT_STENCIL_BIT)
+                                   : VK_NULL_HANDLE;
+    VkDescriptorImageInfo ii[2] = {{vk_default_sampler(false), src, VK_IMAGE_LAYOUT_GENERAL},
+                                   {vk_default_sampler(false), ssrc, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet w[2];
+    for (int i = 0; i < 2; i++)
+        w[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = (uint32_t)i,
+                                      .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                      .pImageInfo = &ii[i]};
+    rec_UpdateDescriptorSets(sten_export ? 2 : 1, w);
     rec_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
     rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, post_layout, 0, 1, &set, 0, NULL);
     VkViewport vp = {(float)dx, (float)dy, (float)dw, (float)dh, 0, 1};
@@ -8457,7 +8592,7 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
 static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, float fx, float fy, double ow_d, double oh_d, bool *upscaled,
                                 bool rcas_present, bool *rcas_done) {
     VkImageView v = raw_view(b);
-    bool smaa = g_settings.antialias == AA_SMAA;
+    bool smaa = g_settings.antialias == AA_SMAA && !b->out;  // (sharp UI: done before its UI, sharp_ui_cut)
     uint32_t ow = (uint32_t)lround(ow_d), oh = (uint32_t)lround(oh_d);
     if (ow > 16384) ow = 16384;
     if (oh > 16384) oh = 16384;
@@ -8517,6 +8652,132 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, float fx, flo
     }
     return v;
 }
+
+// Sharp UI, the cut (as renderer.m sharp_ui_cut): the composite in the top-left part of cut_tex (render scale) ->
+// SMAA over that part -> AMD FSR 1 (EASU, RCAS) or a bilinear scale to the whole image -> back into the image through
+// its raw view. The UI is then drawn over it at the window's size; the present shows the image 1:1.
+static void sharp_ui_cut(void) {
+    NvnTexture *t = cut_tex;
+    cut_tex = NULL;
+    if (!t || !renderer_texture_out(t)) return;
+    TexBackend *b = vk_tex(t, true);
+    if (!b || !b->image || b->aspect != VK_IMAGE_ASPECT_COLOR_BIT) return;
+    uint32_t cw = (uint32_t)lroundf(t->width * cut_sx), ch = (uint32_t)lroundf(t->height * cut_sy);
+    cw = cw < 1 ? 1 : cw > b->width ? b->width : cw;
+    ch = ch < 1 ? 1 : ch > b->height ? b->height : ch;
+    if (cw == b->width && ch == b->height) return;  // (not enlarged after all: drawn at its size)
+    static uint64_t nlog;
+    if (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI"))
+        LOG("[sharp-ui] frame %llu cut %ux%u -> %ux%u\n", (unsigned long long)renderer_present_count(), cw, ch, b->width, b->height);
+    vk_end_pass();
+    VkCommandBuffer cb = vk_cmd();
+    VkImageView v = raw_view(b);
+    float w = (float)b->width, h = (float)b->height;
+    if (g_settings.antialias == AA_SMAA) {  // (as post_process, over the composite's part and 64 pixels past it)
+        float m[8] = {1.0f / w, 1.0f / h, w, h};
+        TexBackend *edges = post_image(POST_CUT_BASE + 0, b->width, b->height);
+        TexBackend *weights = post_image(POST_CUT_BASE + 1, b->width, b->height);
+        TexBackend *out = post_image(POST_CUT_BASE + 2, b->width, b->height);
+        post_area_w = cw + 64, post_area_h = ch + 64;
+        TexBackend *sten = g_vk.smaa_stencil ? smaa_stencil_image(cb, b->width, b->height) : NULL;
+        VkImageView in[3] = {v};
+        post_pass_ex(cb, "smaa_edge.frag", in, 1, edges, m, true, sten, 1);
+        VkImageView wi[3] = {post_view(edges), smaa_lut(0), smaa_lut(1)};
+        post_pass_ex(cb, "smaa_weight.frag", wi, 3, weights, m, true, sten, 2);
+        VkImageView bi[3] = {v, post_view(weights)};
+        post_pass(cb, "smaa_blend.frag", bi, 2, out, m, false);
+        post_area_w = post_area_h = 0;
+        v = post_view(out);
+    }
+    TexBackend *up = post_image(POST_CUT_BASE + 3, b->width, b->height);
+    if (g_settings.upscaler == UPSCALE_FSR1) {
+        float iw = (float)cw, ih = (float)ch;
+        float pe[8] = {iw / w, ih / h, 0.5f * iw / w - 0.5f, 0.5f * ih / h - 0.5f, iw, ih};
+        VkImageView ei[3] = {v};
+        post_pass(cb, "easu.frag", ei, 1, up, pe, false);
+        TexBackend *r = post_image(POST_CUT_BASE + 4, b->width, b->height);
+        float pr[8] = {exp2f(-0.2f), 0, 0, 0, w, h};  // (sharpness 0.2 stops: AMD's default, as post_process)
+        VkImageView ri_[3] = {post_view(up)};
+        post_pass(cb, "rcas.frag", ri_, 1, r, pr, false);
+        up = r;
+    } else {
+        float ps[8] = {(float)cw / b->width / w, (float)ch / b->height / h};
+        VkImageView si[3] = {v};
+        post_pass(cb, "scale.frag", si, 1, up, ps, false);
+    }
+    VkFormat raw = b->format == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_R8G8B8A8_UNORM
+                 : b->format == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM : b->format;
+    post_dst_view = raw_view(b), post_dst_fmt = raw;
+    float pc[8] = {1.0f / w, 1.0f / h};
+    VkImageView ci[3] = {post_view(up)};
+    post_pass(cb, "scale.frag", ci, 1, b, pc, false);
+    post_dst_view = VK_NULL_HANDLE;
+    vk_full_barrier(cb);
+}
+// Sharp UI: the scene's depth / stencil (db, render scale) as a w x h copy for a pass into the window-size image c,
+// made once a frame: a nearest blit where the format can be blitted (NVIDIA), else a draw with stencil export (AMD,
+// Mesa), else the depth alone with the stencil cleared (logged). The UI's depth tests and writes go to the copy.
+static TexBackend *sharp_ui_depth(NvnTexture *d, TexBackend *db, NvnTexture *c, uint32_t w, uint32_t h) {
+    static TexBackend ds;
+    static NvnTexture *ds_src;
+    static uint64_t ds_frame;
+    uint64_t frame = renderer_present_count();
+    if (db->samples != 1 || db->levels < 1) return NULL;
+    if (ds.image && ds_src == d && ds_frame == frame && !g_interp_replaying && ds.width == w && ds.height == h &&
+        ds.format == db->format)
+        return &ds;  // (an in-between's replay drew its own scene depth: copied again)
+    if (ds.image && (ds.width != w || ds.height != h || ds.format != db->format)) {
+        vk_views_forget(&ds);
+        vk_defer_image(ds.image, ds.mem);
+        ds.image = VK_NULL_HANDLE, ds.mem = VK_NULL_HANDLE;
+    }
+    VkCommandBuffer cb = vk_cmd();
+    if (!ds.image) {
+        VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = db->format,
+                                .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                                .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        if (vmaCreateImage(g_vk.vma, &ci, &ai, &ds.image, &ds.mem, NULL) != VK_SUCCESS) { ds.image = VK_NULL_HANDLE; return NULL; }
+        ds.format = db->format; ds.width = w; ds.height = h; ds.depth = 1; ds.layers = 1; ds.levels = 1; ds.samples = 1;
+        ds.aspect = db->aspect; ds.base_type = VK_IMAGE_VIEW_TYPE_2D; ds.gpu_owned = true;
+        vk_image_init_layout(cb, ds.image, ds.aspect);
+    }
+    ds_src = d, ds_frame = frame;
+    float dsx, dsy, csx, csy;
+    renderer_texture_scale(d, &dsx, &dsy);
+    renderer_texture_scale(c, &csx, &csy);
+    int sw = (int)lroundf(w * dsx / csx), sh = (int)lroundf(h * dsy / csy);  // (the depth's texels under the window)
+    if (sw > (int)db->width) sw = (int)db->width;
+    if (sh > (int)db->height) sh = (int)db->height;
+    if (sw < 1 || sh < 1) return NULL;
+    bool sten = (db->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    static int logged = -1;
+    int how = depth_blit_ok(db->format) ? 0 : sten && g_vk.stencil_export ? 1 : 2;
+    if (how != logged) {
+        logged = how;
+        LOG("[sharp-ui] the HUD's depth: %s\n", how == 0 ? "blit" : how == 1 ? "stencil export" : "depth only, stencil cleared");
+    }
+    vk_full_barrier(cb);
+    if (how == 0) {
+        VkImageBlit bl = {.srcSubresource = {db->aspect, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
+                          .dstSubresource = {ds.aspect, 0, 0, 1}, .dstOffsets = {{0, 0, 0}, {(int)w, (int)h, 1}}};
+        rec_CmdBlitImage(cb, db->image, VK_IMAGE_LAYOUT_GENERAL, ds.image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
+    } else {
+        if (how == 2 && sten) {
+            VkClearDepthStencilValue z = {1.0f, 0};
+            VkImageSubresourceRange r = {VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+            rec_CmdClearDepthStencilImage(cb, ds.image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &r);
+            vk_full_barrier(cb);
+        }
+        if (!depth_copy_draw(cb, db, &ds, 0, 0, 0, 0, sw, sh, 0, 0, 0, 0, (int)w, (int)h, how == 1)) return NULL;
+    }
+    vk_full_barrier(cb);
+    return &ds;
+}
+void vk_sharp_ui_flush(void) { if (cut_tex) sharp_ui_cut(); }  // (device.c: at the present)
+void vk_sharp_ui_forget(NvnTexture *t) { if (t == cut_tex) cut_tex = NULL; }  // (textures.c: the texture went away)
 
 // The game image as drawn into the window this frame (its view, the uv rect shown): NULL until vk_present_draw
 // (device.c vk_frame_begin clears it)
@@ -8881,6 +9142,7 @@ void renderer_interp_replay(void) {
     iv_rp = 0;
     interp_replay_begin();
     for (uint32_t i = 0; i < n; i++) exec_list(h[i], 0);
+    if (cut_tex) sharp_ui_cut();  // (a composite with nothing drawn over it)
     vk_end_pass();
     renderer_submit();
     interp_replay_end();
