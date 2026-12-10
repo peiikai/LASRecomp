@@ -327,7 +327,7 @@ These work on both Metal and Vulkan unless noted.
 | `LARECOMP_SHADER_SALT` | text | Tag shader sources so Metal's disk cache misses, to measure cold compiles. |
 | `LARECOMP_DISPLAY_SYNC` | 0 | Turn the layer's display sync off. |
 | `LARECOMP_PRESENT_DEADLINE` | 0 | Present without the one-frame deadline. |
-| `LARECOMP_DEADLINE_VSYNC` | 0 | Take the present deadline from the present call (+16.7 ms) instead of the game's vsync (+20 ms). |
+| `LARECOMP_DEADLINE_VSYNC` | 0 / 2 | Metal: the present deadline is the game's vsync + 20 ms while the timer is locked to the display, else the present call + 16.7 ms. `0`: always the call's. `2`: always the vsync's. |
 | `LARECOMP_MTL_COUNTER` | `cpu` | Give the game's GPU timing counters the host clock only. |
 | `LARECOMP_SYNC_SUBMIT` | 1 | Wait for the GPU after each command list submit (old behaviour). |
 | `LARECOMP_ASYNC_SHOTS` | `from,every,count` | Save game frames without stalling, to `build/aframes/`. |
@@ -383,6 +383,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_PACE` | 0 | Turn the frame pacer off (it holds the game's 30 fps mode when frames don't fit 60). |
 | `LARECOMP_VSYNC_LOCK` | 0 | Metal: don't lock the game's 60 Hz timer to the display. |
 | `LARECOMP_VSYNC_LOCK_AT` | ms | Where the lock puts each present's deadline: this long before the refresh that shows it. |
+| `LARECOMP_DISPLAY_VARIABLE` | 1 | Metal: take the display's refresh rate as variable (adaptive sync, ProMotion), so the timer is never locked to it. |
 | `LARECOMP_VSYNC_LOCK_FAKE_ADAPTIVE` | 1 | Test the lock's guard: the lock is told every image was shown 0.3 ms after its deadline, as on an adaptive-sync display. |
 | `LARECOMP_LOG_DISPLAY` | 0 / 1 | Every 10 s: images shown, dropped and held on screen, their spacing, and the lock's phase (Vulkan: turns on present wait). |
 | `LARECOMP_LOG_SHOWN` | 0 / 1 | One line per image shown: when, the gap to the one before, and the vsync's time to screen. |

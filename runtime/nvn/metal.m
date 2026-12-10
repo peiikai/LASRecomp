@@ -1670,25 +1670,28 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
             // 2 ms (#994) was picked at 120 Hz on 2026-12-09: 0.5 / 1 / 2 / 3 / 4.2 / 5.5 / 7 ms before gave
             // 6-26 / 1-21 / 10-17 / 3-11 / 7-53 / 7-24 / 10-21 per 10 s.)
             disp_set_lock_at(4000000);
-            // The deadline from the emulated vsync the frame was made in (20 ms after it), not from this call: the
-            // call waits in nextDrawable for an image the display frees at a refresh, so "the call + 16.7 ms" sat at a
-            // display refresh for good - shown at that refresh or, a fraction of a ms later, at the next one (a 120 Hz
-            // display: one image in five for 25 ms and the next for 8.3). From the vsync, its place on the display's
-            // refresh is the timer's, which the vsync lock keeps 4 ms before a refresh (runtime/hle/vi.c). A frame
-            // already past it: 2 ms from now. LARECOMP_DEADLINE_VSYNC=0: the call + 16.7 ms (as before).
-            // (This deadline is used on every display, also those the lock leaves alone - 90, 100, 144, 165 Hz -, and
-            // there it wasn't measured against the call's: wanted, a log from such a display with LARECOMP_LOG_DISPLAY=1,
-            // once as it is and once with LARECOMP_DEADLINE_VSYNC=0.)
+            // While the vsync timer is locked to the display (runtime/hle/vi.c): the deadline from the emulated vsync
+            // the frame was made in (20 ms after it), not from this call. The call waits in nextDrawable for an image
+            // the display frees at a refresh, so "the call + 16.7 ms" sat at a display refresh for good - shown at that
+            // refresh or, a fraction of a ms later, at the next one (a 120 Hz display: one image in five for 25 ms and
+            // the next for 8.3). From the vsync, its place on the display's refresh is the timer's, which the lock
+            // keeps 4 ms before a refresh. A frame already past it: 2 ms from now.
+            // While it isn't locked - a display that isn't at 60, 120 or 240 Hz, adaptive sync or ProMotion, the first
+            // half second, a pause - the call + 16.7 ms, as before the lock existed (#994 used the vsync's deadline
+            // there too: with a free timer it creeps across the refresh, and at 90 or 144 Hz it was never measured).
+            // LARECOMP_DEADLINE_VSYNC=0: the call + 16.7 ms always; =2: the vsync's always (tests).
             static int from_vsync = -1;
-            if (from_vsync < 0) from_vsync = !getenv("LARECOMP_DEADLINE_VSYNC") || atoi(getenv("LARECOMP_DEADLINE_VSYNC"));
-            uint64_t vs = from_vsync ? disp_vsync_ns(frame) : 0;
-            dl_ns = !deadline ? now : vs ? (vs + 20000000ull > now + 2000000ull ? vs + 20000000ull : now + 2000000ull) : now + 16666667ull;
-            // (the vsync lock is told only deadlines that came from the vsync: one the call already passed is the call's
-            // time, set by nextDrawable waiting for the display, which the timer doesn't move. Fed those, a 60 Hz display
-            // with every present 55-90 ms after its vsync ran the timer 1% fast and the game ahead of the screen; found in
-            // peiikai/ReTri cf08d6d6. LARECOMP_DEADLINE_VSYNC=0's call-based deadline isn't fed either)
-            uint64_t lock_dl = vs && dl_ns == vs + 20000000ull ? dl_ns : 0;
-            if (!direct_repeat && !rq_present_is_repeat()) disp_present_call(frame, lock_dl);
+            if (from_vsync < 0) from_vsync = !getenv("LARECOMP_DEADLINE_VSYNC") ? 1 : atoi(getenv("LARECOMP_DEADLINE_VSYNC"));
+            extern bool vi_vsync_locked(void);
+            uint64_t vs = disp_vsync_ns(frame);
+            bool by_vsync = vs && (from_vsync == 2 || (from_vsync && vi_vsync_locked()));
+            dl_ns = !deadline ? now : by_vsync ? (vs + 20000000ull > now + 2000000ull ? vs + 20000000ull : now + 2000000ull) : now + 16666667ull;
+            // (the vsync lock is told the frame's vsync + 20 ms whichever deadline the image is presented with: where
+            // the image is shown against it is the timer's place on the display's refresh, also for a late image.
+            // Never this call's time, which nextDrawable sets and the timer doesn't move: fed that, a 60 Hz display
+            // with every present 55-90 ms after its vsync ran the timer 1% fast and the game ahead of the screen;
+            // found in peiikai/ReTri cf08d6d6)
+            if (!direct_repeat && !rq_present_is_repeat()) disp_present_call(frame, vs ? vs + 20000000ull : 0);
         }
         if (deadline) [cb presentDrawable:drawable atTime:dl_ns / 1e9];
         else [cb presentDrawable:drawable];
@@ -2683,7 +2686,7 @@ int ui_run(void) {
             input_handle_event(&e);
         }
         menu_apply_window_requests(window);
-        {   // the display's refresh rate for the vsync lock (display.c), now and then: the window can move to another
+        @autoreleasepool {  // the display's refresh rate for the vsync lock (display.c), now and then: the window can move to another
             // display. Here on the main thread: SDL's display calls read AppKit state, and the mode they return is
             // freed when a display goes away (the render thread asked before, a crash window on unplugging a monitor)
             static uint64_t hz_at;
@@ -2692,6 +2695,29 @@ int ui_run(void) {
                 SDL_DisplayID did = SDL_GetDisplayForWindow(window);
                 const SDL_DisplayMode *dm = did ? SDL_GetCurrentDisplayMode(did) : NULL;
                 if (dm && dm->refresh_rate > 1) disp_set_refresh_hz(dm->refresh_rate);
+                // Whether that display's refresh rate is fixed: the lock is for those only (display.h). macOS: a
+                // screen that can't vary its rate has one refresh interval, the shortest and the longest the same
+                // (NSScreen.h); a variable one, adaptive sync or ProMotion, counts as variable in every mode. iPhone
+                // and iPad: screens above 60 Hz are ProMotion. No screen, no answer: not fixed.
+                // LARECOMP_DISPLAY_VARIABLE=1: taken as variable (tests).
+                int fixed = 0;
+                double lo = 0, hi = 0, step = 0;
+#if TARGET_OS_IPHONE
+                long fps = UIScreen.mainScreen.maximumFramesPerSecond;
+                fixed = fps > 0 && fps <= 60, lo = hi = fps > 0 ? 1.0 / fps : 0;
+#else
+                NSScreen *sc = ip_window().screen;
+                if (sc) lo = sc.minimumRefreshInterval, hi = sc.maximumRefreshInterval, step = sc.displayUpdateGranularity;
+                fixed = lo > 0 && fabs(hi - lo) <= lo * 0.005;
+#endif
+                static int variable = -1, was = -1;
+                if (variable < 0) variable = getenv("LARECOMP_DISPLAY_VARIABLE") && atoi(getenv("LARECOMP_DISPLAY_VARIABLE"));
+                if (variable) fixed = 0;
+                disp_set_fixed_rate(fixed);
+                if (fixed != was)
+                    LOG("[display] refresh rate %s (%.2f Hz, a refresh every %.3f to %.3f ms, steps of %.3f)%s\n", fixed ? "fixed" : "not fixed",
+                        dm ? dm->refresh_rate : 0, lo * 1e3, hi * 1e3, step * 1e3, fixed ? "" : ": the vsync timer isn't locked to it");
+                was = fixed;
                 hz_at = now;
             }
         }

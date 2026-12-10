@@ -22,10 +22,13 @@ uint64_t vi_vsync_period_ns(void) { return timer_period; }
 bool vi_vsync_locked(void) { return timer_locked; }
 
 // Locked to the display (LARECOMP_VSYNC_LOCK=0: off): the timer's ticks are moved until the presents' deadlines
-// (metal.m: this vsync + 20 ms) sit where the backend wants them on the display's refresh, and its period follows the
-// display's. Unlocked, its phase against the display is wherever it started and creeps, and while a deadline sits
-// right at a refresh, images alternate between two refreshes: a 120 Hz display showed 100-130 of every 600 images for
-// 25 ms and the next for 8.3 (M3 Max, 2026-12-09).
+// (metal.m, while locked: this vsync + 20 ms) sit where the backend wants them on the display's refresh, and its
+// period follows the display's. Unlocked, its phase against the display is wherever it started and creeps, and while
+// a deadline sits right at a refresh, images alternate between two refreshes: a 120 Hz display showed 100-130 of
+// every 600 images for 25 ms and the next for 8.3 (M3 Max, 2026-12-09).
+// Only on a display the backend found to have a fixed refresh rate (disp_fixed_rate): on adaptive sync or ProMotion
+// an image is shown when it comes, there is nothing to lock to, and the timer and the presents are left as they
+// were before the lock existed.
 // The loop, the displays it is for and when it lets go: runtime/nvn/vsync_lock.h (shared with peiikai/ReTri, whose
 // module it is; tools/test_vsync_lock.c runs it against model displays).
 // After Super Odyssey PC Recomp (MIT, runtime/hle/vi.c), which takes its period from the spacing of shown images and
@@ -52,6 +55,7 @@ static void lock_log(const VlLock *l, VlEvent ev, const VlReport *r, uint64_t no
     n++, at = now;
     double hz = r->refresh_ns ? 1e9 / (double)r->refresh_ns : 0;
     if (ev == VL_EV_LOCKED) LOG("[vi] vsync timer locked to the display (%.2f Hz, deadline %+.2f ms from its place)\n", hz, l->err / 1e6);
+    else if (l->why == VL_WHY_REFRESH && !r->refresh_ns) LOG("[vi] vsync timer unlocked: the display's refresh rate isn't fixed (adaptive sync, ProMotion)\n");
     else if (l->why == VL_WHY_REFRESH) LOG("[vi] vsync timer unlocked: the display is at %.2f Hz (locked at 60, 120 and 240)\n", hz);
     else if (l->why == VL_WHY_UNSTEADY) LOG("[vi] vsync timer unlocked: the deadlines' place on the refresh isn't steady (%.2f)\n", r->steady);
     else if (l->why == VL_WHY_GUARD)
@@ -73,9 +77,11 @@ static void *vsync_thread(void *arg) {
         if (lock_on()) {
             VlEvent ev;
             disp_phase_report(&rep);  // (false: the last one again)
-            next += vl_tick(&lock, &rep, next, disp_lock_at(), &ev);
+            VlReport r = rep;
+            if (!disp_fixed_rate()) r.refresh_ns = 0;  // (no rate to lock to: vl_tick lets go)
+            next += vl_tick(&lock, &r, next, disp_lock_at(), &ev);
             timer_period = vl_period_ns(&lock), timer_locked = lock.locked;
-            if (ev) lock_log(&lock, ev, &rep, next);
+            if (ev) lock_log(&lock, ev, &r, next);
         } else next += period;
         plat_sleep_until_ns(next);
         uint64_t now = plat_now_ns();

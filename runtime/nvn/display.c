@@ -62,6 +62,13 @@ void disp_set_refresh_hz(double hz) {
     if (!seen || r == seen) atomic_store(&refresh_ns, r);
     seen = r;
 }
+static _Atomic int fixed_rate;
+void disp_set_fixed_rate(int fixed) {
+    static int seen = -1;
+    if (!fixed || seen < 0 || seen == fixed) atomic_store(&fixed_rate, fixed);
+    seen = fixed;
+}
+bool disp_fixed_rate(void) { return atomic_load(&fixed_rate) != 0; }
 static _Atomic int64_t lock_at = -1;  // (the backend's place for the deadline; -1: half a refresh)
 void disp_set_lock_at(int64_t ns) { atomic_store(&lock_at, ns); }
 int64_t disp_lock_at(void) {
@@ -165,7 +172,10 @@ void disp_shown(uint64_t frame, uint64_t shown_ns) {
             st.lat_sum += l, st.nlat++;
         }
         uint64_t dl = known ? ring[i].deadline : 0, r = atomic_load(&refresh_ns);
-        if (dl && shown_ns + r > dl && shown_ns < dl + 100000000ull) {  // (the phase, for the vsync lock)
+        // (the phase, for the vsync lock: of every image, also one presented late and shown refreshes after its
+        // vsync + 20 ms - on a display with a fixed rate that is a refresh all the same. Left out, a 60 Hz
+        // display whose every present came late, a full queue after a hitch, reported nothing and stayed unlocked)
+        if (dl && shown_ns + r > dl && shown_ns < dl + 200000000ull) {
             // LARECOMP_VSYNC_LOCK_FAKE_ADAPTIVE=1 (test): the lock is told every image was shown 0.3 ms after its
             // deadline, as an adaptive-sync display would show it (the lock's guard)
             static int fake = -1;

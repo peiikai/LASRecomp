@@ -9,12 +9,18 @@
 void disp_game_present(uint64_t frame);
 // (any thread) when the emulated vsync frame was made in was signalled (0: not known)
 uint64_t disp_vsync_ns(uint64_t frame);
-// (the presenting thread, Metal) frame's present call: the earliest time the display may show it when that came from
-// the frame's vsync, else 0 - the vsync lock steers on it (the Vulkan backend doesn't call this)
-void disp_present_call(uint64_t frame, uint64_t deadline_ns);
+// (the presenting thread, Metal) frame's present call: its emulated vsync + 20 ms, whatever deadline it is presented
+// with and however late the call is (0: the vsync isn't known). The vsync lock steers on where the image is shown
+// against it (the Vulkan backend doesn't call this)
+void disp_present_call(uint64_t frame, uint64_t vsync_deadline_ns);
 // (the main thread, now and then) the refresh rate of the display the window is on (SDL). Taken at once the first
 // time, after that when two calls in a row gave the new rate
 void disp_set_refresh_hz(double hz);
+// (the main thread, with it) whether that display shows images at a fixed refresh rate: 1 yes, 0 no (adaptive sync,
+// ProMotion) or not known. Until a backend says 1 the vsync lock stays off: what it steers on means nothing on a
+// display that shows an image when it comes. "No" counts at once, "yes" after two calls in a row (the first: at once)
+void disp_set_fixed_rate(int fixed);
+bool disp_fixed_rate(void);
 // (backends) where the vsync lock puts the deadline: this long before the refresh that shows it (default half a refresh)
 void disp_set_lock_at(int64_t ns);
 int64_t disp_lock_at(void);
