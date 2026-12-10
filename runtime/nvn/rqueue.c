@@ -29,7 +29,6 @@
 
 #include "../platform.h"
 #include "../rt.h"
-#include "../waitstats.h"
 
 __thread uint64_t g_rq_wait_ns;
 __thread uint64_t g_rq_lock_ns;
@@ -247,7 +246,6 @@ static uint64_t enqueue(const Item *it, const uint64_t *fences, int nfences) {
 
 static void *run(void *arg) {
     (void)arg;
-    waitstats_thread("render thread");
     plat_thread_guest(44);  // (the game's GPU thread's class: performance cores on a Mac)
     plat_thread_perf_core(PLAT_PERF_RENDER);
     is_render = true;

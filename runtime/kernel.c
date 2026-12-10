@@ -6,7 +6,6 @@
 
 #include "hle.h"
 #include "kernel.h"
-#include "waitstats.h"
 #ifdef _WIN32
 #include "platform/windows_threads.h"
 #endif
@@ -68,12 +67,7 @@ static void handle_close(uint32_t h) {
 // Threads blocked in WaitSynchronization; object signals wake only these (caller holds g_klock).
 static KThread *g_syncwaiters;
 
-static void wake(KThread *t) {
-    pthread_cond_signal(&t->cond);
-#ifdef _WIN32
-    if (t->wake) plat_wake_signal(t->wake);
-#endif
-}
+static void wake(KThread *t) { pthread_cond_signal(&t->cond); }
 
 void kernel_signal(KObject *o) {
     // caller holds g_klock
@@ -92,10 +86,7 @@ uint64_t rt_ticks(void) {
     return (uint64_t)((__uint128_t)ns * 192 / 10000);
 }
 
-// A timed wait's end: ts for pthread_cond_timedwait, *ns in plat_now_ns time (Windows: plat_wake_wait).
-static void deadline(struct timespec *ts, uint64_t *ns, int64_t timeout_ns) {
-    uint64_t now = plat_now_ns();
-    *ns = (uint64_t)timeout_ns < UINT64_MAX - now ? now + (uint64_t)timeout_ns : UINT64_MAX;  // ("forever" as a huge timeout)
+static void deadline(struct timespec *ts, int64_t timeout_ns) {
     clock_gettime(CLOCK_REALTIME, ts);
     ts->tv_sec += timeout_ns / 1000000000;
     ts->tv_nsec += timeout_ns % 1000000000;
@@ -108,22 +99,13 @@ static pthread_cond_t g_nothread_cond = PTHREAD_COND_INITIALIZER;
 // takes the presenting thread's: a frame's busy time is its period minus this.
 __thread uint64_t g_blocked_ns;
 
-static bool kwait(int64_t timeout_ns, const struct timespec *ts, uint64_t dl) {
+static bool kwait(int64_t timeout_ns, const struct timespec *ts) {
     pthread_cond_t *cv = t_cur ? &t_cur->cond : &g_nothread_cond;
     uint64_t t0 = plat_now_ns();
     bool r = true;
-#ifdef _WIN32
-    if (t_cur && t_cur->wake) {  // (the thread's event, waited on a high-resolution timer: platform.h)
-        pthread_mutex_unlock(&g_klock);
-        r = plat_wake_wait(t_cur->wake, timeout_ns < 0 ? 0 : dl);
-        pthread_mutex_lock(&g_klock);
-    } else
-#endif
     if (timeout_ns < 0) pthread_cond_wait(cv, &g_klock);
     else r = pthread_cond_timedwait(cv, &g_klock, ts) == 0;
-    uint64_t t1 = plat_now_ns();
-    g_blocked_ns += t1 - t0;
-    if (!r) waitstats_late(WS_KERNEL, t1 > dl ? t1 - dl : 0);
+    g_blocked_ns += plat_now_ns() - t0;
     return r;
 }
 
@@ -208,12 +190,6 @@ void rt_unwind_point(void) {
 static void *thread_main(void *arg) {
     KThread *t = arg;
     t_cur = t;
-    {
-        char label[56];
-        snprintf(label, sizeof label, "guest %llu p%d %llx%s", (unsigned long long)t->id, t->prio,
-                 (unsigned long long)t->entry, t->is_main ? " main" : "");
-        waitstats_thread(label);  // (LARECOMP_WAIT_STATS: per-thread CPU)
-    }
     plat_thread_guest(t->prio);
     if (t->is_main) plat_thread_perf_core(PLAT_PERF_GAME);  // (the game's frame runs here)
     crash_handler_install();
@@ -230,9 +206,6 @@ static void *thread_main(void *arg) {
 static KThread *thread_new(uint64_t entry, uint64_t arg, uint64_t stack_top, int prio, int core) {
     KThread *t = calloc(1, sizeof *t);
     pthread_cond_init(&t->cond, NULL);
-#ifdef _WIN32
-    if (plat_hires_waits()) t->wake = plat_wake_new();
-#endif
     t->obj.type = KOBJ_THREAD;
     t->entry = entry;
     t->prio = prio;
@@ -373,8 +346,7 @@ static void waitlist_remove(KThread *t) {
 static uint32_t block_current(int64_t timeout_ns) {
     KThread *t = t_cur;
     struct timespec ts;
-    uint64_t dl = 0;
-    if (timeout_ns >= 0) deadline(&ts, &dl, timeout_ns);
+    if (timeout_ns >= 0) deadline(&ts, timeout_ns);
     t->wait_since = plat_now_ns();
     waitlist_add(t);
     while (t->wait_kind != WAIT_NONE) {
@@ -383,7 +355,7 @@ static uint32_t block_current(int64_t timeout_ns) {
             t->wait_result = R_CANCELLED;
             break;
         }
-        if (!kwait(timeout_ns, &ts, dl)) {
+        if (!kwait(timeout_ns, &ts)) {
             if (t->wait_kind == WAIT_NONE) break;  // (woken just as the time ran out: the waker's result stands)
             t->wait_kind = WAIT_NONE;
             t->wait_result = R_TIMEOUT;
@@ -581,8 +553,7 @@ static uint32_t svc_signal_to_address(uint64_t addr, uint32_t type, int32_t valu
 static uint32_t svc_wait_synchronization(uint64_t handles_ptr, int32_t count, int64_t timeout, int32_t *index) {
     pthread_mutex_lock(&g_klock);
     struct timespec ts;
-    uint64_t dl = 0;
-    if (timeout > 0) deadline(&ts, &dl, timeout);
+    if (timeout > 0) deadline(&ts, timeout);
     KThread *t = t_cur;
     uint32_t *hs = (uint32_t *)(uintptr_t)handles_ptr;
     uint32_t r;
@@ -611,7 +582,7 @@ static uint32_t svc_wait_synchronization(uint64_t handles_ptr, int32_t count, in
         t->sync_handles = handles_ptr, t->sync_count = count;
         t->snext = g_syncwaiters;
         g_syncwaiters = t;
-        bool ok = kwait(timeout < 0 ? -1 : timeout, &ts, dl);
+        bool ok = kwait(timeout < 0 ? -1 : timeout, &ts);
         for (KThread **p = &g_syncwaiters; *p; p = &(*p)->snext)
             if (*p == t) { *p = t->snext; break; }
         t->in_sync_wait = false;
@@ -736,10 +707,9 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         if (ns <= 0) { sched_yield(); break; }
         for (uint64_t end = plat_now_ns() + (uint64_t)ns, now; !g_rt_unwind && (now = plat_now_ns()) < end;) {
             uint64_t d = end - now < 50000000 ? end - now : 50000000;
-            plat_sleep_ns(d);
-            uint64_t t1 = plat_now_ns();
-            g_blocked_ns += t1 - now;
-            if (t1 > now + d) waitstats_late(WS_SLEEP, t1 - now - d);
+            struct timespec ts = {(time_t)(d / 1000000000), (long)(d % 1000000000)};
+            nanosleep(&ts, NULL);
+            g_blocked_ns += plat_now_ns() - now;
         }
         break;
     }
@@ -1069,9 +1039,6 @@ void kernel_reset(void) {
     for (KThread *t = g_threads, *next; t; t = next) {
         next = t->anext;
         pthread_cond_destroy(&t->cond);
-#ifdef _WIN32
-        plat_wake_free(t->wake);
-#endif
         free(t);
     }
     g_threads = NULL;
