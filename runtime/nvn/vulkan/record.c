@@ -44,7 +44,6 @@
 #include "record.h"
 
 #include <pthread.h>
-#include "../../waitstats.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -162,7 +161,6 @@ static inline void *after(const void *args, size_t args_size) { return (uint8_t 
 // ---- the thread
 static void *run(void *arg) {
     (void)arg;
-    waitstats_thread("vk recorder");
     plat_thread_perf_core(PLAT_PERF_RENDER);  // (Windows hybrid CPUs: the performance cores, as the render thread)
     rq_watch(NULL, 0);                        // (the hang dump knows this thread)
     uint64_t t = 0;

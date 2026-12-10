@@ -103,25 +103,6 @@ int plat_protect(uint64_t addr, uint64_t size, int prot);  // 0 on success
 // ---- time
 uint64_t plat_now_ns(void);                // monotonic
 void plat_sleep_until_ns(uint64_t t);      // precise wait for plat_now_ns() >= t
-// Waits that need no spin (guest SleepThread, polling loops, guest kernel waits). On Windows a high-resolution
-// waitable timer: nanosleep and pthread_cond_timedwait there (winpthreads) wake on the timer tick, rounded up; a
-// 3 ms wait could take 15.6 ms (seen by SkyRecomp, MIT). Elsewhere nanosleep, as before.
-#ifdef _WIN32
-void plat_sleep_ns(uint64_t ns);
-// A guest thread's wake-up (kernel.c): an auto-reset event. plat_wake_wait waits for it until deadline (plat_now_ns
-// time, 0 = none) on a high-resolution timer; false: the deadline passed. A signal before the wait is kept.
-void *plat_wake_new(void);
-void plat_wake_free(void *w);
-void plat_wake_signal(void *w);
-bool plat_wake_wait(void *w, uint64_t deadline);
-bool plat_hires_waits(void);  // LARECOMP_HIRES_WAITS=0: the old waits (before / after measurements)
-#else
-#include <time.h>
-static inline void plat_sleep_ns(uint64_t ns) {
-    struct timespec ts = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
-    nanosleep(&ts, NULL);
-}
-#endif
 void plat_thread_realtime(uint64_t period_ns);  // periodic timing thread (vsync): don't coalesce its timers
 int plat_thread_realtime_check(uint64_t period_ns);  // (the calling thread, after a late wait) 0 the policy holds, 1 it was
                                                      // gone and is set again, -1 can't tell; only macOS looks

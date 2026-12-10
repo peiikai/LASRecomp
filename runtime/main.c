@@ -14,7 +14,6 @@
 #endif
 
 #include "game_addresses.h"
-#include "waitstats.h"
 #include "gamelib.h"
 #include "paths.h"
 #include "settings.h"
@@ -479,11 +478,6 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--build-ios")) { plat_cli_begin(); break; }
 #endif
     plat_init();
-    waitstats_thread("main (window, events)");
-    if (getenv("LARECOMP_WAIT_PROBE")) {  // (diagnostics: runtime/waitstats.h)
-        wait_probe();
-        exit(0);
-    }
 #ifdef LARECOMP_DYN_BASE
     LOG("[boot] guest window %llx-%llx (moving: rt.h)\n", (unsigned long long)GUEST_LO, (unsigned long long)GUEST_HI);
 #endif
