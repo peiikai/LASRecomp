@@ -1,11 +1,14 @@
 // The vsync lock's arithmetic (runtime/hle/vi.c moves the game's 60 Hz timer with it, runtime/nvn/display.c feeds it):
 // no clocks, threads or log here, so tools/test_vsync_lock.c runs it against model displays.
 //
-// An image is shown at the first refresh after its present deadline (metal.m: the vsync the frame was made in + 20 ms),
-// so a deadline right at a refresh is the latch: a fraction of a ms either way shows the image one refresh later or
-// not, and images alternate (a 120 Hz display: 25 / 8.3 ms on screen instead of 16.7). The lock moves the timer until
-// the deadlines sit a set time before a refresh, and its period follows the display's.
-// It assumes that moving the timer moves where the deadlines land. Where that doesn't hold, it lets go (vl_tick).
+// An image is shown at the first refresh after its present deadline (metal.m, locked: the vsync the frame was made in
+// + 20 ms), so a deadline right at a refresh is the latch: a fraction of a ms either way shows the image one refresh
+// later or not, and images alternate (a 120 Hz display: 25 / 8.3 ms on screen instead of 16.7). The lock moves the timer
+// until the deadlines sit a set time before a refresh, and its period follows the display's.
+// What it measures is every shown image's time against its frame's vsync + 20 ms, whichever deadline the image was
+// presented with and however late it was: on a display with a fixed refresh rate an image is shown at a refresh, so
+// that is where the timer stands on the display's refreshes, and moving the timer moves it. Where it doesn't (adaptive
+// sync, which the backend should keep away from here in the first place: a report's refresh_ns 0), it lets go (vl_tick).
 #pragma once
 #include <math.h>
 #include <stdbool.h>
@@ -16,14 +19,16 @@
 #define VL_MIN_IMAGES 30          // images in a mean before the lock steers on it
 #define VL_STEADY_LOCK 0.5        // how steady the phase is (VlPhase.agree) to lock ...
 #define VL_STEADY_UNLOCK 0.3      // ... and to stay locked (apart, so a phase near one of them doesn't flap)
-#define VL_UNSTEADY_NS 2000000000ull  // after the lock was dropped for an unsteady phase: no lock for this long
+#define VL_UNSTEADY_NS 2000000000ull  // after the lock was dropped for an unsteady phase or for no reports: no lock for this long
 #define VL_HOLD_TICKS 30          // a report steers for as many ticks as it took to come, at most this many
 #define VL_GUARD_TICKS 120        // steps with the period's correction at its limit before the lock lets go (2 s)
+#define VL_OFF_NS 500000          // an error whose mean size stays above this isn't following the timer ...
+#define VL_OFF_TICKS 1800         // ... after this many steps on it (30 s), counted across drops: the lock lets go
 #define VL_RETRY_NS 300000000000ull  // and how long it stays off then (5 min; another refresh rate: at once)
-#define VL_GUARD_DROPS 2          // that many times at one refresh rate: off until the rate changes
+#define VL_GUARD_DROPS 2          // that many times at one refresh rate: off until the rate changes, for good
 
-// ---- where the deadlines land on the display's refresh grid: the phase of shown - deadline within a refresh, as a
-// circular mean (a deadline just before and one just after a refresh average to "at the refresh", as they should)
+// ---- where the deadlines land on the display's refresh grid: the phase of shown - (vsync + 20 ms) within a refresh, as
+// a circular mean (a deadline just before and one just after a refresh average to "at the refresh", as they should)
 typedef struct {
     double c, s;          // the mean of the phase's unit vector
     double agree;         // how steady it is: the mean, over the last 16 images, of the cosine of each one's distance
@@ -34,9 +39,10 @@ typedef struct {
     uint64_t refresh_ns;  // the display's refresh this mean is of
 } VlPhase;
 
-// An image with deadline deadline_ns was shown at shown_ns (shown_ns + refresh_ns > deadline_ns).
+// An image whose frame's vsync + 20 ms is deadline_ns was shown at shown_ns (shown_ns + refresh_ns > deadline_ns; an
+// image presented late is shown refreshes after it, which the phase doesn't see).
 // The mean starts over on another refresh rate and after VL_STALE_NS without an image (a pause, a load, a hidden
-// window, late presents - metal.m doesn't report those). An image weighs by the time since the one before, 1/16 per
+// window). An image weighs by the time since the one before, 1/16 per
 // vsync, so the mean is of the last 16 vsyncs however few images they hold: by count, sparse reports made it seconds
 // old. How steady the phase is goes by count instead: the length of a mean of a few images says little (four at
 // random phases average 0.5).
@@ -91,7 +97,7 @@ typedef enum {
     VL_WHY_NONE,
     VL_WHY_REPORTS,   // no reports for VL_STALE_NS, or too few since they started again
     VL_WHY_UNSTEADY,  // the deadlines land all over the refresh
-    VL_WHY_REFRESH,   // not a 60 / 120 / 240 Hz display
+    VL_WHY_REFRESH,   // not a 60 / 120 / 240 Hz display, or one whose refresh rate varies (refresh_ns 0)
     VL_WHY_GUARD,     // the error doesn't follow the timer (below)
 } VlWhy;
 typedef enum { VL_EV_NONE, VL_EV_LOCKED, VL_EV_UNLOCKED } VlEvent;
@@ -101,13 +107,14 @@ typedef struct {
     VlWhy why;            // (unlocked) why
     double corr, frac;    // the period's correction, ns; the period's fraction of a ns, carried
     double err;           // the latest report's error, ns
+    double aerr;          // its mean size over the last 16 reports of this lock, ns
+    unsigned off;         // steps with aerr above VL_OFF_NS since it was last under half of that
     uint64_t seq;         // the latest report seen
     unsigned since, run;  // ticks since it came; ticks it still steers for
     unsigned at_limit;    // steps in a row with corr at its limit
     uint64_t off_until;   // the guard: no lock before this (UINT64_MAX: not at this refresh rate again)
     unsigned guard_drops; // times the guard let go at this refresh rate
-    unsigned held;        // ticks locked since the lock was taken, up to a retry's worth
-    uint64_t unsteady_until;  // dropped for an unsteady phase: no lock before this
+    uint64_t unsteady_until;  // dropped for an unsteady phase or for no reports: no lock before this
     uint64_t refresh_ns;  // the refresh rate off_until is for
 } VlLock;
 
@@ -117,26 +124,40 @@ static inline uint64_t vl_period_ns(const VlLock *l) { return (uint64_t)((double
 // where the deadline should sit, this long before the refresh that shows it (negative: half a refresh); *ev: the lock
 // was taken or dropped at this tick.
 //
-// Locked, each tick a report steers is one step of the loop: 1/64 of the error onto the next tick (at most 0.25 ms)
-// and 1/4096 onto the period's correction (at most 1%). A report steers for as many ticks as it took to come (one
-// when every frame is reported, more when most presents are late or in the 30 fps mode), then nothing is stepped until
-// the next: the timer never runs on a mean that has stopped moving.
+// Locked, each tick a report steers is one step of the loop: 1/64 of the error onto the next tick (the error is at
+// most half a refresh, so 0.13 ms) and 1/4096 onto the period's correction (at most 1%). A report steers for as many
+// ticks as it took to come (one when every frame is reported, two in the 30 fps mode, more when images are dropped),
+// then nothing is stepped until the next: the timer never runs on a mean that has stopped moving.
 //
 // A lock dropped for an unsteady phase isn't taken again for VL_UNSTEADY_NS (another refresh rate: at once). After a
 // switch from 60 to 120 Hz, until the new rate is known here, images land on two refreshes in turn and the steadiness
 // swings across both limits: the lock went on and off four times in 2 s (ReAwakening, M3 Max, 2026-12-10).
+// The same after a drop for no reports: back from 60 to 120 Hz the reports returned while the rate was still taken
+// for 60 Hz, the mode change stalled the presents for 0.6 s and then the new rate started the mean over - a lock and a
+// drop each time (ReTri, M3 Max, 2026-12-10). A pause or a load longer than VL_UNSTEADY_NS locks as fast as before.
 //
-// The guard: on a display that shows an image at its deadline whatever the timer does (adaptive sync), the error is
-// constant, the correction runs to its limit and the game would run 1% fast or slow from then on. A lock that works
-// never keeps the correction at its limit (tools/test_vsync_lock.c), so after VL_GUARD_TICKS steps there the lock is
-// dropped and stays off for VL_RETRY_NS, or until the refresh rate changes. Each try runs the timer off its speed for
-// a few seconds, so after VL_GUARD_DROPS of them at one refresh rate the lock stays off until the rate changes (a lock
-// that then held for VL_RETRY_NS counts from none again).
+// The guard: on a display that shows an image at its deadline whatever the timer does (adaptive sync), the error
+// doesn't follow the timer. Two signs of it, either one drops the lock for VL_RETRY_NS, or until the refresh rate
+// changes:
+// - a constant error runs the correction to its limit, and the game would run 1% fast or slow from then on. A lock
+//   that works never keeps the correction there (tools/test_vsync_lock.c): VL_GUARD_TICKS steps in a row at the limit.
+// - the error stays large. A lock that works brings it under 0.1 ms within seconds (a display 0.4% off with one image
+//   in 20 reported: 17 s, the slowest in the model); there, late images are shown when they come, anywhere on the
+//   "refresh", and the lock would go on and off for good, each time steering on noise (the model: off its speed for
+//   349 of 1300 s with half the images late). So the steps taken while the error's mean size is over VL_OFF_NS are
+//   counted, across drops for other reasons (images that stop every few seconds zero the correction each time, and
+//   it never stayed at its limit for 2 s), from none again once it is under half of that: VL_OFF_TICKS of them.
+// Each try runs the timer off its speed for a few seconds, so after VL_GUARD_DROPS of them at one refresh rate the
+// lock stays off until the rate changes. The count is never forgotten at one rate: "a lock that held for VL_RETRY_NS
+// counts from none again" let a small constant error (under 38 us, which takes more than 5 min to reach the limit)
+// try for good, 5 drops an hour in the model.
+// The backend's own check for a variable refresh rate is what keeps such displays away (a report's refresh_ns 0);
+// the guard is the backup for where that check is wrong.
 // The correction is zero whenever the lock isn't held.
 static inline uint64_t vl_tick(VlLock *l, const VlReport *r, uint64_t now_ns, int64_t at_ns, VlEvent *ev) {
     VlWhy why = VL_WHY_NONE;
     *ev = VL_EV_NONE;
-    if (r->seq && r->refresh_ns != l->refresh_ns) l->refresh_ns = r->refresh_ns, l->off_until = l->unsteady_until = 0, l->guard_drops = 0;
+    if (r->seq && r->refresh_ns != l->refresh_ns) l->refresh_ns = r->refresh_ns, l->off_until = l->unsteady_until = 0, l->guard_drops = l->off = 0;
     if (!r->seq || (int64_t)(now_ns - r->shown_ns) > (int64_t)VL_STALE_NS || r->n < VL_MIN_IMAGES) why = VL_WHY_REPORTS;
     else if (!vl_refresh_ok(r->refresh_ns)) why = VL_WHY_REFRESH;
     else if (now_ns < l->off_until) why = VL_WHY_GUARD;
@@ -149,6 +170,7 @@ static inline uint64_t vl_tick(VlLock *l, const VlReport *r, uint64_t now_ns, in
             if (e > rr / 2) e -= rr;
             if (e < -rr / 2) e += rr;
             l->seq = r->seq, l->err = e;
+            l->aerr = l->locked ? l->aerr + (fabs(e) - l->aerr) / 16 : fabs(e);
             l->run = !l->locked || l->since < 1 ? 1 : l->since > VL_HOLD_TICKS ? VL_HOLD_TICKS : l->since;
             l->since = 0;
         }
@@ -158,21 +180,21 @@ static inline uint64_t vl_tick(VlLock *l, const VlReport *r, uint64_t now_ns, in
             l->corr += l->err / 4096;
             l->corr = l->corr > lim ? lim : l->corr < -lim ? -lim : l->corr;
             l->at_limit = l->corr >= lim || l->corr <= -lim ? l->at_limit + 1 : 0;
-            if (l->at_limit >= VL_GUARD_TICKS)
-                why = VL_WHY_GUARD, l->off_until = ++l->guard_drops >= VL_GUARD_DROPS ? UINT64_MAX : now_ns + VL_RETRY_NS;
-            else adj = (int64_t)(l->err / 64), adj = adj > 250000 ? 250000 : adj < -250000 ? -250000 : adj;
+            l->off = l->aerr > VL_OFF_NS ? l->off + 1 : l->aerr < VL_OFF_NS / 2 ? 0 : l->off;
+            if (l->at_limit >= VL_GUARD_TICKS || l->off >= VL_OFF_TICKS)
+                why = VL_WHY_GUARD, l->off = 0, l->off_until = ++l->guard_drops >= VL_GUARD_DROPS ? UINT64_MAX : now_ns + VL_RETRY_NS;
+            else adj = (int64_t)(l->err / 64);
         }
     }
     if (why) {
         if (l->locked) {
             l->locked = false, l->why = why, *ev = VL_EV_UNLOCKED;
-            if (why == VL_WHY_UNSTEADY) l->unsteady_until = now_ns + VL_UNSTEADY_NS;
+            if (why == VL_WHY_UNSTEADY || why == VL_WHY_REPORTS) l->unsteady_until = now_ns + VL_UNSTEADY_NS;
         }
-        l->corr = l->frac = 0, l->at_limit = l->since = l->run = l->held = 0;
+        l->corr = l->frac = 0, l->at_limit = l->since = l->run = 0;
         return VL_PERIOD;
     }
     if (!l->locked) l->locked = true, l->why = VL_WHY_NONE, *ev = VL_EV_LOCKED;
-    if (l->held < VL_RETRY_NS / VL_PERIOD && ++l->held == VL_RETRY_NS / VL_PERIOD) l->guard_drops = 0;
     l->frac += (double)VL_PERIOD + l->corr;
     uint64_t step = (uint64_t)l->frac;
     l->frac -= (double)step;

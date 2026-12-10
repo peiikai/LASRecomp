@@ -167,7 +167,8 @@ Linux soft page write tracking (mprotect + fault handler) against writer threads
 pages: Linux, or macOS with `-arch x86_64` (Rosetta).
 
 `clang -std=gnu11 -O1 tools/test_vsync_lock.c -lm -o build/test-vsync-lock && build/test-vsync-lock` checks the vsync
-lock (runtime/nvn/vsync_lock.h) against model displays: 60 / 120 / 240 Hz, adaptive sync, pauses, refresh changes.
+lock (runtime/nvn/vsync_lock.h) against model displays: 60 / 120 / 240 Hz, adaptive sync, late presents, pauses,
+refresh changes.
 
 Build-cache regression tests use synthetic inputs and the production scheduler:
 `python tools/test_build_cache.py` and `python tools/test_gamebuild_resume.py`.
