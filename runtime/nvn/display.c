@@ -11,8 +11,8 @@
 //   early    - images shown sooner than the game's spacing (usually the one right after a held image);
 //   late     - game frames that took more than one emulated vsync (a slow frame, or the game's 30 fps mode);
 //   untimed  - (Vulkan, in the line only when there were any) images among the shown whose time on screen nobody
-//              saw: they came out of a stall of the process or the machine (vulkan/present_time.h). The spacing
-//              starts over after one, so the stall itself is in no spacing and no held count: it is this count.
+//              saw: they came out of a stall of the process or the machine (vulkan/present_time.h). The images
+//              around one are measured across it (display.h disp_gap): a hitch there is held and in the spacing.
 // Metal: the drawable's presentedTime (metal.m present_direct). Vulkan: VK_KHR_present_wait (vulkan/device.c).
 // Method after Super Odyssey PC Recomp (MIT, runtime/nvn/vulkan/pacing.c), which is built on this project.
 // LARECOMP_LOG_DISPLAY=1: a [display] line every 10 s; LARECOMP_LOG_SHOWN=1: a [shown] line per image.
@@ -56,6 +56,7 @@ void disp_present_call(uint64_t frame, uint64_t deadline_ns) {
 
 // Where the presents' deadlines land on the display's refresh grid, for the vsync lock (vsync_lock.h, runtime/hle/vi.c).
 static _Atomic uint64_t refresh_ns = VL_PERIOD;
+uint64_t disp_refresh_ns(void) { return atomic_load(&refresh_ns); }
 void disp_set_refresh_hz(double hz) {
     // (the first rate at once; another one when two calls in a row gave it: a rate seen once, while the mode changes
     // or the window crosses displays, would start the lock over twice)
@@ -107,6 +108,7 @@ static struct {
     int ndl;
 } st;
 static uint64_t last_shown, last_tick, last_frame;
+static uint64_t last_untimed;  // (untimed images since last_shown: Vulkan's present wait)
 static uint64_t tot_shown, tot_dropped, tot_held;
 static int cmpf(const void *a, const void *b) {
     float x = *(const float *)a, y = *(const float *)b;
@@ -152,15 +154,15 @@ void disp_shown(uint64_t frame, uint64_t shown_ns) {
         if (last_shown && shown_ns > last_shown && frame > last_frame && known && last_tick) {
             uint64_t dt = shown_ns - last_shown, gap = tick - last_tick;  // (the game's spacing, in emulated vsyncs)
             if (dt < 200000000ull && gap >= 1 && gap < 12) {  // (not across a pause or a load)
-                if (st.niv < NS) st.iv[st.niv++] = (float)(dt / 1e6);
-                uint64_t n = (dt + p / 2) / p;  // (refreshes at the game's rate, rounded: 25 ms on a 120 Hz panel is 2)
-                if (gap >= 2) st.late++;
-                if (n > gap) st.held += n - gap, tot_held += n - gap;
-                else if (n < gap) st.early++;
+                DispGap g = disp_gap(dt, gap, p, last_untimed);
+                if (st.niv < NS) st.iv[st.niv++] = (float)(g.sample_ns / 1e6);
+                if (g.late) st.late++;
+                st.held += g.held, tot_held += g.held;
+                if (g.early) st.early++;
                 if (log_shown)
                     LOG("[shown] frame %llu at %.3f gap %.2f ms, game %llu vsync%s, vsync to screen %.2f ms%s\n",
                         (unsigned long long)frame, shown_ns / 1e6, dt / 1e6, (unsigned long long)gap, gap == 1 ? "" : "s",
-                        shown_ns > tick_ns ? (shown_ns - tick_ns) / 1e6 : -1.0, n > gap ? " HELD" : n < gap ? " early" : "");
+                        shown_ns > tick_ns ? (shown_ns - tick_ns) / 1e6 : -1.0, g.held ? " HELD" : g.early ? " early" : "");
             }
         }
         if (known && tick_ns && shown_ns > tick_ns && shown_ns - tick_ns < 200000000ull) {
@@ -181,7 +183,8 @@ void disp_shown(uint64_t frame, uint64_t shown_ns) {
             st.dl_c += cos(a), st.dl_s += sin(a), st.ndl++;
             if (log_shown) LOG("[shown] frame %llu deadline to screen %.2f ms\n", (unsigned long long)frame, d / 1e6);
         }
-        if (frame > last_frame || !last_shown) last_shown = shown_ns, last_tick = known ? tick : 0, last_frame = frame;
+        if (frame > last_frame || !last_shown)
+            last_shown = shown_ns, last_tick = known ? tick : 0, last_frame = frame, last_untimed = 0;
     }
     if (log && now - st.t0 >= 10000000000ull) report(now);
     pthread_mutex_unlock(&mx);
@@ -198,11 +201,11 @@ void disp_present_done(uint64_t frame, uint64_t t, int what) {
     pend = timed, pend_frame = frame, pend_t = t;
     pthread_mutex_unlock(&pmx);
     if (had) disp_shown(f, timed && t - ft < 3000000ull ? 0 : ft);
-    if (what == DISP_PW_UNTIMED) {  // (shown at a time not known: in the counts, in no spacing)
+    if (what == DISP_PW_UNTIMED) {  // (shown, at a time not known)
         pthread_mutex_lock(&mx);
         if (!st.t0) st.t0 = plat_now_ns();
         st.shown++, st.untimed++, tot_shown++;
-        last_shown = 0;  // (the next image starts a new spacing: measured across this one it would count as late)
+        last_untimed++;  // (the next image is measured across this one: disp_gap)
         pthread_mutex_unlock(&mx);
     }
 }

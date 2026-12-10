@@ -3,6 +3,7 @@
 // Each case is what present_wait.c's thread sees from vkWaitForPresentKHR in one situation, in its own clock.
 #include <stdio.h>
 
+#include "../runtime/nvn/display.h"
 #include "../runtime/nvn/vulkan/present_time.h"
 
 static int fails;
@@ -90,6 +91,52 @@ int main(void) {
         PwClock c = {0};
         pw_begin(&c, 1000 * MS);
         CHECK(pw_waited(&c, 1000 * MS + 80 * US, 1000 * MS + 90 * US, true), "immediate image untimed");
+    }
+    {   // a wake-up a whole refresh late, 60 Hz: image 1 completed at its refresh, the thread woke 18 ms into the wait,
+        // after the next refresh, when image 2 was complete too. Image 1 untimed - as a timed one, the pair would
+        // count it as dropped though it was shown
+        PwClock c = {.stall = pw_stall_ns(16666667)};
+        pw_begin(&c, 1100 * MS);
+        CHECK(!pw_waited(&c, 1100 * MS + 50 * US, 1118 * MS, true), "60 Hz: image seen a refresh late was timed");
+        // ... 120 Hz: 9 ms is a refresh late there, 7 ms is not
+        PwClock d = {.stall = pw_stall_ns(8333333)};
+        pw_begin(&d, 1200 * MS);
+        CHECK(!pw_waited(&d, 1200 * MS, 1209 * MS, true), "120 Hz: image seen a refresh late was timed");
+        pw_begin(&d, 1220 * MS);
+        CHECK(pw_waited(&d, 1220 * MS, 1227 * MS, true), "120 Hz: image 7 ms into a wait untimed");
+        // ... a real late image (a slow frame on the GPU): the waits time out one by one, the last one is short - timed
+        PwClock e = {.stall = pw_stall_ns(16666667)};
+        pw_begin(&e, 1300 * MS);
+        uint64_t t = 1300 * MS;
+        for (int i = 0; i < 12; i++, t += 5100 * US) CHECK(!pw_waited(&e, t, t + 5 * MS + 80 * US, false), "timeout");
+        CHECK(pw_waited(&e, t, t + 2 * MS, true), "image 63 ms late on the GPU untimed");
+        // the limits: never under the timeout plus a little (240 Hz), never over PW_STALL_NS (30 Hz)
+        CHECK(pw_stall_ns(4166667) == PW_STALL_MIN_NS && pw_stall_ns(33333333) == PW_STALL_NS, "stall limits");
+    }
+    {   // display.c's spacing (display.h disp_gap). Nothing in between (Metal, and Vulkan's usual case): as it always was
+        const uint64_t P = 16666667;
+        DispGap g = disp_gap(P, 1, P, 0);
+        CHECK(!g.held && !g.early && !g.late && g.sample_ns == P, "an on-time image");
+        g = disp_gap(2 * P, 1, P, 0);
+        CHECK(g.held == 1 && !g.early && !g.late && g.sample_ns == 2 * P, "an image held one refresh");
+        g = disp_gap(2 * P, 2, P, 0);
+        CHECK(!g.held && !g.early && g.late && g.sample_ns == 2 * P, "a late game frame");
+        g = disp_gap(9 * MS, 1, P, 0);
+        CHECK(!g.held && !g.early && g.sample_ns == 9 * MS, "25 ms / 8 ms pairs on a 120 Hz panel: the short one");
+        g = disp_gap(8 * MS, 2, P, 0);
+        CHECK(!g.held && g.early, "an early image");
+        // one untimed image in between, nothing wrong: not late, not held, an ordinary spacing in the samples
+        g = disp_gap(2 * P, 2, P, 1);
+        CHECK(!g.held && !g.early && !g.late, "across an untimed image: held %llu late %d", (unsigned long long)g.held, g.late);
+        CHECK(g.sample_ns > 16 * MS && g.sample_ns < 17 * MS, "across an untimed image: sample %llu", (unsigned long long)g.sample_ns);
+        // a hitch around an untimed image (the screen stood still 100 ms, the game lost no vsync): held in full and
+        // in the samples - the log is there to show it
+        g = disp_gap(100 * MS, 2, P, 1);
+        CHECK(g.held == 4 && !g.late, "hitch across an untimed image: held %llu late %d", (unsigned long long)g.held, g.late);
+        CHECK(g.sample_ns > 83 * MS && g.sample_ns < 84 * MS, "hitch across an untimed image: sample %llu", (unsigned long long)g.sample_ns);
+        // ... and the game skipped vsyncs too (a room load, 5 vsyncs for one frame): late
+        g = disp_gap(100 * MS, 6, P, 1);
+        CHECK(!g.held && g.late, "slow game frame across an untimed image: held %llu late %d", (unsigned long long)g.held, g.late);
     }
     printf(fails ? "%d FAILED\n" : "present wait times: ok\n", fails);
     return fails != 0;
