@@ -9,8 +9,8 @@
 void disp_game_present(uint64_t frame);
 // (any thread) when the emulated vsync frame was made in was signalled (0: not known)
 uint64_t disp_vsync_ns(uint64_t frame);
-// (the presenting thread) frame's present call: the earliest time the display may show it (Metal's present deadline;
-// Vulkan: the call itself)
+// (the presenting thread, Metal) frame's present call: the earliest time the display may show it when that came from
+// the frame's vsync, else 0 - the vsync lock steers on it (the Vulkan backend doesn't call this)
 void disp_present_call(uint64_t frame, uint64_t deadline_ns);
 // (the main thread, now and then) the refresh rate of the display the window is on (SDL). Taken at once the first
 // time, after that when two calls in a row gave the new rate
