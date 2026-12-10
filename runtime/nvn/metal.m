@@ -27,6 +27,7 @@
 #include "../game_addresses.h"
 #include "../rando.h"
 #include "renderer.h"
+#include "display.h"
 #include "pace.h"
 #include "texpatch.h"
 #include "recolour.h"
@@ -1572,7 +1573,12 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
         if (!direct_repeat && !rq_present_is_repeat()) {
             static int lat = -1;
             if (lat < 0) lat = getenv("LARECOMP_LOG_LATENCY") != NULL;
-            if (lat) [drawable addPresentedHandler:^(id<MTLDrawable> d) { interp_latency_shown(frame, d.presentedTime, false); }];
+            // (display.c: shown, dropped or held. presentedTime is CACurrentMediaTime's clock, plat_now_ns's)
+            [drawable addPresentedHandler:^(id<MTLDrawable> d) {
+                double pt = d.presentedTime;
+                disp_shown(frame, pt > 0 ? (uint64_t)(pt * 1e9) : 0);
+                if (lat) interp_latency_shown(frame, pt, false);
+            }];
         }
 #endif
         // The GPU clock and the game's 30 fps mode (macOS). The system runs the GPU at the lowest clock that meets the
@@ -1648,7 +1654,34 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
             if (n++ < 20) LOG("[metal] present of frame %llu without an image (texture %p backend %p)\n", (unsigned long long)frame, t, b);
         }
         [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { (void)done; __atomic_sub_fetch(&g_presents_inflight, 1, __ATOMIC_RELAXED); }];
-        if (deadline) [cb presentDrawable:drawable atTime:CACurrentMediaTime() + 1.0 / 60.0];
+        uint64_t dl_ns;
+        {   // (display.c: where the deadline lands on the display's refresh - the vsync timer's lock; the refresh rate
+            // now and then: the window can move to another display)
+            static uint64_t hz_at;
+            uint64_t now = plat_now_ns();
+            if (now - hz_at > 2000000000ull) {
+                SDL_DisplayID did = SDL_GetDisplayForWindow(window);
+                const SDL_DisplayMode *dm = did ? SDL_GetCurrentDisplayMode(did) : NULL;
+                if (dm && dm->refresh_rate > 1) disp_set_refresh_hz(dm->refresh_rate);
+                // (the vsync lock keeps the deadline 2 ms before a refresh: measured at 120 Hz, 2026-12-09, held images per
+                // 10 s with it 0.5 / 1 / 2 / 3 / 4.2 / 5.5 / 7 ms before: 6-26 / 1-21 / 10-17 / 3-11 / 7-53 / 7-24 / 10-21;
+                // at 60 Hz 2 ms gave none. Close to the refresh is also the shortest wait to the screen)
+                disp_set_lock_at(2000000);
+                hz_at = now;
+            }
+            // The deadline from the emulated vsync the frame was made in (20 ms after it), not from this call: the
+            // call waits in nextDrawable for an image the display frees at a refresh, so "the call + 16.7 ms" sat at a
+            // display refresh for good - shown at that refresh or, a fraction of a ms later, at the next one (a 120 Hz
+            // display: one image in five for 25 ms and the next for 8.3). From the vsync, its place on the display's
+            // refresh is the timer's, which the vsync lock keeps half a refresh from it (runtime/hle/vi.c). A frame
+            // already past it: 2 ms from now. LARECOMP_DEADLINE_VSYNC=0: the call + 16.7 ms (as before).
+            static int from_vsync = -1;
+            if (from_vsync < 0) from_vsync = !getenv("LARECOMP_DEADLINE_VSYNC") || atoi(getenv("LARECOMP_DEADLINE_VSYNC"));
+            uint64_t vs = from_vsync ? disp_vsync_ns(frame) : 0;
+            dl_ns = !deadline ? now : vs ? (vs + 20000000ull > now + 2000000ull ? vs + 20000000ull : now + 2000000ull) : now + 16666667ull;
+            if (!direct_repeat && !rq_present_is_repeat()) disp_present_call(frame, dl_ns);
+        }
+        if (deadline) [cb presentDrawable:drawable atTime:dl_ns / 1e9];
         else [cb presentDrawable:drawable];
         [cb commit];
         if (shot_tex) {
@@ -2464,6 +2497,7 @@ void backend_present(NvnTexture *t) {
     uint64_t frame = total_frames, t0 = plat_now_ns();
     extern volatile uint64_t g_vsync_ns;  // (runtime/hle/vi.c: the emulated vsync this frame was made in - frame interpolation)
     interp_stamp(frame, g_vsync_ns ? g_vsync_ns : t0, t0);
+    disp_game_present(frame);
     if (rq_on()) rq_present(t, frame, true);
     else backend_present_now(t, frame);
     uint64_t t1 = plat_now_ns();
