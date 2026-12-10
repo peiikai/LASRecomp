@@ -1936,17 +1936,9 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         }
         ip_space();
         {   // (display.c: a game frame's image is timed; a repeat or Frame Generation's frames aren't. The display's refresh
-            // rate now and then: the window can move to another display)
+            // rate is set from the main thread, ui_run)
             bool repeat = rq_on() ? rq_present_is_repeat() : direct_repeat;
             present_frame = repeat || interp_wanted() == INTERP_ON ? 0 : frame + 1;
-            static uint64_t hz_at;
-            uint64_t now = plat_now_ns();
-            if (now - hz_at > 2000000000ull) {
-                SDL_DisplayID did = SDL_GetDisplayForWindow(window);
-                const SDL_DisplayMode *dm = did ? SDL_GetCurrentDisplayMode(did) : NULL;
-                if (dm && dm->refresh_rate > 1) disp_set_refresh_hz(dm->refresh_rate);
-                hz_at = now;
-            }
         }
         // LARECOMP_SHOT_PATH: where (tools/shot.sh: each SHOT_ID run its own, as metal.m; default build/window.png)
         const char *win_path = getenv("LARECOMP_SHOT_PATH") ? getenv("LARECOMP_SHOT_PATH") : "build/window.png";
@@ -2275,6 +2267,18 @@ int ui_run(void) {
             input_handle_event(&e);
         }
         menu_apply_window_requests(window);
+        {   // the display's refresh rate (display.c), now and then: the window can move to another display. Here on the
+            // main thread, as metal.m: SDL's display calls belong to it, and the mode they return is freed when a
+            // display goes away (the render thread asked before)
+            static uint64_t hz_at;
+            uint64_t now = plat_now_ns();
+            if (now - hz_at > 1000000000ull) {
+                SDL_DisplayID did = SDL_GetDisplayForWindow(window);
+                const SDL_DisplayMode *dm = did ? SDL_GetCurrentDisplayMode(did) : NULL;
+                if (dm && dm->refresh_rate > 1) disp_set_refresh_hz(dm->refresh_rate);
+                hz_at = now;
+            }
+        }
         input_rumble_poll();
         input_led_poll();
         input_pad_poll();
