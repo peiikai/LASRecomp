@@ -14,6 +14,7 @@
 #endif
 
 #include "game_addresses.h"
+#include "waitstats.h"
 #include "gamelib.h"
 #include "paths.h"
 #include "settings.h"
@@ -478,8 +479,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--build-ios")) { plat_cli_begin(); break; }
 #endif
     plat_init();
+    waitstats_thread("main (window, events)");
     if (getenv("LARECOMP_WAIT_PROBE")) {  // (diagnostics: runtime/waitstats.h)
-        extern void wait_probe(void);
         wait_probe();
         exit(0);
     }

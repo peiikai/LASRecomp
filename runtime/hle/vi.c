@@ -4,6 +4,7 @@
 
 #include "../hle.h"
 #include "../kernel.h"
+#include "../waitstats.h"
 #include "../settings.h"
 
 static uint32_t vsync_r, vsync_w;
@@ -16,6 +17,7 @@ uint64_t g_native_window;
 
 static void *vsync_thread(void *arg) {
     (void)arg;
+    waitstats_thread("vsync timer");
     const uint64_t period = 16666667;
     plat_thread_realtime(period);
     plat_thread_perf_core(PLAT_PERF_VSYNC);

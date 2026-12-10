@@ -18,6 +18,7 @@
 
 #include "../../kernel.h"
 #include "../../platform.h"  // (plat_sleep_ns)
+#include "../../waitstats.h"
 #include "shaders.h"
 #include "spirv_varyings.h"
 #include "vk.h"
@@ -965,6 +966,7 @@ static pthread_mutex_t tjobs_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t tjobs_cond = PTHREAD_COND_INITIALIZER;
 static void *translator(void *a) {
     (void)a;
+    waitstats_thread("vk shader translator");
     plat_thread_default_core();
     for (;;) {
         pthread_mutex_lock(&tjobs_lock);

@@ -9,3 +9,6 @@ enum { WS_KERNEL, WS_SLEEP, WS_N };
 void waitstats_late(int kind, uint64_t late_ns);  // a timed wait ended that long after its deadline
 void waitstats_present(uint64_t gap_ns);          // the time since the previous present
 void wait_probe(void);
+// Windows: with LARECOMP_WAIT_STATS, a "[threads]" line per period too: each thread's CPU, busiest first. Threads
+// name themselves here (the calling thread); others show their OS description or id.
+void waitstats_thread(const char *label);

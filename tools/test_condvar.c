@@ -25,6 +25,7 @@ int ipc_handle_request(Cpu *c, uint32_t handle) { abort(); }
 uint32_t ipc_connect_named_port(const char *name) { abort(); }
 const char *hle_name_at(uint64_t pc) { (void)pc; return NULL; }
 void waitstats_late(int kind, uint64_t late_ns) { (void)kind, (void)late_ns; }
+void waitstats_thread(const char *label) { (void)label; }
 
 uint64_t plat_now_ns(void) {
     struct timespec ts;

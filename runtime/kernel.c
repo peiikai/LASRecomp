@@ -208,6 +208,12 @@ void rt_unwind_point(void) {
 static void *thread_main(void *arg) {
     KThread *t = arg;
     t_cur = t;
+    {
+        char label[56];
+        snprintf(label, sizeof label, "guest %llu p%d %llx%s", (unsigned long long)t->id, t->prio,
+                 (unsigned long long)t->entry, t->is_main ? " main" : "");
+        waitstats_thread(label);  // (LARECOMP_WAIT_STATS: per-thread CPU)
+    }
     plat_thread_guest(t->prio);
     if (t->is_main) plat_thread_perf_core(PLAT_PERF_GAME);  // (the game's frame runs here)
     crash_handler_install();

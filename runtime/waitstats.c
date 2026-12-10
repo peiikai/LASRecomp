@@ -10,6 +10,7 @@
 #include <time.h>
 #ifdef _WIN32
 #include <windows.h>
+#include <tlhelp32.h>
 #else
 #include <sys/resource.h>
 #endif
@@ -44,6 +45,92 @@ static uint64_t process_cpu_ns(void) {
 static bool plat_hires_waits(void) { return false; }  // (only Windows has them: platform.h)
 #endif
 
+// ---- per-thread CPU (Windows)
+#ifdef _WIN32
+typedef struct { DWORD tid; char label[56]; } Label;
+static Label labels[512];
+static _Atomic int nlabels;
+void waitstats_thread(const char *label) {
+    if (!on()) return;
+    int i = atomic_fetch_add(&nlabels, 1);
+    if (i >= 512) return;
+    snprintf(labels[i].label, sizeof labels[i].label, "%s", label);
+    __atomic_store_n(&labels[i].tid, GetCurrentThreadId(), __ATOMIC_RELEASE);
+}
+
+static void thread_name(DWORD tid, HANDLE h, char *out, size_t n) {
+    for (int i = atomic_load(&nlabels) - 1; i >= 0; i--)  // (newest first: thread ids are reused)
+        if (i < 512 && __atomic_load_n(&labels[i].tid, __ATOMIC_ACQUIRE) == tid) { snprintf(out, n, "%s", labels[i].label); return; }
+    typedef HRESULT(WINAPI * GetDesc)(HANDLE, PWSTR *);
+    static GetDesc get_desc;
+    static bool looked;
+    if (!looked) looked = true, get_desc = (GetDesc)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription");
+    PWSTR w = NULL;
+    if (get_desc && SUCCEEDED(get_desc(h, &w)) && w && w[0]) {
+        WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)n, NULL, NULL);
+        LocalFree(w);
+        return;
+    }
+    if (w) LocalFree(w);
+    snprintf(out, n, "tid %lu", (unsigned long)tid);
+}
+
+typedef struct { DWORD tid; uint64_t cpu; } Prev;
+typedef struct { uint64_t d; char name[56]; } Row;
+static int row_cmp(const void *a, const void *b) {
+    uint64_t x = ((const Row *)a)->d, y = ((const Row *)b)->d;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+
+static void report_threads(uint64_t span_ns) {
+    static Prev prev[1024];
+    static int nprev;
+    static Prev cur[1024];
+    static Row rows[1024];
+    int ncur = 0, nrows = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    THREADENTRY32 te = {.dwSize = sizeof te};
+    DWORD pid = GetCurrentProcessId();
+    for (BOOL ok = Thread32First(snap, &te); ok && ncur < 1024; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != pid) continue;
+        HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, te.th32ThreadID);
+        if (!h) continue;
+        FILETIME c, e, k, u;
+        if (GetThreadTimes(h, &c, &e, &k, &u)) {
+            uint64_t cpu = ((((uint64_t)k.dwHighDateTime << 32) | k.dwLowDateTime) + (((uint64_t)u.dwHighDateTime << 32) | u.dwLowDateTime)) * 100;
+            uint64_t before = 0;
+            for (int i = 0; i < nprev; i++)
+                if (prev[i].tid == te.th32ThreadID) { before = prev[i].cpu; break; }
+            cur[ncur++] = (Prev){te.th32ThreadID, cpu};
+            if (cpu > before && nrows < 1024) {
+                rows[nrows].d = cpu - before;
+                thread_name(te.th32ThreadID, h, rows[nrows].name, sizeof rows[nrows].name);
+                nrows++;
+            }
+        }
+        CloseHandle(h);
+    }
+    CloseHandle(snap);
+    bool first = nprev == 0;
+    memcpy(prev, cur, ncur * sizeof cur[0]);
+    nprev = ncur;
+    if (first) return;  // (the first period counts every thread's CPU since it started)
+    qsort(rows, nrows, sizeof rows[0], row_cmp);
+    char line[1400];
+    int o = snprintf(line, sizeof line, "[threads] %d threads, %% of one core:", ncur);
+    uint64_t rest = 0;
+    for (int i = 0; i < nrows; i++) {
+        if (i < 14 && o < (int)sizeof line - 80) o += snprintf(line + o, sizeof line - o, " %s %.1f%% |", rows[i].name, 100.0 * rows[i].d / span_ns);
+        else rest += rows[i].d;
+    }
+    snprintf(line + o, sizeof line - o, " others %.1f%%\n", 100.0 * rest / span_ns);
+    LOG("%s", line);
+}
+#else
+void waitstats_thread(const char *label) { (void)label; }
+#endif
+
 static double pct(const uint32_t *h, uint32_t n, double p) {  // (ms)
     uint32_t want = (uint32_t)(n * p), acc = 0;
     for (int i = 0; i < BUCKETS; i++)
@@ -56,7 +143,14 @@ static void report(uint64_t now) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     if (pthread_mutex_trylock(&mu)) return;
     uint64_t cpu = process_cpu_ns();
-    if (!last) { last = now, cpu_last = cpu; pthread_mutex_unlock(&mu); return; }
+    if (!last) {
+        last = now, cpu_last = cpu;
+#ifdef _WIN32
+        report_threads(0);  // (the baseline)
+#endif
+        pthread_mutex_unlock(&mu);
+        return;
+    }
     if (now - last < (uint64_t)(interval * 1e9)) { pthread_mutex_unlock(&mu); return; }
     static const char *names[WS_N] = {"kernel", "sleep"};
     char line[512];
@@ -75,6 +169,9 @@ static void report(uint64_t now) {
     snprintf(line + o, sizeof line - o, " | frames %u, over 17 ms %u, over 20 ms %u | cpu %.0f%% of one core\n", np, n17, n20,
              cores * 100);
     LOG("%s", line);
+#ifdef _WIN32
+    report_threads(now - last);
+#endif
     last = now, cpu_last = cpu;
     pthread_mutex_unlock(&mu);
 }

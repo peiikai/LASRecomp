@@ -12,6 +12,7 @@
 #include "../settings.h"
 #include "../ipc.h"
 #include "../platform.h"  // (plat_sleep_ns)
+#include "../waitstats.h"
 
 // ------------------------------------------------------------------ audren: a CPU mixer modelled on
 // Ryujinx's AudioRenderer (VoiceState / DataSourceHelper / StateUpdater; MIT, Ryujinx Team and Contributors,
@@ -669,6 +670,7 @@ static int queue_target(Renderer *r, uint32_t N) {
 
 static void *renderer_tick(void *arg) {
     Renderer *r = arg;
+    waitstats_thread("audio renderer");
     float out[6 * 4096];
     uint32_t N = r->sample_count > 4096 ? 4096 : r->sample_count;
     uint64_t next = 0;
@@ -1180,6 +1182,7 @@ void audio_stop_all(void) { audio_reset(); }
 // stream plays the role of the hardware queue. Without a device, buffers are released in real time.
 static void *audout_thread(void *arg) {
     AudioOut *a = arg;
+    waitstats_thread("audio out");
     uint32_t ch = a->channels ? a->channels : 2;
     int target = 0;
     if (a->stream) {
