@@ -20,6 +20,7 @@
 #define VL_HOLD_TICKS 30          // a report steers for as many ticks as it took to come, at most this many
 #define VL_GUARD_TICKS 120        // steps with the period's correction at its limit before the lock lets go (2 s)
 #define VL_RETRY_NS 300000000000ull  // and how long it stays off then (5 min; another refresh rate: at once)
+#define VL_GUARD_DROPS 2          // that many times at one refresh rate: off until the rate changes
 
 // ---- where the deadlines land on the display's refresh grid: the phase of shown - deadline within a refresh, as a
 // circular mean (a deadline just before and one just after a refresh average to "at the refresh", as they should)
@@ -103,7 +104,9 @@ typedef struct {
     uint64_t seq;         // the latest report seen
     unsigned since, run;  // ticks since it came; ticks it still steers for
     unsigned at_limit;    // steps in a row with corr at its limit
-    uint64_t off_until;   // the guard: no lock before this
+    uint64_t off_until;   // the guard: no lock before this (UINT64_MAX: not at this refresh rate again)
+    unsigned guard_drops; // times the guard let go at this refresh rate
+    unsigned held;        // ticks locked since the lock was taken, up to a retry's worth
     uint64_t unsteady_until;  // dropped for an unsteady phase: no lock before this
     uint64_t refresh_ns;  // the refresh rate off_until is for
 } VlLock;
@@ -126,12 +129,14 @@ static inline uint64_t vl_period_ns(const VlLock *l) { return (uint64_t)((double
 // The guard: on a display that shows an image at its deadline whatever the timer does (adaptive sync), the error is
 // constant, the correction runs to its limit and the game would run 1% fast or slow from then on. A lock that works
 // never keeps the correction at its limit (tools/test_vsync_lock.c), so after VL_GUARD_TICKS steps there the lock is
-// dropped and stays off for VL_RETRY_NS, or until the refresh rate changes.
+// dropped and stays off for VL_RETRY_NS, or until the refresh rate changes. Each try runs the timer off its speed for
+// a few seconds, so after VL_GUARD_DROPS of them at one refresh rate the lock stays off until the rate changes (a lock
+// that then held for VL_RETRY_NS counts from none again).
 // The correction is zero whenever the lock isn't held.
 static inline uint64_t vl_tick(VlLock *l, const VlReport *r, uint64_t now_ns, int64_t at_ns, VlEvent *ev) {
     VlWhy why = VL_WHY_NONE;
     *ev = VL_EV_NONE;
-    if (r->seq && r->refresh_ns != l->refresh_ns) l->refresh_ns = r->refresh_ns, l->off_until = l->unsteady_until = 0;
+    if (r->seq && r->refresh_ns != l->refresh_ns) l->refresh_ns = r->refresh_ns, l->off_until = l->unsteady_until = 0, l->guard_drops = 0;
     if (!r->seq || (int64_t)(now_ns - r->shown_ns) > (int64_t)VL_STALE_NS || r->n < VL_MIN_IMAGES) why = VL_WHY_REPORTS;
     else if (!vl_refresh_ok(r->refresh_ns)) why = VL_WHY_REFRESH;
     else if (now_ns < l->off_until) why = VL_WHY_GUARD;
@@ -153,7 +158,8 @@ static inline uint64_t vl_tick(VlLock *l, const VlReport *r, uint64_t now_ns, in
             l->corr += l->err / 4096;
             l->corr = l->corr > lim ? lim : l->corr < -lim ? -lim : l->corr;
             l->at_limit = l->corr >= lim || l->corr <= -lim ? l->at_limit + 1 : 0;
-            if (l->at_limit >= VL_GUARD_TICKS) why = VL_WHY_GUARD, l->off_until = now_ns + VL_RETRY_NS;
+            if (l->at_limit >= VL_GUARD_TICKS)
+                why = VL_WHY_GUARD, l->off_until = ++l->guard_drops >= VL_GUARD_DROPS ? UINT64_MAX : now_ns + VL_RETRY_NS;
             else adj = (int64_t)(l->err / 64), adj = adj > 250000 ? 250000 : adj < -250000 ? -250000 : adj;
         }
     }
@@ -162,10 +168,11 @@ static inline uint64_t vl_tick(VlLock *l, const VlReport *r, uint64_t now_ns, in
             l->locked = false, l->why = why, *ev = VL_EV_UNLOCKED;
             if (why == VL_WHY_UNSTEADY) l->unsteady_until = now_ns + VL_UNSTEADY_NS;
         }
-        l->corr = l->frac = 0, l->at_limit = l->since = l->run = 0;
+        l->corr = l->frac = 0, l->at_limit = l->since = l->run = l->held = 0;
         return VL_PERIOD;
     }
     if (!l->locked) l->locked = true, l->why = VL_WHY_NONE, *ev = VL_EV_LOCKED;
+    if (l->held < VL_RETRY_NS / VL_PERIOD && ++l->held == VL_RETRY_NS / VL_PERIOD) l->guard_drops = 0;
     l->frac += (double)VL_PERIOD + l->corr;
     uint64_t step = (uint64_t)l->frac;
     l->frac -= (double)step;

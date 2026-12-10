@@ -52,7 +52,8 @@ static void lock_log(const VlLock *l, VlEvent ev, const VlReport *r, uint64_t no
     else if (l->why == VL_WHY_UNSTEADY) LOG("[vi] vsync timer unlocked: the deadlines' place on the refresh isn't steady (%.2f)\n", r->steady);
     else if (l->why == VL_WHY_GUARD)
         LOG("[vi] vsync timer unlocked: the deadline stays %+.2f ms from its place whatever the timer does (adaptive "
-            "sync?); tried again in %d min or at another refresh rate\n", l->err / 1e6, (int)(VL_RETRY_NS / 60000000000ull));
+            "sync?); tried again %s\n", l->err / 1e6,
+            l->guard_drops >= VL_GUARD_DROPS ? "at another refresh rate only" : "in 5 min or at another refresh rate");
     else LOG("[vi] vsync timer unlocked: no display reports (a pause, a load, late frames, a covered window)\n");
 }
 
