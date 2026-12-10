@@ -1658,15 +1658,23 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
         {   // (display.c: where the deadline lands on the display's refresh - the vsync timer's lock; the refresh rate is
             // set from the main thread, ui_run)
             uint64_t now = plat_now_ns();
-            // (the vsync lock keeps the deadline 2 ms before a refresh: measured at 120 Hz, 2026-12-09, held images per
-            // 10 s with it 0.5 / 1 / 2 / 3 / 4.2 / 5.5 / 7 ms before: 6-26 / 1-21 / 10-17 / 3-11 / 7-53 / 7-24 / 10-21;
-            // at 60 Hz 2 ms gave none. Close to the refresh is also the shortest wait to the screen)
-            disp_set_lock_at(2000000);
+            // (the vsync lock keeps the deadline 4 ms before a refresh - at most half a refresh, display.c. An image is
+            // shown at the first refresh after its deadline only if the present reaches the compositor a few ms before
+            // it; nearer than that, it makes that refresh or the next from one frame to another.
+            // Measured in play, M3 Max, a window on a 5120x1440 display, 2026-12-10. At 60 Hz in the game's 30 fps
+            // mode (40 ms frames), held images per 10 s with the deadline 2 / 4 / 5 / 8.3 ms before: 30-40 on most runs
+            // (develop too; none on some) / 0-5 / 0-5 / 0-2. At 120 Hz and 60 fps, per 90 s: 2 ms 13-55, 3 ms 38,
+            // 4.2 ms 50-71, 5.5 ms 52 - there most images are shown one refresh after the first past their deadline
+            // at every place, and one that makes the first is what holds the next. peiikai/ReTri measured the same
+            // display at 120 Hz: 2 ms held 3-51 per 10 s from run to run, 4 ms 3-7.
+            // 2 ms (#994) was picked at 120 Hz on 2026-12-09: 0.5 / 1 / 2 / 3 / 4.2 / 5.5 / 7 ms before gave
+            // 6-26 / 1-21 / 10-17 / 3-11 / 7-53 / 7-24 / 10-21 per 10 s.)
+            disp_set_lock_at(4000000);
             // The deadline from the emulated vsync the frame was made in (20 ms after it), not from this call: the
             // call waits in nextDrawable for an image the display frees at a refresh, so "the call + 16.7 ms" sat at a
             // display refresh for good - shown at that refresh or, a fraction of a ms later, at the next one (a 120 Hz
             // display: one image in five for 25 ms and the next for 8.3). From the vsync, its place on the display's
-            // refresh is the timer's, which the vsync lock keeps half a refresh from it (runtime/hle/vi.c). A frame
+            // refresh is the timer's, which the vsync lock keeps 4 ms before a refresh (runtime/hle/vi.c). A frame
             // already past it: 2 ms from now. LARECOMP_DEADLINE_VSYNC=0: the call + 16.7 ms (as before).
             // (This deadline is used on every display, also those the lock leaves alone - 90, 100, 144, 165 Hz -, and
             // there it wasn't measured against the call's: wanted, a log from such a display with LARECOMP_LOG_DISPLAY=1,
