@@ -1655,20 +1655,13 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
         }
         [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { (void)done; __atomic_sub_fetch(&g_presents_inflight, 1, __ATOMIC_RELAXED); }];
         uint64_t dl_ns;
-        {   // (display.c: where the deadline lands on the display's refresh - the vsync timer's lock; the refresh rate
-            // now and then: the window can move to another display)
-            static uint64_t hz_at;
+        {   // (display.c: where the deadline lands on the display's refresh - the vsync timer's lock; the refresh rate is
+            // set from the main thread, ui_run)
             uint64_t now = plat_now_ns();
-            if (now - hz_at > 2000000000ull) {
-                SDL_DisplayID did = SDL_GetDisplayForWindow(window);
-                const SDL_DisplayMode *dm = did ? SDL_GetCurrentDisplayMode(did) : NULL;
-                if (dm && dm->refresh_rate > 1) disp_set_refresh_hz(dm->refresh_rate);
-                // (the vsync lock keeps the deadline 2 ms before a refresh: measured at 120 Hz, 2026-12-09, held images per
-                // 10 s with it 0.5 / 1 / 2 / 3 / 4.2 / 5.5 / 7 ms before: 6-26 / 1-21 / 10-17 / 3-11 / 7-53 / 7-24 / 10-21;
-                // at 60 Hz 2 ms gave none. Close to the refresh is also the shortest wait to the screen)
-                disp_set_lock_at(2000000);
-                hz_at = now;
-            }
+            // (the vsync lock keeps the deadline 2 ms before a refresh: measured at 120 Hz, 2026-12-09, held images per
+            // 10 s with it 0.5 / 1 / 2 / 3 / 4.2 / 5.5 / 7 ms before: 6-26 / 1-21 / 10-17 / 3-11 / 7-53 / 7-24 / 10-21;
+            // at 60 Hz 2 ms gave none. Close to the refresh is also the shortest wait to the screen)
+            disp_set_lock_at(2000000);
             // The deadline from the emulated vsync the frame was made in (20 ms after it), not from this call: the
             // call waits in nextDrawable for an image the display frees at a refresh, so "the call + 16.7 ms" sat at a
             // display refresh for good - shown at that refresh or, a fraction of a ms later, at the next one (a 120 Hz
@@ -1679,7 +1672,12 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
             if (from_vsync < 0) from_vsync = !getenv("LARECOMP_DEADLINE_VSYNC") || atoi(getenv("LARECOMP_DEADLINE_VSYNC"));
             uint64_t vs = from_vsync ? disp_vsync_ns(frame) : 0;
             dl_ns = !deadline ? now : vs ? (vs + 20000000ull > now + 2000000ull ? vs + 20000000ull : now + 2000000ull) : now + 16666667ull;
-            if (!direct_repeat && !rq_present_is_repeat()) disp_present_call(frame, dl_ns);
+            // (the vsync lock is told only deadlines that came from the vsync: one the call already passed is the call's
+            // time, set by nextDrawable waiting for the display, which the timer doesn't move. Fed those, a 60 Hz display
+            // with every present 55-90 ms after its vsync ran the timer 1% fast and the game ahead of the screen; found in
+            // peiikai/ReTri cf08d6d6. LARECOMP_DEADLINE_VSYNC=0's call-based deadline isn't fed either)
+            uint64_t lock_dl = vs && dl_ns == vs + 20000000ull ? dl_ns : 0;
+            if (!direct_repeat && !rq_present_is_repeat()) disp_present_call(frame, lock_dl);
         }
         if (deadline) [cb presentDrawable:drawable atTime:dl_ns / 1e9];
         else [cb presentDrawable:drawable];
@@ -2674,6 +2672,18 @@ int ui_run(void) {
             input_handle_event(&e);
         }
         menu_apply_window_requests(window);
+        {   // the display's refresh rate for the vsync lock (display.c), now and then: the window can move to another
+            // display. Here on the main thread: SDL's display calls read AppKit state, and the mode they return is
+            // freed when a display goes away (the render thread asked before, a crash window on unplugging a monitor)
+            static uint64_t hz_at;
+            uint64_t now = plat_now_ns();
+            if (now - hz_at > 2000000000ull) {
+                SDL_DisplayID did = SDL_GetDisplayForWindow(window);
+                const SDL_DisplayMode *dm = did ? SDL_GetCurrentDisplayMode(did) : NULL;
+                if (dm && dm->refresh_rate > 1) disp_set_refresh_hz(dm->refresh_rate);
+                hz_at = now;
+            }
+        }
         ui_metal_hud_apply();
         input_rumble_poll();
         input_led_poll();
