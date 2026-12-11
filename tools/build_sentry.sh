@@ -39,6 +39,7 @@ awk '/^  AddMemorySnapshot\($/ { held = $0; next }
      { print }' "$F" > "$F.new" && mv "$F.new" "$F"
 [ $((N - $(wc -l < "$F"))) = 4 ] && ! grep -q 'process_parameters\.Environment' "$F" ||
     { echo "build_sentry: crashpad's environment capture not removed as expected" >&2; exit 1; }
+echo "build_sentry: crashpad environment capture removed"
 
 args=(-G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX="$P"
       -DSENTRY_BACKEND=crashpad -DSENTRY_BUILD_SHARED_LIBS=OFF -DSENTRY_BUILD_TESTS=OFF -DSENTRY_BUILD_EXAMPLES=OFF

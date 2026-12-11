@@ -459,12 +459,15 @@ static int cli_options(int argc, char **argv, bool *list, bool *prepare) {
     return -1;
 }
 
-#ifdef main  // (SDL_main.h renamed it: Windows, Android, iOS; SDL calls it with argc and argv only)
+#ifdef main  // (SDL_main.h renamed it - Windows, Android, iOS: SDL calls it with argc / argv only)
 int main(int argc, char **argv) {
-    crashreport_move_env(NULL);
+    crashreport_move_env(argc, argv, NULL, NULL);
+#elif defined(__APPLE__)
+int main(int argc, char **argv, char **envp, char **apple) {
+    crashreport_move_env(argc, argv, envp, apple);  // (the kernel's environment strings: runtime/crashreport.h)
 #else
 int main(int argc, char **argv, char **envp) {
-    crashreport_move_env(envp);
+    crashreport_move_env(argc, argv, envp, NULL);  // (the kernel's environment strings: runtime/crashreport.h)
 #endif
     bool list_settings = false, prepare = false;
     int code = cli_options(argc, argv, &list_settings, &prepare);

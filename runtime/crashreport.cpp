@@ -351,15 +351,39 @@ void crashreport_on_crash(void) {
 }
 
 #ifndef _WIN32
+#ifndef __APPLE__
+#include <sys/auxv.h>
+#endif
 extern char **environ;
 // macOS and Linux start a program with its environment's strings at the top of the main thread's stack, and the
 // minidump holds that stack whole: every variable of the shell the game was started from went into a report, tokens
 // included (seen in a test dump). From here on getenv() reads heap copies, which the minidump doesn't hold, and the
 // strings on the stack are cleared. First in main(), before anything keeps a getenv() pointer.
-// The strings cleared are the ones main()'s envp points to: the kernel's own array on the stack, which putenv / setenv
-// never change, so every string it names is a writable stack string - also those that something before main()
-// (an injected library's constructor) replaced or unset in environ, whose stack strings would otherwise stay behind.
-void crashreport_move_env(char **envp) {
+//
+// Which strings: not just the ones environ names. A library injected before main() (DYLD_INSERT_LIBRARIES,
+// LD_PRELOAD) may have put in its own with putenv / setenv: a read-only literal or libc's heap (clearing a putenv
+// literal faulted, SIGBUS), and the stack string of a variable it replaced is then named by nothing (envp, main()'s
+// own array, is environ until a variable is added: it changes too - seen on macOS). So the whole block: the kernel
+// writes the environment's strings one after another right after the arguments' (argv), and the next strings after
+// them are macOS's apple[] ones / Linux's program path (AT_EXECFN). Cleared only when every string envp still has
+// on the stack lies in that block; otherwise those strings alone.
+static bool main_stack(uintptr_t *lo, uintptr_t *hi) {
+#ifdef __APPLE__
+    *hi = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
+    *lo = *hi - pthread_get_stacksize_np(pthread_self());
+    return *hi > *lo;
+#else
+    pthread_attr_t a;
+    void *addr;
+    size_t size;
+    if (pthread_getattr_np(pthread_self(), &a)) return false;
+    bool ok = !pthread_attr_getstack(&a, &addr, &size);
+    pthread_attr_destroy(&a);
+    *lo = (uintptr_t)addr, *hi = *lo + size;
+    return ok && size;
+#endif
+}
+void crashreport_move_env(int argc, char **argv, char **envp, char **apple) {
     size_t n = 0;
     while (environ[n]) n++;
     char **e = (char **)malloc((n + 1) * sizeof *e);
@@ -368,15 +392,37 @@ void crashreport_move_env(char **envp) {
         if (!(e[i] = strdup(environ[i]))) return;  // (out of memory at startup: left as it was)
     e[n] = NULL;
     environ = e;
-    for (char **p = envp; p && *p; p++) memset(*p, 0, strlen(*p));
+    uintptr_t lo, hi;
+    if (!envp || !main_stack(&lo, &hi)) return;
+    auto on_stack = [&](const char *p) { return (uintptr_t)p >= lo && (uintptr_t)p < hi; };
+    // the block: from the end of the last argument to the next string the kernel wrote after the environment's
+    uintptr_t from = 0, to = 0;
+    if (argc > 0 && argv && on_stack(argv[argc - 1])) from = (uintptr_t)argv[argc - 1] + strlen(argv[argc - 1]) + 1;
+#ifdef __APPLE__
+    for (size_t i = 0; apple && apple[i]; i++)
+        if (on_stack(apple[i]) && (uintptr_t)apple[i] >= from && (!to || (uintptr_t)apple[i] < to)) to = (uintptr_t)apple[i];
+#else
+    (void)apple;
+    to = (uintptr_t)getauxval(AT_EXECFN);
+#endif
+    bool block = from && to > from && to <= hi && to - from < (8u << 20);
+    for (size_t i = 0; envp[i]; i++) {
+        if (!on_stack(envp[i])) continue;
+        uintptr_t s = (uintptr_t)envp[i], end = s + strlen(envp[i]) + 1;
+        if (s < from || end > to) block = false;
+    }
+    if (block) memset((void *)from, 0, to - from);
+    else
+        for (size_t i = 0; envp[i]; i++)
+            if (on_stack(envp[i])) memset(envp[i], 0, strlen(envp[i]));
 }
 #else
-void crashreport_move_env(char **) {}  // (Windows: crashpad leaves the environment block out, tools/build_sentry.sh)
+void crashreport_move_env(int, char **, char **, char **) {}  // (Windows: crashpad leaves the environment block out, tools/build_sentry.sh)
 #endif
 
 #else  // built without crash reports
 
-void crashreport_move_env(char **) {}
+void crashreport_move_env(int, char **, char **, char **) {}
 
 void crashreport_init(void) {}
 void crashreport_shutdown(void) {}
