@@ -264,8 +264,8 @@ static void crash_ports(bool on) {
 #endif
 
 // Yes: crashpad starts now (Linux with the game running: at the next start). No: nothing more is sent; crashpad
-// (already running from a yes earlier this session) stays until the game quits, with no crash handed to it and the
-// consent taken back - stopping it under the handlers chained to it isn't safe - and doesn't start next time.
+// (already running from a yes earlier this session) stays until the game quits, our handlers hand it no crash and the
+// consent is taken back - stopping it under the handlers chained to it isn't safe - and doesn't start next time.
 void crashreport_set(bool on) {
     g_settings.crash_reports = on ? 1 : 0;
     settings_save();
