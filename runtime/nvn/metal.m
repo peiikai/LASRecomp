@@ -1653,7 +1653,10 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
             static int n;
             if (n++ < 20) LOG("[metal] present of frame %llu without an image (texture %p backend %p)\n", (unsigned long long)frame, t, b);
         }
-        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { (void)done; __atomic_sub_fetch(&g_presents_inflight, 1, __ATOMIC_RELAXED); }];
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+            disp_gpu_done(frame, (uint64_t)(done.GPUEndTime * 1e9));
+            __atomic_sub_fetch(&g_presents_inflight, 1, __ATOMIC_RELAXED);
+        }];
         uint64_t dl_ns;
         {   // (display.c: where the deadline lands on the display's refresh - the vsync timer's lock; the refresh rate is
             // set from the main thread, ui_run)
@@ -1685,7 +1688,10 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
             extern bool vi_vsync_locked(void);
             uint64_t vs = disp_vsync_ns(frame);
             bool by_vsync = vs && (from_vsync == 2 || (from_vsync && vi_vsync_locked()));
-            dl_ns = !deadline ? now : by_vsync ? (vs + 20000000ull > now + 2000000ull ? vs + 20000000ull : now + 2000000ull) : now + 16666667ull;
+            static int64_t extra = -1;  // (test) LARECOMP_DEADLINE_EXTRA_MS: the locked deadline this much later
+            if (extra < 0) extra = getenv("LARECOMP_DEADLINE_EXTRA_MS") ? (int64_t)(atof(getenv("LARECOMP_DEADLINE_EXTRA_MS")) * 1e6) : 0;
+            uint64_t vdl = vs + 20000000ull + (uint64_t)extra;
+            dl_ns = !deadline ? now : by_vsync ? (vdl > now + 2000000ull ? vdl : now + 2000000ull) : now + 16666667ull;
             // (never before the present before it: at the tick the lock is taken, a frame with the call's deadline can
             // be followed within a few ms by one with the vsync's, up to 14.7 ms earlier. The later of the two is one
             // a present was given, so this can't climb: after a stall the last one is long past)

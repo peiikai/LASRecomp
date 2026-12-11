@@ -31,14 +31,14 @@ bool vi_vsync_locked(void);                           // (vi.c: locked to the di
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 #define RING 256
 static struct {
-    uint64_t frame, tick, tick_ns, call_ns, deadline;
+    uint64_t frame, tick, tick_ns, call_ns, deadline, present_ns, gpu_ns;
 } ring[RING];  // (written by the game thread before the present, read once it was shown)
 
 void disp_game_present(uint64_t frame) {
     uint64_t tn = __atomic_load_n(&g_vsync_ns, __ATOMIC_ACQUIRE);
     uint64_t tk = __atomic_load_n(&g_vsync_count, __ATOMIC_ACQUIRE);
     int i = (int)(frame % RING);
-    ring[i].tick = tk, ring[i].tick_ns = tn, ring[i].call_ns = plat_now_ns(), ring[i].deadline = 0;
+    ring[i].tick = tk, ring[i].tick_ns = tn, ring[i].call_ns = plat_now_ns(), ring[i].deadline = ring[i].present_ns = ring[i].gpu_ns = 0;
     __atomic_store_n(&ring[i].frame, frame + 1, __ATOMIC_RELEASE);  // (+1: 0 is "nothing")
 }
 
@@ -46,9 +46,13 @@ uint64_t disp_vsync_ns(uint64_t frame) {
     int i = (int)(frame % RING);
     return __atomic_load_n(&ring[i].frame, __ATOMIC_ACQUIRE) == frame + 1 ? ring[i].tick_ns : 0;
 }
+void disp_gpu_done(uint64_t frame, uint64_t gpu_end_ns) {
+    int i = (int)(frame % RING);
+    if (__atomic_load_n(&ring[i].frame, __ATOMIC_ACQUIRE) == frame + 1) ring[i].gpu_ns = gpu_end_ns;
+}
 void disp_present_call(uint64_t frame, uint64_t deadline_ns) {
     int i = (int)(frame % RING);
-    if (__atomic_load_n(&ring[i].frame, __ATOMIC_ACQUIRE) == frame + 1) ring[i].deadline = deadline_ns;
+    if (__atomic_load_n(&ring[i].frame, __ATOMIC_ACQUIRE) == frame + 1) ring[i].deadline = deadline_ns, ring[i].present_ns = plat_now_ns();
 }
 
 // Where the presents' deadlines land on the display's refresh grid, for the vsync lock (vsync_lock.h, runtime/hle/vi.c).
@@ -155,14 +159,23 @@ void disp_shown(uint64_t frame, uint64_t shown_ns) {
             uint64_t dt = shown_ns - last_shown, gap = tick - last_tick;  // (the game's spacing, in emulated vsyncs)
             if (dt < 200000000ull && gap >= 1 && gap < 12) {  // (not across a pause or a load)
                 if (st.niv < NS) st.iv[st.niv++] = (float)(dt / 1e6);
-                uint64_t n = (dt + p / 2) / p;  // (refreshes at the game's rate, rounded: 25 ms on a 120 Hz panel is 2)
+                // (refreshes at the game's rate, rounded, halves up: 25 ms on a 120 Hz panel is 2 and 8.3 ms is 1, so
+                // an image a refresh late and the short one after it count as one held. p / 8 keeps the halves from
+                // the coin toss they were: a locked timer's period is the display's own to the ns, 25 ms is 1.5 of it
+                // exactly, and half of them counted as held and half of the 8.3 ms ones as early - unlocked, the
+                // period is a hair shorter, all the 25 ms ones were held and no 8.3 ms one early)
+                uint64_t n = (dt + p / 2 + p / 8) / p;
                 if (gap >= 2) st.late++;
                 if (n > gap) st.held += n - gap, tot_held += n - gap;
                 else if (n < gap) st.early++;
                 if (log_shown)
-                    LOG("[shown] frame %llu at %.3f gap %.2f ms, game %llu vsync%s, vsync to screen %.2f ms%s\n",
+                    // (and when the game and the backend made their present calls and the GPU finished the image,
+                    // from the frame's vsync: an image that isn't ready a few ms before a refresh is shown at the next)
+                    LOG("[shown] frame %llu at %.3f gap %.2f ms, game %llu vsync%s, vsync to screen %.2f ms%s (calls +%.2f +%.2f ms, gpu +%.2f)\n",
                         (unsigned long long)frame, shown_ns / 1e6, dt / 1e6, (unsigned long long)gap, gap == 1 ? "" : "s",
-                        shown_ns > tick_ns ? (shown_ns - tick_ns) / 1e6 : -1.0, n > gap ? " HELD" : n < gap ? " early" : "");
+                        shown_ns > tick_ns ? (shown_ns - tick_ns) / 1e6 : -1.0, n > gap ? " HELD" : n < gap ? " early" : "",
+                        ((double)ring[i].call_ns - (double)tick_ns) / 1e6, ring[i].present_ns ? ((double)ring[i].present_ns - (double)tick_ns) / 1e6 : -1.0,
+                        ring[i].gpu_ns ? ((double)ring[i].gpu_ns - (double)tick_ns) / 1e6 : -1.0);
             }
         }
         if (known && tick_ns && shown_ns > tick_ns && shown_ns - tick_ns < 200000000ull) {

@@ -13,6 +13,8 @@ uint64_t disp_vsync_ns(uint64_t frame);
 // with and however late the call is (0: the vsync isn't known). The vsync lock steers on where the image is shown
 // against it (the Vulkan backend doesn't call this)
 void disp_present_call(uint64_t frame, uint64_t vsync_deadline_ns);
+// (any thread, Metal) when the GPU finished frame's image (for LARECOMP_LOG_SHOWN's lines)
+void disp_gpu_done(uint64_t frame, uint64_t gpu_end_ns);
 // (the main thread, now and then) the refresh rate of the display the window is on (SDL). Taken at once the first
 // time, after that when two calls in a row gave the new rate
 void disp_set_refresh_hz(double hz);
