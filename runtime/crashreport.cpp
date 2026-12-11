@@ -64,6 +64,8 @@ extern "C" const char *rt_data_root(void);      // runtime/paths.h
 extern "C" const char *plat_log_path(void);     // runtime/platform/<os>.c: lasrecomp.log ("" when none)
 extern "C" void rt_fatal_trace(void);
 
+static const char *g_env_scrub = "not run";  // crashreport_move_env's path, for the log (crashreport_init)
+static size_t g_env_cleared;                 // (strings, or the block's bytes)
 static bool g_ready;                  // built in, a DSN and crashpad_handler: the question and the Settings row show
 static bool g_on;                     // sentry_init succeeded: only once the player said yes (user 2026-12-06 - with no
                                       // or no answer crashpad never runs, so no crash dump is ever written)
@@ -192,6 +194,9 @@ static bool start(void) {
 
 void crashreport_init(void) {
     if (g_ready) return;
+#ifndef _WIN32
+    fprintf(stderr, "[crashreport] environment off the stack: %s (%zu)\n", g_env_scrub, g_env_cleared);
+#endif
     const char *en = getenv("LARECOMP_SENTRY_ENABLED");
     if (en && *en && !truthy(en)) { fprintf(stderr, "[crashreport] off (LARECOMP_SENTRY_ENABLED)\n"); return; }
     const char *dsn = getenv("LARECOMP_SENTRY_DSN");
@@ -392,9 +397,10 @@ void crashreport_move_env(int argc, char **argv, char **envp, char **apple) {
         if (!(e[i] = strdup(environ[i]))) return;  // (out of memory at startup: left as it was)
     e[n] = NULL;
     environ = e;
-    uintptr_t lo, hi;
-    if (!envp || !main_stack(&lo, &hi)) return;
-    auto on_stack = [&](const char *p) { return (uintptr_t)p >= lo && (uintptr_t)p < hi; };
+    if (!envp) { g_env_scrub = "nothing (no envp)"; return; }
+    uintptr_t lo = 0, hi = 0;
+    bool bounds = main_stack(&lo, &hi);
+    auto on_stack = [&](const char *p) { return bounds && (uintptr_t)p >= lo && (uintptr_t)p < hi; };
     // the block: from the end of the last argument to the next string the kernel wrote after the environment's
     uintptr_t from = 0, to = 0;
     if (argc > 0 && argv && on_stack(argv[argc - 1])) from = (uintptr_t)argv[argc - 1] + strlen(argv[argc - 1]) + 1;
@@ -406,15 +412,29 @@ void crashreport_move_env(int argc, char **argv, char **envp, char **apple) {
     to = (uintptr_t)getauxval(AT_EXECFN);
 #endif
     bool block = from && to > from && to <= hi && to - from < (8u << 20);
+    size_t named = 0;
     for (size_t i = 0; envp[i]; i++) {
         if (!on_stack(envp[i])) continue;
+        named++;
         uintptr_t s = (uintptr_t)envp[i], end = s + strlen(envp[i]) + 1;
         if (s < from || end > to) block = false;
     }
-    if (block) memset((void *)from, 0, to - from);
-    else
+    if (block) {
+        memset((void *)from, 0, to - from);
+        g_env_scrub = "block", g_env_cleared = to - from;
+    } else if (named) {
         for (size_t i = 0; envp[i]; i++)
             if (on_stack(envp[i])) memset(envp[i], 0, strlen(envp[i]));
+        g_env_scrub = "strings", g_env_cleared = named;
+    } else {
+        // no stack bounds (glibc reads them from /proc/self/maps) or none of envp's strings inside them (a split
+        // stack mapping, musl): the strings envp names above this function's frame - the stack grows down, and
+        // libraries and the heap lie below it on Linux
+        uintptr_t frame = (uintptr_t)__builtin_frame_address(0);
+        for (size_t i = 0; envp[i]; i++)
+            if ((uintptr_t)envp[i] > frame) memset(envp[i], 0, strlen(envp[i])), g_env_cleared++;
+        g_env_scrub = g_env_cleared ? "strings above the frame" : "nothing";
+    }
 }
 #else
 void crashreport_move_env(int, char **, char **, char **) {}  // (Windows: crashpad leaves the environment block out, tools/build_sentry.sh)

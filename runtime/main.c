@@ -459,7 +459,7 @@ static int cli_options(int argc, char **argv, bool *list, bool *prepare) {
     return -1;
 }
 
-#ifdef main  // (SDL_main.h renamed it - Windows, Android, iOS: SDL calls it with argc / argv only)
+#ifdef main  // (SDL_main.h renamed it - Android, iOS: SDL calls it with argc / argv only)
 int main(int argc, char **argv) {
     crashreport_move_env(argc, argv, NULL, NULL);
 #elif defined(__APPLE__)
