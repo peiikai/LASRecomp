@@ -15,6 +15,11 @@ void crashreport_shutdown(void);
 // Built in (a DSN, crashpad_handler beside the program): the consent window and the Settings row are shown only then.
 // sentry-native / crashpad themselves start only with the player's yes - at startup, or the moment they pick it.
 bool crashreport_available(void);
+// crashpad runs and the player's yes stands: the crash handlers (runtime/platform/*) hand the crash on to it only
+// then. Otherwise they end the process as they always did, abort().
+bool crashreport_active(void);
+// A guest thread starts (runtime/dispatch.c crash_handler_install)
+void crashreport_game_started(void);
 // The one-time question: available, the player hasn't answered (crash_reports = -1), and not a test run
 // (LARECOMP_NO_LAUNCHER, LARECOMP_INPUT), which must never wait on a window. RecompLauncher starts are asked too; its
 // headless --prepare never starts crash reports at all.

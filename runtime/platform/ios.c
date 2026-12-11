@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "../paths.h"
+#include "../crashreport.h"
 #include "../platform.h"
 #include "darwin_common.h"
 #include "ios_internal.h"

@@ -364,4 +364,7 @@ void rt_fault_report(const char *what, uint64_t fa, uint64_t pc, uint64_t lr) {
     abort();
 }
 
-void crash_handler_install(void) { plat_crash_handler_install(); }
+void crash_handler_install(void) {
+    crashreport_game_started();
+    plat_crash_handler_install();
+}

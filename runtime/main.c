@@ -562,8 +562,7 @@ int main(int argc, char **argv) {
     settings_load();
     crashreport_init();
     if (crashreport_available()) {  // (ours from here on too, not only once the game boots: start screen crashes get
-        extern void crash_handler_install(void);  //  the log's crash text and the report's log copy)
-        crash_handler_install();
+        plat_crash_handler_install();  //  the log's crash text and the report's log copy)
     }
     // --play (no start screen): its shader preparation all the same, before the boot. Still running after a moment (the
     // first start, cold shader caches): the start screen with its bar, then the game. (Test runs: as before.)

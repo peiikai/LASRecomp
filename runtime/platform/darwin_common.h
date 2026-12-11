@@ -155,6 +155,7 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx) {
     if (rt_fault_watch(fa, pc)) return;
     char what[32];
     snprintf(what, sizeof what, "signal %d", sig);
+    if (!crashreport_active()) rt_fault_report(what, fa, pc, lr);
     rt_fault_describe(what, fa, pc, lr);
     // Then die of the same signal: back to the faulting instruction with the default action, so the process ends
     // with the crash's own state (crashpad, when crash reports are on, takes it from there: EXC_CRASH). A signal

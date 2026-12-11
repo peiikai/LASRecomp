@@ -34,6 +34,7 @@
 #include <unistd.h>
 
 #include "../paths.h"
+#include "../crashreport.h"
 #include "../platform.h"
 #include "posix_log.h"
 
@@ -688,6 +689,7 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx) {
     if (rt_fault_watch(fa, pc)) return;
     char what[32];
     snprintf(what, sizeof what, "signal %d", sig);
+    if (!crashreport_active()) rt_fault_report(what, fa, pc, lr);
     rt_fault_describe(what, fa, pc, lr);
     // Then the handler that was installed before ours - crashpad's, when crash reports are on (it writes the report
     // and ends the process) - with the fault's own state. Otherwise (or if it returns): die of the same signal, back
@@ -705,6 +707,7 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx) {
 // A fatal error (rt_fatal_trace) about to abort(): the SIGABRT handler from before ours back (crashpad's, when crash
 // reports are on), so the abort reaches it
 void plat_fatal_handoff(void) {
+    if (!crashreport_active()) return;
     for (int i = 0; i < N_CRASH_SIGS; i++)
         if (g_crash_sigs[i] == SIGABRT) {
             struct sigaction *o = &g_prev_action[i];

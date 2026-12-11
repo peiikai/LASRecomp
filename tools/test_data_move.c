@@ -32,7 +32,7 @@ void rt_fault_describe(const char *what, uint64_t a, uint64_t pc, uint64_t lr) {
     fprintf(stderr, "fault: %s\n", what);
     abort();
 }
-bool crashreport_available(void) { return false; }  // (runtime/crashreport.h: windows.c asks it)
+bool crashreport_active(void) { return false; }  // (runtime/crashreport.h: windows.c asks it)
 const char *rt_host_fn_name(uint64_t pc, uint64_t *offset) { (void)pc, (void)offset; return NULL; }
 
 static int g_stall = -1, g_cancel = -1;
