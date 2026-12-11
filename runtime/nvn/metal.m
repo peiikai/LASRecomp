@@ -27,7 +27,6 @@
 #include "../game_addresses.h"
 #include "../rando.h"
 #include "renderer.h"
-#include "display.h"
 #include "pace.h"
 #include "texpatch.h"
 #include "recolour.h"
@@ -1573,12 +1572,7 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
         if (!direct_repeat && !rq_present_is_repeat()) {
             static int lat = -1;
             if (lat < 0) lat = getenv("LARECOMP_LOG_LATENCY") != NULL;
-            // (display.c: shown, dropped or held. presentedTime is CACurrentMediaTime's clock, plat_now_ns's)
-            [drawable addPresentedHandler:^(id<MTLDrawable> d) {
-                double pt = d.presentedTime;
-                disp_shown(frame, pt > 0 ? (uint64_t)(pt * 1e9) : 0);
-                if (lat) interp_latency_shown(frame, pt, false);
-            }];
+            if (lat) [drawable addPresentedHandler:^(id<MTLDrawable> d) { interp_latency_shown(frame, d.presentedTime, false); }];
         }
 #endif
         // The GPU clock and the game's 30 fps mode (macOS). The system runs the GPU at the lowest clock that meets the
@@ -1654,43 +1648,7 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
             if (n++ < 20) LOG("[metal] present of frame %llu without an image (texture %p backend %p)\n", (unsigned long long)frame, t, b);
         }
         [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { (void)done; __atomic_sub_fetch(&g_presents_inflight, 1, __ATOMIC_RELAXED); }];
-        uint64_t dl_ns;
-        {   // (display.c: where the deadline lands on the display's refresh - the vsync timer's lock; the refresh rate is
-            // set from the main thread, ui_run)
-            uint64_t now = plat_now_ns();
-            // (the vsync lock keeps the deadline 4 ms before a refresh - at most half a refresh, display.c. An image is
-            // shown at the first refresh after its deadline only if the present reaches the compositor a few ms before
-            // it; nearer than that, it makes that refresh or the next from one frame to another.
-            // Measured in play, M3 Max, a window on a 5120x1440 display, 2026-12-10. At 60 Hz in the game's 30 fps
-            // mode (40 ms frames), held images per 10 s with the deadline 2 / 4 / 5 / 8.3 ms before: 30-40 on most runs
-            // (develop too; none on some) / 0-5 / 0-5 / 0-2. At 120 Hz and 60 fps, per 90 s: 2 ms 13-55, 3 ms 38,
-            // 4.2 ms 50-71, 5.5 ms 52 - there most images are shown one refresh after the first past their deadline
-            // at every place, and one that makes the first is what holds the next. peiikai/ReTri measured the same
-            // display at 120 Hz: 2 ms held 3-51 per 10 s from run to run, 4 ms 3-7.
-            // 2 ms (#994) was picked at 120 Hz on 2026-12-09: 0.5 / 1 / 2 / 3 / 4.2 / 5.5 / 7 ms before gave
-            // 6-26 / 1-21 / 10-17 / 3-11 / 7-53 / 7-24 / 10-21 per 10 s.)
-            disp_set_lock_at(4000000);
-            // The deadline from the emulated vsync the frame was made in (20 ms after it), not from this call: the
-            // call waits in nextDrawable for an image the display frees at a refresh, so "the call + 16.7 ms" sat at a
-            // display refresh for good - shown at that refresh or, a fraction of a ms later, at the next one (a 120 Hz
-            // display: one image in five for 25 ms and the next for 8.3). From the vsync, its place on the display's
-            // refresh is the timer's, which the vsync lock keeps 4 ms before a refresh (runtime/hle/vi.c). A frame
-            // already past it: 2 ms from now. LARECOMP_DEADLINE_VSYNC=0: the call + 16.7 ms (as before).
-            // (This deadline is used on every display, also those the lock leaves alone - 90, 100, 144, 165 Hz -, and
-            // there it wasn't measured against the call's: wanted, a log from such a display with LARECOMP_LOG_DISPLAY=1,
-            // once as it is and once with LARECOMP_DEADLINE_VSYNC=0.)
-            static int from_vsync = -1;
-            if (from_vsync < 0) from_vsync = !getenv("LARECOMP_DEADLINE_VSYNC") || atoi(getenv("LARECOMP_DEADLINE_VSYNC"));
-            uint64_t vs = from_vsync ? disp_vsync_ns(frame) : 0;
-            dl_ns = !deadline ? now : vs ? (vs + 20000000ull > now + 2000000ull ? vs + 20000000ull : now + 2000000ull) : now + 16666667ull;
-            // (the vsync lock is told only deadlines that came from the vsync: one the call already passed is the call's
-            // time, set by nextDrawable waiting for the display, which the timer doesn't move. Fed those, a 60 Hz display
-            // with every present 55-90 ms after its vsync ran the timer 1% fast and the game ahead of the screen; found in
-            // peiikai/ReTri cf08d6d6. LARECOMP_DEADLINE_VSYNC=0's call-based deadline isn't fed either)
-            uint64_t lock_dl = vs && dl_ns == vs + 20000000ull ? dl_ns : 0;
-            if (!direct_repeat && !rq_present_is_repeat()) disp_present_call(frame, lock_dl);
-        }
-        if (deadline) [cb presentDrawable:drawable atTime:dl_ns / 1e9];
+        if (deadline) [cb presentDrawable:drawable atTime:CACurrentMediaTime() + 1.0 / 60.0];
         else [cb presentDrawable:drawable];
         [cb commit];
         if (shot_tex) {
@@ -2506,7 +2464,6 @@ void backend_present(NvnTexture *t) {
     uint64_t frame = total_frames, t0 = plat_now_ns();
     extern volatile uint64_t g_vsync_ns;  // (runtime/hle/vi.c: the emulated vsync this frame was made in - frame interpolation)
     interp_stamp(frame, g_vsync_ns ? g_vsync_ns : t0, t0);
-    disp_game_present(frame);
     if (rq_on()) rq_present(t, frame, true);
     else backend_present_now(t, frame);
     uint64_t t1 = plat_now_ns();
@@ -2683,18 +2640,6 @@ int ui_run(void) {
             input_handle_event(&e);
         }
         menu_apply_window_requests(window);
-        {   // the display's refresh rate for the vsync lock (display.c), now and then: the window can move to another
-            // display. Here on the main thread: SDL's display calls read AppKit state, and the mode they return is
-            // freed when a display goes away (the render thread asked before, a crash window on unplugging a monitor)
-            static uint64_t hz_at;
-            uint64_t now = plat_now_ns();
-            if (now - hz_at > 1000000000ull) {
-                SDL_DisplayID did = SDL_GetDisplayForWindow(window);
-                const SDL_DisplayMode *dm = did ? SDL_GetCurrentDisplayMode(did) : NULL;
-                if (dm && dm->refresh_rate > 1) disp_set_refresh_hz(dm->refresh_rate);
-                hz_at = now;
-            }
-        }
         ui_metal_hud_apply();
         input_rumble_poll();
         input_led_poll();

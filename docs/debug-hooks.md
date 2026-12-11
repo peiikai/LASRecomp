@@ -327,7 +327,6 @@ These work on both Metal and Vulkan unless noted.
 | `LARECOMP_SHADER_SALT` | text | Tag shader sources so Metal's disk cache misses, to measure cold compiles. |
 | `LARECOMP_DISPLAY_SYNC` | 0 | Turn the layer's display sync off. |
 | `LARECOMP_PRESENT_DEADLINE` | 0 | Present without the one-frame deadline. |
-| `LARECOMP_DEADLINE_VSYNC` | 0 | Take the present deadline from the present call (+16.7 ms) instead of the game's vsync (+20 ms). |
 | `LARECOMP_MTL_COUNTER` | `cpu` | Give the game's GPU timing counters the host clock only. |
 | `LARECOMP_SYNC_SUBMIT` | 1 | Wait for the GPU after each command list submit (old behaviour). |
 | `LARECOMP_ASYNC_SHOTS` | `from,every,count` | Save game frames without stalling, to `build/aframes/`. |
@@ -381,12 +380,6 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | Variable | Values | What it does |
 |---|---|---|
 | `LARECOMP_PACE` | 0 | Turn the frame pacer off (it holds the game's 30 fps mode when frames don't fit 60). |
-| `LARECOMP_VSYNC_LOCK` | 0 | Metal: don't lock the game's 60 Hz timer to the display. |
-| `LARECOMP_VSYNC_LOCK_AT` | ms | Where the lock puts each present's deadline: this long before the refresh that shows it. |
-| `LARECOMP_VSYNC_LOCK_FAKE_ADAPTIVE` | 1 | Test the lock's guard: the lock is told every image was shown 0.3 ms after its deadline, as on an adaptive-sync display. |
-| `LARECOMP_LOG_DISPLAY` | 0 / 1 | Every 10 s: images shown, dropped and held on screen, their spacing, and the lock's phase (Vulkan: turns on present wait). |
-| `LARECOMP_LOG_SHOWN` | 0 / 1 | One line per image shown: when, the gap to the one before, and the vsync's time to screen. |
-| `LARECOMP_VK_PRESENT_WAIT` | 1 | Vulkan: time presents with present wait (shown / held counts; also on with `LARECOMP_LOG_DISPLAY=1`). |
 | `LARECOMP_SIM_SLOW_FRAME_MS` | ms | Sleep this long every frame after frame 2600, to simulate a slow machine. |
 | `LARECOMP_SLOW_FRAME_UNTIL` | frame | With `LARECOMP_SIM_SLOW_FRAME_MS`: stop at that frame (recovery tests). |
 | `LARECOMP_SPIKE_MS` | ms | Stall the presenting thread this long every N frames. |
