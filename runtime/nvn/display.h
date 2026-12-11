@@ -15,7 +15,6 @@ void disp_present_call(uint64_t frame, uint64_t deadline_ns);
 // (the main thread, now and then) the refresh rate of the display the window is on (SDL). Taken at once the first
 // time, after that when two calls in a row gave the new rate
 void disp_set_refresh_hz(double hz);
-uint64_t disp_refresh_ns(void);  // (any thread) the display's refresh period, as disp_set_refresh_hz had it
 // (backends) where the vsync lock puts the deadline: this long before the refresh that shows it (default half a refresh)
 void disp_set_lock_at(int64_t ns);
 int64_t disp_lock_at(void);

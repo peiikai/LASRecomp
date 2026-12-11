@@ -56,7 +56,6 @@ void disp_present_call(uint64_t frame, uint64_t deadline_ns) {
 
 // Where the presents' deadlines land on the display's refresh grid, for the vsync lock (vsync_lock.h, runtime/hle/vi.c).
 static _Atomic uint64_t refresh_ns = VL_PERIOD;
-uint64_t disp_refresh_ns(void) { return atomic_load(&refresh_ns); }
 void disp_set_refresh_hz(double hz) {
     // (the first rate at once; another one when two calls in a row gave it: a rate seen once, while the mode changes
     // or the window crosses displays, would start the lock over twice)

@@ -92,26 +92,35 @@ int main(void) {
         pw_begin(&c, 1000 * MS);
         CHECK(pw_waited(&c, 1000 * MS + 80 * US, 1000 * MS + 90 * US, true), "immediate image untimed");
     }
-    {   // a wake-up a whole refresh late, 60 Hz: image 1 completed at its refresh, the thread woke 18 ms into the wait,
-        // after the next refresh, when image 2 was complete too. Image 1 untimed - as a timed one, the pair would
-        // count it as dropped though it was shown
-        PwClock c = {.stall = pw_stall_ns(16666667)};
-        pw_begin(&c, 1100 * MS);
-        CHECK(!pw_waited(&c, 1100 * MS + 50 * US, 1118 * MS, true), "60 Hz: image seen a refresh late was timed");
-        // ... 120 Hz: 9 ms is a refresh late there, 7 ms is not
-        PwClock d = {.stall = pw_stall_ns(8333333)};
-        pw_begin(&d, 1200 * MS);
-        CHECK(!pw_waited(&d, 1200 * MS, 1209 * MS, true), "120 Hz: image seen a refresh late was timed");
-        pw_begin(&d, 1220 * MS);
-        CHECK(pw_waited(&d, 1220 * MS, 1227 * MS, true), "120 Hz: image 7 ms into a wait untimed");
-        // ... a real late image (a slow frame on the GPU): the waits time out one by one, the last one is short - timed
-        PwClock e = {.stall = pw_stall_ns(16666667)};
-        pw_begin(&e, 1300 * MS);
-        uint64_t t = 1300 * MS;
-        for (int i = 0; i < 12; i++, t += 5100 * US) CHECK(!pw_waited(&e, t, t + 5 * MS + 80 * US, false), "timeout");
-        CHECK(pw_waited(&e, t, t + 2 * MS, true), "image 63 ms late on the GPU untimed");
-        // the limits: never under the timeout plus a little (240 Hz), never over PW_STALL_NS (30 Hz)
-        CHECK(pw_stall_ns(4166667) == PW_STALL_MIN_NS && pw_stall_ns(33333333) == PW_STALL_NS, "stall limits");
+    {   // FIFO at 60 Hz on NVIDIA / Windows, the queue full (measured 2026-12-10): the driver keeps each call until the
+        // image is shown, about one refresh, whatever the 5 ms timeout - 15.9 to 17.4 ms here. Nothing is wrong and
+        // every image is timed (a limit of one refresh made a quarter of them untimed)
+        PwClock c = {0};
+        uint64_t t = 1100 * MS;
+        for (int i = 0; i < 600; i++) {
+            uint64_t dur = 15900 * US + (uint64_t)((i * 7919) % 1500) * US;
+            pw_begin(&c, t);
+            CHECK(pw_waited(&c, t + 50 * US, t + 50 * US + dur, true), "FIFO frame %d (wait %llu us) untimed", i,
+                  (unsigned long long)(dur / US));
+            t += 16667 * US;
+        }
+        // ... the same at 30 fps in FIFO: 23 ms waits are timed too
+        pw_begin(&c, t);
+        CHECK(pw_waited(&c, t, t + 23 * MS, true), "23 ms wait untimed");
+    }
+    {   // the limit itself: a wait of PW_STALL_NS is timed, one longer is not
+        PwClock c = {0};
+        pw_begin(&c, 2000 * MS);
+        CHECK(pw_waited(&c, 2000 * MS, 2000 * MS + PW_STALL_NS, true), "a wait of the limit untimed");
+        pw_begin(&c, 2100 * MS);
+        CHECK(!pw_waited(&c, 2100 * MS, 2100 * MS + PW_STALL_NS + 1, true), "a wait past the limit was timed");
+        pw_begin(&c, 2150 * MS);  // (in ms: over any refresh the game runs at, under a stall worth the name)
+        CHECK(!pw_waited(&c, 2150 * MS, 2180 * MS, true), "a 30 ms wait was timed");
+        // ... and a real late image (a slow frame on the GPU): timeouts one by one, the last wait short - timed
+        pw_begin(&c, 2200 * MS);
+        uint64_t t = 2200 * MS;
+        for (int i = 0; i < 12; i++, t += 5100 * US) CHECK(!pw_waited(&c, t, t + 5 * MS + 80 * US, false), "timeout");
+        CHECK(pw_waited(&c, t, t + 2 * MS, true), "image 63 ms late on the GPU untimed");
     }
     {   // display.c's spacing (display.h disp_gap). Nothing in between (Metal, and Vulkan's usual case): as it always was
         const uint64_t P = 16666667;

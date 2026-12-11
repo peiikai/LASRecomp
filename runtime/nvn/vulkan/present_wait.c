@@ -71,7 +71,7 @@ static void *pw_thread(void *arg) {
         uint64_t t = 0;
         int what = DISP_PW_LOST;
         if (atomic_load(&ids[i].ok)) {  // (else its present failed)
-            if (!began) began = plat_now_ns(), clk.stall = pw_stall_ns(disp_refresh_ns()), pw_begin(&clk, ids[i].ready_ns);
+            if (!began) began = plat_now_ns(), pw_begin(&clk, ids[i].ready_ns);
             // (on the timeout path the thread is back at wait_mx within microseconds: without this the render thread
             // could wait for it through many waits)
             while (atomic_load(&retiring)) plat_sleep_until_ns(plat_now_ns() + 200000);
