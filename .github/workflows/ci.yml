@@ -154,10 +154,6 @@ jobs:
         run: |
           clang -std=gnu11 -O1 tools/test_led.c -lm -o build/test-led
           build/test-led
-      - name: Vsync lock against model displays
-        run: |
-          clang -std=gnu11 -O1 tools/test_vsync_lock.c -lm -o build/test-vsync-lock
-          build/test-vsync-lock
       - name: Hookshot 8-way aim
         run: |
           clang -std=gnu11 -O1 tools/test_hookshot_snap.c -lm -o build/test-hookshot-snap
@@ -316,10 +312,6 @@ jobs:
         run: |
           clang -std=gnu11 -O1 tools/test_led.c -lm -o build/test-led
           build/test-led
-      - name: Vsync lock against model displays
-        run: |
-          clang -std=gnu11 -O1 tools/test_vsync_lock.c -lm -o build/test-vsync-lock
-          build/test-vsync-lock
       - name: Hookshot 8-way aim
         run: |
           clang -std=gnu11 -O1 tools/test_hookshot_snap.c -lm -o build/test-hookshot-snap
@@ -433,10 +425,6 @@ jobs:
         run: |
           clang -std=gnu11 -O1 tools/test_led.c -lm -o build/test-led
           build/test-led
-      - name: Vsync lock against model displays
-        run: |
-          clang -std=gnu11 -O1 tools/test_vsync_lock.c -lm -o build/test-vsync-lock
-          build/test-vsync-lock
       - name: Hookshot 8-way aim
         run: |
           clang -std=gnu11 -O1 tools/test_hookshot_snap.c -lm -o build/test-hookshot-snap

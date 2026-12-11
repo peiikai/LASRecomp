@@ -607,15 +607,11 @@ void rec_QueueSubmit2(const VkSubmitInfo2 *si, uint64_t seq) {
     ENQ_END();
 }
 
-typedef struct { VkSemaphore wait; VkSwapchainKHR swapchain; uint32_t image; uint64_t id; } PresentArgs;
+typedef struct { VkSemaphore wait; VkSwapchainKHR swapchain; uint32_t image; } PresentArgs;
 static void present_run(const void *p) {
     const PresentArgs *a = p;
     VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &a->wait,
                            .swapchainCount = 1, .pSwapchains = &a->swapchain, .pImageIndices = &a->image};
-#ifdef VK_KHR_present_id
-    VkPresentIdKHR pid = {.sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR, .swapchainCount = 1, .pPresentIds = &a->id};
-    if (a->id) pi.pNext = &pid;  // (present_wait.c: when it reached the screen)
-#endif
     uint64_t t0 = NOW();
     rq_watch("vkQueuePresentKHR", a->image);
     VkResult r = vkQueuePresentKHR(g_vk.queue, &pi);
@@ -639,7 +635,6 @@ static void present_run(const void *p) {
         if (n++ < 10) LOG("[vk] present failed: %d\n", r);
         if (r == VK_ERROR_DEVICE_LOST) { vk_device_fault_report(); FATAL("vkQueuePresentKHR: device lost\n"); }
     }
-    vk_pw_presented(a->id, t0, r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR);
     atomic_fetch_add_explicit(&presents_done, 1, memory_order_release);
     if (on > 0) {
         pthread_mutex_lock(&mu);
@@ -647,8 +642,8 @@ static void present_run(const void *p) {
         pthread_mutex_unlock(&mu);
     }
 }
-void rec_QueuePresentKHR(VkSemaphore wait, VkSwapchainKHR swapchain, uint32_t image, uint64_t present_id) {
-    PresentArgs a = {wait, swapchain, image, present_id};
+void rec_QueuePresentKHR(VkSemaphore wait, VkSwapchainKHR swapchain, uint32_t image) {
+    PresentArgs a = {wait, swapchain, image};
     presents_queued++;
     if (on <= 0) {  // (the wait is this thread's: idle for the pacer, as before)
         uint64_t t0 = NOW();

@@ -1,11 +1,9 @@
 // nn::vi (display/layer) and nv:: (graphics driver init), implemented on the host.
-#include <pthread.h>
 #include <stdlib.h>
 #include <time.h>
 
 #include "../hle.h"
 #include "../kernel.h"
-#include "../nvn/display.h"
 #include "../settings.h"
 
 static uint32_t vsync_r, vsync_w;
@@ -16,67 +14,14 @@ volatile uint64_t g_vsync_ns;     // plat_now_ns() of the latest (stored after t
                                   // also frame interpolation's game timeline)
 uint64_t g_native_window;
 
-static volatile uint64_t timer_period = VL_PERIOD;  // the timer's period now (ns)
-static volatile bool timer_locked;
-uint64_t vi_vsync_period_ns(void) { return timer_period; }
-bool vi_vsync_locked(void) { return timer_locked; }
-
-// Locked to the display (LARECOMP_VSYNC_LOCK=0: off): the timer's ticks are moved until the presents' deadlines
-// (metal.m: this vsync + 20 ms) sit where the backend wants them on the display's refresh, and its period follows the
-// display's. Unlocked, its phase against the display is wherever it started and creeps, and while a deadline sits
-// right at a refresh, images alternate between two refreshes: a 120 Hz display showed 100-130 of every 600 images for
-// 25 ms and the next for 8.3 (M3 Max, 2026-12-09).
-// The loop, the displays it is for and when it lets go: runtime/nvn/vsync_lock.h (shared with peiikai/ReTri, whose
-// module it is; tools/test_vsync_lock.c runs it against model displays).
-// After Super Odyssey PC Recomp (MIT, runtime/hle/vi.c), which takes its period from the spacing of shown images and
-// its phase from a fixed time after them (55% of a period). Here neither: that spacing wanders exactly while images
-// alternate (the lock never took hold), and the safe phase depends on where the deadline falls within the display's
-// own refresh. Metal only (Vulkan's mailbox presents showed no held images to fix).
-static bool lock_on(void) {
-#ifdef __APPLE__  // (the Metal backend: only it gives its presents' deadlines to display.c)
-    static int on = -1;
-    if (on < 0) on = !getenv("LARECOMP_VSYNC_LOCK") || atoi(getenv("LARECOMP_VSYNC_LOCK"));
-    return on;
-#else
-    return false;
-#endif
-}
-
-// (the lock's log lines: the first 200, then one a minute and how many were left out. A pause or a load that stops
-// the reports for 0.5 s is an unlock and a lock)
-static void lock_log(const VlLock *l, VlEvent ev, const VlReport *r, uint64_t now) {
-    static unsigned n, left_out;
-    static uint64_t at;
-    if (n >= 200 && now - at < 60000000000ull) { left_out++; return; }
-    if (left_out) LOG("[vi] vsync timer: %u lock lines left out\n", left_out), left_out = 0;
-    n++, at = now;
-    double hz = r->refresh_ns ? 1e9 / (double)r->refresh_ns : 0;
-    if (ev == VL_EV_LOCKED) LOG("[vi] vsync timer locked to the display (%.2f Hz, deadline %+.2f ms from its place)\n", hz, l->err / 1e6);
-    else if (l->why == VL_WHY_REFRESH) LOG("[vi] vsync timer unlocked: the display is at %.2f Hz (locked at 60, 120 and 240)\n", hz);
-    else if (l->why == VL_WHY_UNSTEADY) LOG("[vi] vsync timer unlocked: the deadlines' place on the refresh isn't steady (%.2f)\n", r->steady);
-    else if (l->why == VL_WHY_GUARD)
-        LOG("[vi] vsync timer unlocked: the deadline stays %+.2f ms from its place whatever the timer does (adaptive "
-            "sync?); tried again %s\n", l->err / 1e6,
-            l->guard_drops >= VL_GUARD_DROPS ? "at another refresh rate only" : "in 5 min or at another refresh rate");
-    else LOG("[vi] vsync timer unlocked: no display reports (a pause, a load, late frames, a covered window)\n");
-}
-
 static void *vsync_thread(void *arg) {
     (void)arg;
-    const uint64_t period = VL_PERIOD;
+    const uint64_t period = 16666667;
     plat_thread_realtime(period);
     plat_thread_perf_core(PLAT_PERF_VSYNC);
     uint64_t next = plat_now_ns();
-    VlLock lock = {0};
-    VlReport rep = {0};
     for (;;) {
-        if (lock_on()) {
-            VlEvent ev;
-            disp_phase_report(&rep);  // (false: the last one again)
-            next += vl_tick(&lock, &rep, next, disp_lock_at(), &ev);
-            timer_period = vl_period_ns(&lock), timer_locked = lock.locked;
-            if (ev) lock_log(&lock, ev, &rep, next);
-        } else next += period;
+        next += period;
         plat_sleep_until_ns(next);
         uint64_t now = plat_now_ns();
         if (now > next + period * 3) {

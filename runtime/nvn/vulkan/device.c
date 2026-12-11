@@ -20,7 +20,6 @@
 #include "../renderer.h"
 #include "../pace.h"
 #include "../shader_prep.h"
-#include "../display.h"
 #include "../interp.h"
 #include <pthread.h>
 #include <dirent.h>
@@ -637,7 +636,7 @@ static void create_device(void) {
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
     VkExtensionProperties *ep = calloc(ne, sizeof *ep);
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep);
-    const char *ext[24];
+    const char *ext[20];
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
@@ -955,24 +954,6 @@ static void create_device(void) {
         g_shader_stats = true;
         LOG("[vk] shader statistics on (LARECOMP_VK_SHADER_STATS): one [stats] line per pipeline stage, pipelines not cached\n");
     }
-    // When images reach the screen (present_wait.c, runtime/nvn/display.c): present id and present wait
-    bool pw = false;
-#ifdef VK_KHR_present_wait
-    VkPhysicalDevicePresentIdFeaturesKHR en_pid = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
-    VkPhysicalDevicePresentWaitFeaturesKHR en_pw = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
-    if (vk_pw_want() && has_ext(ep, ne, VK_KHR_PRESENT_ID_EXTENSION_NAME) && has_ext(ep, ne, VK_KHR_PRESENT_WAIT_EXTENSION_NAME)) {
-        en_pid.pNext = &en_pw;
-        VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &en_pid};
-        vkGetPhysicalDeviceFeatures2(g_vk.phys, &q);
-        en_pid.pNext = NULL;
-        pw = en_pid.presentId && en_pw.presentWait;
-        if (pw) {
-            en_pw.pNext = f.pNext, en_pid.pNext = &en_pw, f.pNext = &en_pid;
-            ext[n_ext++] = VK_KHR_PRESENT_ID_EXTENSION_NAME;
-            ext[n_ext++] = VK_KHR_PRESENT_WAIT_EXTENSION_NAME;
-        }
-    }
-#endif
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g_vk.qfam,
                                   .queueCount = 1, .pQueuePriorities = &prio};
@@ -983,7 +964,6 @@ static void create_device(void) {
     volkLoadDevice(g_vk.dev);
 #endif
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
-    vk_pw_init(pw);
     if (g_vk.vids) {
         g_vk.set_vertex_input = (PFN_vkCmdSetVertexInputEXT)vkGetDeviceProcAddr(g_vk.dev, "vkCmdSetVertexInputEXT");
         if (!g_vk.set_vertex_input) g_vk.vids = false;
@@ -1183,7 +1163,7 @@ static void create_swapchain(void) {
             LOG("[vk] window surface lost while making the swapchain (%d): made again at the next frame\n", r);
             for (uint32_t i = 0; i < g_vk.sc_count; i++) vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
             g_vk.sc_count = 0;
-            if (old) vk_pw_retire(), vkDestroySwapchainKHR(g_vk.dev, old, NULL);
+            if (old) vkDestroySwapchainKHR(g_vk.dev, old, NULL);
             g_vk.swapchain = VK_NULL_HANDLE;
             return;
         }
@@ -1196,7 +1176,7 @@ static void create_swapchain(void) {
     LOG("[vk] swapchain %ux%u, %u images, %s\n", phys.width, phys.height, count,
         ci.presentMode < 4 ? modes[ci.presentMode] : "other present mode");
     for (uint32_t i = 0; i < g_vk.sc_count; i++) vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
-    if (old) vk_pw_retire(), vkDestroySwapchainKHR(g_vk.dev, old, NULL);
+    if (old) vkDestroySwapchainKHR(g_vk.dev, old, NULL);
     g_vk.sc_format = sf.format;
     g_vk.sc_extent = ext;
     g_vk.sc_phys = phys;
@@ -1227,9 +1207,8 @@ static bool recreate_surface(void) {
     static unsigned misses;
     for (uint32_t i = 0; i < g_vk.sc_count; i++) vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
     g_vk.sc_count = 0;
-    VkSwapchainKHR gone = g_vk.swapchain;
+    if (g_vk.swapchain) vkDestroySwapchainKHR(g_vk.dev, g_vk.swapchain, NULL);
     g_vk.swapchain = VK_NULL_HANDLE;
-    if (gone) vk_pw_retire(), vkDestroySwapchainKHR(g_vk.dev, gone, NULL);
     if (g_vk.surface) vkDestroySurfaceKHR(g_vk.inst, g_vk.surface, NULL);
     g_vk.surface = VK_NULL_HANDLE;
     if (!SDL_Vulkan_CreateSurface(window, g_vk.inst, NULL, &g_vk.surface)) {
@@ -1508,9 +1487,6 @@ static void save_window_image(VkCommandBuffer cb, VkSpan *out) {
     image_barrier(cb, g_vk.sc_images[cur_frame.image], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
 
-// (backend_present_now) the game frame the next vk_frame_end presents, + 1 (0: a repeat or an in-between: not timed)
-static uint64_t present_frame;
-
 // End rendering into the window image and present it. shot_path: also save the window image as PNG.
 void vk_frame_end(const char *shot_path) {
     if (!cur_frame.ok) return;
@@ -1525,8 +1501,7 @@ void vk_frame_end(const char *shot_path) {
     vk_submit_extra(cur_frame.acquired, done_sem[img], VK_NULL_HANDLE);
     // the present follows the submission in the recorder's order (its wait for the display is the recorder's, counted in
     // g_vk_frame_waits[2]; an out-of-date result makes the next vk_frame_begin recreate the swapchain)
-    rec_QueuePresentKHR(done_sem[img], g_vk.swapchain, img, present_frame ? vk_pw_tag(present_frame - 1) : 0);
-    present_frame = 0;
+    rec_QueuePresentKHR(done_sem[img], g_vk.swapchain, img);
     cur_frame.ok = false;
     if (shot_path) {
         vk_wait_seq(seq);
@@ -1935,11 +1910,6 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
             g_window_shot_request[0] = 0;
         }
         ip_space();
-        {   // (display.c: a game frame's image is timed; a repeat or Frame Generation's frames aren't. The display's refresh
-            // rate is set from the main thread, ui_run)
-            bool repeat = rq_on() ? rq_present_is_repeat() : direct_repeat;
-            present_frame = repeat || interp_wanted() == INTERP_ON ? 0 : frame + 1;
-        }
         // LARECOMP_SHOT_PATH: where (tools/shot.sh: each SHOT_ID run its own, as metal.m; default build/window.png)
         const char *win_path = getenv("LARECOMP_SHOT_PATH") ? getenv("LARECOMP_SHOT_PATH") : "build/window.png";
         vk_frame_end(shot ? win_path : req[0] ? req : NULL);
@@ -2062,7 +2032,6 @@ static void present_hooks(void) {
 void backend_present(NvnTexture *t) {
     g_last_presented = t;
     uint64_t frame = total_frames, t0 = plat_now_ns();
-    disp_game_present(frame);
     if (rq_on()) rq_present(t, frame, true);
     else backend_present_now(t, frame);
     uint64_t t1 = plat_now_ns();
@@ -2267,18 +2236,6 @@ int ui_run(void) {
             input_handle_event(&e);
         }
         menu_apply_window_requests(window);
-        {   // the display's refresh rate (display.c), now and then: the window can move to another display. Here on the
-            // main thread, as metal.m: SDL's display calls belong to it, and the mode they return is freed when a
-            // display goes away (the render thread asked before)
-            static uint64_t hz_at;
-            uint64_t now = plat_now_ns();
-            if (now - hz_at > 1000000000ull) {
-                SDL_DisplayID did = SDL_GetDisplayForWindow(window);
-                const SDL_DisplayMode *dm = did ? SDL_GetCurrentDisplayMode(did) : NULL;
-                if (dm && dm->refresh_rate > 1) disp_set_refresh_hz(dm->refresh_rate);
-                hz_at = now;
-            }
-        }
         input_rumble_poll();
         input_led_poll();
         input_pad_poll();
