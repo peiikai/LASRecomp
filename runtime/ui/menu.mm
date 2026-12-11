@@ -708,6 +708,17 @@ static void tab_display(void) {
     opt_preview("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
                "Unlocked fills the window and shows more of the island on wide screens, up to ultrawide. Original keeps "
                "the game's 16:9 view with bars.");
+    {   // (issue #817: ultrawide monitors; phones and tablets had it at the edges always, now their default. Under
+        // Aspect ratio as its sub-row since it only acts with Unlocked; user 2026-12-11)
+        static const char *const pos[] = {LN("Centered"), LN("At edges")};
+        bool unl = g_settings.aspect == ASPECT_UNLOCKED;
+        opt_child_begin(unl);
+        if (!unl) opt_disable_next(), opt_needs_next("Aspect ratio", "Unlocked");
+        if (opt_choice("HUD", &g_settings.hud_pos, pos, 2, PLAT_TOUCH ? HUD_EDGES : HUD_CENTERED,
+                       "Where the hearts, items and rupees sit when the screen isn't 16:9."))
+            settings_save();
+        opt_child_end();
+    }
     bool fs = g_settings.fullscreen;
     if (!PLAT_TOUCH && opt_toggle("Fullscreen", &fs, false, "Fills the screen. You can also press F11, Alt+Enter or Cmd+Ctrl+F.")) {
         g_settings.fullscreen = fs;

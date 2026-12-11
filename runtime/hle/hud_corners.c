@@ -1,7 +1,7 @@
 // Every platform: how shown the game's own X / Y item buttons are (hud_xy_alpha, for the D-pad items' cross), and with
 // D-pad = Items the rupee count moved left, out from under that cross (rupee_dx).
 //
-// With Aspect ratio = Unlocked, General > HUD = At edges (the default on phones and tablets; ultrawide monitors: issue
+// With Aspect ratio = Unlocked, Video > HUD = At edges (the default on phones and tablets; ultrawide monitors: issue
 // #817) and a window wider or taller than 16:9, the game's HUD goes to the real screen corners instead of the centred
 // 16:9 box, in every room so it never jumps at a door. Phones and tablets: optionally its X / Y item
 // buttons are hidden while the on-screen controls (which show those items) are up.
