@@ -349,7 +349,31 @@ void crashreport_on_crash(void) {
     close(in);
 }
 
+#ifndef _WIN32
+extern char **environ;
+// macOS and Linux start a program with its environment's strings at the top of the main thread's stack, and the
+// minidump holds that stack whole: every variable of the shell the game was started from went into a report, tokens
+// included (seen in a test dump). From here on getenv() reads heap copies, which the minidump
+// doesn't hold, and the strings on the stack are cleared. First in main(), before anything keeps a getenv() pointer.
+void crashreport_move_env(void) {
+    size_t n = 0;
+    while (environ[n]) n++;
+    char **e = (char **)malloc((n + 1) * sizeof *e);
+    if (!e) return;
+    for (size_t i = 0; i < n; i++)
+        if (!(e[i] = strdup(environ[i]))) return;  // (out of memory at startup: left as it was)
+    e[n] = NULL;
+    char **old = environ;
+    environ = e;
+    for (size_t i = 0; i < n; i++) memset(old[i], 0, strlen(old[i]));
+}
+#else
+void crashreport_move_env(void) {}  // (Windows: crashpad leaves the environment block out, tools/build_sentry.sh)
+#endif
+
 #else  // built without crash reports
+
+void crashreport_move_env(void) {}
 
 void crashreport_init(void) {}
 void crashreport_shutdown(void) {}

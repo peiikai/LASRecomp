@@ -460,6 +460,7 @@ static int cli_options(int argc, char **argv, bool *list, bool *prepare) {
 }
 
 int main(int argc, char **argv) {
+    crashreport_move_env();
     bool list_settings = false, prepare = false;
     int code = cli_options(argc, argv, &list_settings, &prepare);
     if (code >= 0) return code;

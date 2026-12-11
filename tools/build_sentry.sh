@@ -19,6 +19,22 @@ mkdir -p "$S"
     { [ -f "$S/sentry-native-$VER.zip" ] || mv "$S/sentry-native-$VER.zip.part" "$S/sentry-native-$VER.zip"; }
 echo "$SHA  $S/sentry-native-$VER.zip" | (command -v shasum >/dev/null && shasum -a 256 -c --quiet || sha256sum -c --quiet)
 rm -rf "$S/src" && mkdir -p "$S/src" && (cd "$S/src" && unzip -q "../sentry-native-$VER.zip")
+# Windows minidumps leave out the process environment: crashpad's handler copies the PEB's environment block into
+# every dump (ProcessSnapshotWin::InitializePebData, no option to turn it off), and with it every variable of the
+# shell or session the game was started from - user name, profile paths, tokens (seen in a Windows test dump). The
+# game keeps its environment (DLL and driver search, child processes); only the dump goes without it. macOS / Linux:
+# runtime/crashreport.cpp crashreport_move_env.
+F="$S/src/external/crashpad/snapshot/win/process_snapshot_win.cc"
+grep -q '^      process_parameters\.Environment,$' "$F" ||
+    { echo "build_sentry: crashpad's environment capture not found (crashpad changed: look again)" >&2; exit 1; }
+N=$(wc -l < "$F")
+awk '/^  AddMemorySnapshot\($/ { held = $0; next }
+     held != "" && /^      process_parameters\.Environment,$/ { held = ""; skip = 2; next }
+     held != "" { print held; held = "" }
+     skip > 0 { skip--; next }
+     { print }' "$F" > "$F.new" && mv "$F.new" "$F"
+[ $((N - $(wc -l < "$F"))) = 4 ] && ! grep -q 'process_parameters\.Environment' "$F" ||
+    { echo "build_sentry: crashpad's environment capture not removed as expected" >&2; exit 1; }
 
 args=(-G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX="$P"
       -DSENTRY_BACKEND=crashpad -DSENTRY_BUILD_SHARED_LIBS=OFF -DSENTRY_BUILD_TESTS=OFF -DSENTRY_BUILD_EXAMPLES=OFF
