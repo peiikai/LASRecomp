@@ -42,6 +42,7 @@ extern "C" {
 #endif
 #ifdef __APPLE__
 #include <sys/param.h>
+#include <mach/mach.h>
 #endif
 #ifndef O_BINARY
 #define O_BINARY 0
@@ -65,6 +66,7 @@ extern "C" void rt_fatal_trace(void);
 static bool g_ready;                  // built in, a DSN and crashpad_handler: the question and the Settings row show
 static bool g_on;                     // sentry_init succeeded: only once the player said yes (user 2026-12-06 - with no
                                       // or no answer crashpad never runs, so no crash dump is ever written)
+static volatile bool g_started;       // guest threads have run
 static char g_dsn[300], g_handler[1100], g_db[1100];
 static char g_log[1100];              // the log the report copies
 static char g_copy[1100];             // the copy (in the database folder): the report's attachment
@@ -235,14 +237,49 @@ void crashreport_shutdown(void) {
 
 bool crashreport_available(void) { return g_ready; }
 
-// Yes: crashpad starts now. No: nothing more is sent; crashpad (already running from a yes earlier this session) stays
-// until the game quits, with the consent taken back - stopping it under the handlers chained to it isn't safe - and
-// doesn't start next time.
+bool crashreport_active(void) { return g_on && g_settings.crash_reports > 0; }
+void crashreport_game_started(void) { g_started = true; }
+
+#ifdef __APPLE__
+// macOS: crashpad gets crashes from the kernel, on these ports, not from our handlers. Taken off with the player's no
+// (else it goes on writing dumps until the game quits), back on with a yes.
+static void crash_ports(bool on) {
+    static exception_mask_t masks[EXC_TYPES_COUNT];
+    static mach_port_t ports[EXC_TYPES_COUNT];
+    static exception_behavior_t behaviors[EXC_TYPES_COUNT];
+    static thread_state_flavor_t flavors[EXC_TYPES_COUNT];
+    static mach_msg_type_number_t n;
+    static bool off;
+    if (on != off) return;
+    if (!on) {
+        n = EXC_TYPES_COUNT;
+        if (task_swap_exception_ports(mach_task_self(), EXC_MASK_CRASH | EXC_MASK_RESOURCE | EXC_MASK_GUARD, MACH_PORT_NULL,
+                                      EXCEPTION_DEFAULT, THREAD_STATE_NONE, masks, &n, ports, behaviors, flavors) != KERN_SUCCESS)
+            return;
+    } else
+        for (mach_msg_type_number_t i = 0; i < n; i++)
+            task_set_exception_ports(mach_task_self(), masks[i], ports[i], behaviors[i], flavors[i]);
+    off = !on;
+}
+#endif
+
+// Yes: crashpad starts now (Linux with the game running: at the next start). No: nothing more is sent; crashpad
+// (already running from a yes earlier this session) stays until the game quits, our handlers hand it no crash and the
+// consent is taken back - stopping it under the handlers chained to it isn't safe - and doesn't start next time.
 void crashreport_set(bool on) {
     g_settings.crash_reports = on ? 1 : 0;
     settings_save();
     if (!g_ready) return;
-    if (on) start();
+#ifdef __APPLE__
+    if (g_on) crash_ports(on);
+#endif
+    if (on && g_on) sentry_user_consent_give();  // (yes again after a no)
+#ifdef __linux__
+    // crashpad's SIGSEGV handler is on top of ours until start() puts ours back: a page-tracking fault of the
+    // running game in between would count as a crash
+    else if (on && g_started) fprintf(stderr, "[crashreport] sending from the next start\n");
+#endif
+    else if (on) start();
     else if (g_on) sentry_user_consent_revoke();
     fprintf(stderr, "[crashreport] crash reports: %s\n", on ? "yes" : "no");
 }
@@ -272,7 +309,7 @@ static void copy_scrubbed(int in, int out, long long from, long long to) {
         if (n > 0) left -= n;
         size_t len = keep + (n > 0 ? (size_t)n : 0);
         // a match may start below `limit` only (the rest waits for the next read, unless this was the last)
-        size_t limit = last ? len : (longest && len >= longest ? len - (longest - 1) : 0);
+        size_t limit = last ? len : !longest ? len : len >= longest ? len - (longest - 1) : 0;
         size_t done = 0, i = 0;
         while (i < limit) {
             size_t hit = 0;
@@ -319,6 +356,8 @@ void crashreport_shutdown(void) {}
 bool crashreport_available(void) { return false; }
 void crashreport_set(bool on) { g_settings.crash_reports = on ? 1 : 0; settings_save(); }
 void crashreport_on_crash(void) {}
+bool crashreport_active(void) { return false; }
+void crashreport_game_started(void) {}
 
 #endif
 

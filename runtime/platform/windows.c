@@ -867,6 +867,7 @@ static LONG WINAPI unhandled_filter(EXCEPTION_POINTERS *ep) {
     if (VirtualQuery((void *)(uintptr_t)CTX_SP(ep->ContextRecord), &mi, sizeof mi) && mi.State == MEM_COMMIT)
         lr = *(uint64_t *)(uintptr_t)CTX_SP(ep->ContextRecord);
 #endif
+    if (!crashreport_active()) rt_fault_report(what, fa, CTX_PC(ep->ContextRecord), lr);
     rt_fault_describe(what, fa, CTX_PC(ep->ContextRecord), lr);
     if (g_prev_filter) return g_prev_filter(ep);  // (crashpad: the report, with the exception's own state)
     signal(SIGABRT, SIG_DFL);
@@ -875,7 +876,7 @@ static LONG WINAPI unhandled_filter(EXCEPTION_POINTERS *ep) {
 
 // A fatal error (rt_fatal_trace) with crash reports on: an exception crashpad's filter takes (it never sees abort())
 void plat_fatal_handoff(void) {
-    if (g_prev_filter && crashreport_available()) RaiseException(LAS_FATAL_EXCEPTION, EXCEPTION_NONCONTINUABLE, 0, NULL);
+    if (g_prev_filter && crashreport_active()) RaiseException(LAS_FATAL_EXCEPTION, EXCEPTION_NONCONTINUABLE, 0, NULL);
 }
 
 // abort() (std::terminate, a failed assert): the crash text in the log as for any crash, then the handler from before
@@ -883,6 +884,7 @@ void plat_fatal_handoff(void) {
 // SIGABRT at its default: described already.)
 static void (*g_prev_abort)(int);
 static void abort_handler(int sig) {
+    if (!crashreport_active()) return;  // (turned off since: abort() carries on)
     static volatile LONG depth;
     if (InterlockedIncrement(&depth) > 1) return;  // (the report itself aborting)
     rt_fault_describe("abort()", 0, 0, 0);
@@ -895,9 +897,11 @@ static void abort_handler(int sig) {
 void plat_crash_handler_install(void) {
     ULONG guarantee = 64 << 10;  // room for the report after a stack overflow
     SetThreadStackGuarantee(&guarantee);
+    if (g_report_crashes && !crashreport_active()) return;
     g_report_crashes = true;
     LPTOP_LEVEL_EXCEPTION_FILTER prev = SetUnhandledExceptionFilter(unhandled_filter);
     if (prev != unhandled_filter) g_prev_filter = prev;
+    if (!crashreport_active()) return;  // (no reports: abort() as ever)
     void (*prev_abort)(int) = signal(SIGABRT, abort_handler);
     if (prev_abort != abort_handler && prev_abort != SIG_ERR) g_prev_abort = prev_abort;
 }

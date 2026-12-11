@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "../paths.h"
+#include "../crashreport.h"
 #include "../platform.h"
 #include "darwin_common.h"
 #include "posix_log.h"
