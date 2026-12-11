@@ -175,7 +175,9 @@ void disp_shown(uint64_t frame, uint64_t shown_ns) {
         // (the phase, for the vsync lock: of every image, also one presented late and shown refreshes after its
         // vsync + 20 ms - on a display with a fixed rate that is a refresh all the same. Left out, a 60 Hz
         // display whose every present came late, a full queue after a hitch, reported nothing and stayed unlocked)
-        if (dl && shown_ns + r > dl && shown_ns < dl + 200000000ull) {
+        // (an image shown before it - presented with the call's deadline, early - counts as well: the phase is of the
+        // difference either way round)
+        if (dl && shown_ns < dl + 200000000ull) {
             // LARECOMP_VSYNC_LOCK_FAKE_ADAPTIVE=1 (test): the lock is told every image was shown 0.3 ms after its
             // deadline, as an adaptive-sync display would show it (the lock's guard)
             static int fake = -1;

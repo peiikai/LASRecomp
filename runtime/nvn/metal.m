@@ -1686,6 +1686,12 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
             uint64_t vs = disp_vsync_ns(frame);
             bool by_vsync = vs && (from_vsync == 2 || (from_vsync && vi_vsync_locked()));
             dl_ns = !deadline ? now : by_vsync ? (vs + 20000000ull > now + 2000000ull ? vs + 20000000ull : now + 2000000ull) : now + 16666667ull;
+            // (never before the present before it: at the tick the lock is taken, a frame with the call's deadline can
+            // be followed within a few ms by one with the vsync's, up to 14.7 ms earlier. The later of the two is one
+            // a present was given, so this can't climb: after a stall the last one is long past)
+            static uint64_t last_dl;
+            if (deadline && dl_ns < last_dl) dl_ns = last_dl;
+            last_dl = dl_ns;
             // (the vsync lock is told the frame's vsync + 20 ms whichever deadline the image is presented with: where
             // the image is shown against it is the timer's place on the display's refresh, also for a late image.
             // Never this call's time, which nextDrawable sets and the timer doesn't move: fed that, a 60 Hz display
@@ -2697,10 +2703,13 @@ int ui_run(void) {
                 if (dm && dm->refresh_rate > 1) disp_set_refresh_hz(dm->refresh_rate);
                 // Whether that display's refresh rate is fixed: the lock is for those only (display.h). macOS: a
                 // screen that can't vary its rate has one refresh interval, the shortest and the longest the same
-                // (NSScreen.h); a variable one, adaptive sync or ProMotion, counts as variable in every mode. iPhone
-                // and iPad: screens above 60 Hz are ProMotion. No screen, no answer: not fixed.
+                // (NSScreen.h); adaptive sync and ProMotion have a range. Whether such a screen set to one of its
+                // fixed-rate modes still reports a range wasn't seen: if it does, it only goes without the lock.
+                // iPhone and iPad: screens above 60 Hz are ProMotion. No screen (the window minimised or between
+                // displays): no answer, the last one stands - and until there was one, not fixed.
                 // LARECOMP_DISPLAY_VARIABLE=1: taken as variable (tests).
                 int fixed = 0;
+                bool known = true;
                 double lo = 0, hi = 0, step = 0;
 #if TARGET_OS_IPHONE
                 long fps = UIScreen.mainScreen.maximumFramesPerSecond;
@@ -2708,16 +2717,19 @@ int ui_run(void) {
 #else
                 NSScreen *sc = ip_window().screen;
                 if (sc) lo = sc.minimumRefreshInterval, hi = sc.maximumRefreshInterval, step = sc.displayUpdateGranularity;
+                else known = false;
                 fixed = lo > 0 && fabs(hi - lo) <= lo * 0.005;
 #endif
                 static int variable = -1, was = -1;
                 if (variable < 0) variable = getenv("LARECOMP_DISPLAY_VARIABLE") && atoi(getenv("LARECOMP_DISPLAY_VARIABLE"));
-                if (variable) fixed = 0;
-                disp_set_fixed_rate(fixed);
-                if (fixed != was)
-                    LOG("[display] refresh rate %s (%.2f Hz, a refresh every %.3f to %.3f ms, steps of %.3f)%s\n", fixed ? "fixed" : "not fixed",
-                        dm ? dm->refresh_rate : 0, lo * 1e3, hi * 1e3, step * 1e3, fixed ? "" : ": the vsync timer isn't locked to it");
-                was = fixed;
+                if (variable) fixed = 0, known = true;
+                if (known) {
+                    disp_set_fixed_rate(fixed);
+                    if (fixed != was)
+                        LOG("[display] refresh rate %s (%.2f Hz, a refresh every %.3f to %.3f ms, steps of %.3f)%s\n", fixed ? "fixed" : "not fixed",
+                            dm ? dm->refresh_rate : 0, lo * 1e3, hi * 1e3, step * 1e3, fixed ? "" : ": the vsync timer isn't locked to it");
+                    was = fixed;
+                }
                 hz_at = now;
             }
         }

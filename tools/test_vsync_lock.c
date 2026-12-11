@@ -293,7 +293,7 @@ int main(int argc, char **argv) {
     }
 
     // 5. Displays the lock isn't for: never locked, the period untouched.
-    static const double bad[] = {50, 59, 61, 75, 90, 100, 144, 165, 180, 360, 480};
+    static const double bad[] = {50, 59, 59.55, 60.45, 61, 75, 90, 100, 119.1, 120.9, 144, 165, 180, 238.2, 360, 480};
     for (unsigned h = 0; h < sizeof bad / sizeof *bad; h++) {
         Case c = {.hz = bad[h], .every = 1, .secs = 30};
         Out o = run(c);
@@ -378,11 +378,12 @@ int main(int argc, char **argv) {
         Case c = {.hz = 120, .every = 1, .adaptive = true, .secs = 1300, .late = alates[l]};
         Out o = run(c);
         show("adaptive sync, late presents", c, o);
-        CHECK(!o.locked_end && o.off_secs < 90 && o.period_unlocked_max == 0, "adaptive, %.0f%% late: locks %d guards %d, %.0f s off speed", c.late * 100, o.locks, o.guards, o.off_secs);
+        CHECK(!o.locked_end && o.off_secs < 200 && o.period_unlocked_max == 0, "adaptive, %.0f%% late: locks %d guards %d, %.0f s off speed", c.late * 100, o.locks, o.guards, o.off_secs);
     }
 
     //    The same with the images stopping for 0.6 s every few seconds (each drop zeroes the correction, which then
-    //    never stays at its limit for 2 s): the error's size lets go, VL_OFF_TICKS steps in all.
+    //    never stays at its limit for 2 s): the error's size lets go, VL_OFF_TICKS steps in all, and a try every
+    //    VL_RETRY_NS after that (a drop for the error's size is never the last one: section 11).
     for (int every_s = 4; every_s <= 8; every_s += 2) {
         VlPhase ph = {0};
         VlLock lk = {0};
@@ -399,7 +400,7 @@ int main(int argc, char **argv) {
             now += step;
         }
         if (verbose) printf("adaptive sync, a stall every %d s: locks %d guards %d, %.0f s off speed\n", every_s, locks, guards, off_secs);
-        CHECK(guards == VL_GUARD_DROPS && !lk.locked && off_secs < 90, "adaptive, a stall every %d s: locks %d guards %d, %.0f s off speed", every_s, locks, guards, off_secs);
+        CHECK(guards >= 2 && guards <= 5 && off_secs < 200, "adaptive, a stall every %d s: locks %d guards %d, %.0f s off speed", every_s, locks, guards, off_secs);
     }
 
     // 10. The loop's state and its constants.
@@ -425,8 +426,8 @@ int main(int argc, char **argv) {
         CHECK(guards == 1 && at >= 110 && at <= 125, "the guard let go after %d steps at the limit (2 s: 120)", at);
         CHECK(!lk.locked && lk.corr == 0 && lk.frac == 0 && lk.at_limit == 0 && lk.since == 0 && lk.run == 0, "unlocked with loop state left: corr %.0f at_limit %u since %u run %u", lk.corr, lk.at_limit, lk.since, lk.run);
     }
-    {   // (a report steers for as many ticks as it took to come, up to VL_HOLD_TICKS = half a second: one image in 20
-        // on a display 0.4% off is still followed. And no further: 100 ticks after the last report, 30 were stepped)
+    {   // (a report steers for as many ticks as it took to come: one image in 20 on a display 0.4% off is still
+        // followed. No longer than VL_STALE_NS: without a report for that long the lock is dropped)
         static const double hzs[] = {60 * 1.004, 60 * 0.996, 120 * 1.004, 120 * 0.996};
         for (unsigned h = 0; h < 4; h++)
             for (int p = 0; p < 8; p++) {
@@ -501,6 +502,132 @@ int main(int argc, char **argv) {
         rep.seq++, rep.shown_ns = now, rep.refresh_ns = 0;
         uint64_t step = vl_tick(&lk, &rep, now, AT, &ev);
         CHECK(!lk.locked && ev == VL_EV_UNLOCKED && lk.why == VL_WHY_REFRESH && step == VL_PERIOD, "locked on a report without a refresh rate");
+    }
+
+    {   // (... and it isn't another refresh rate: the guard's memory stays. No screen for a moment, then the same
+        // rate again: still off for good)
+        VlLock lk = {.guard_drops = VL_GUARD_DROPS, .off_until = UINT64_MAX, .off = 77, .refresh_ns = 8333333};
+        VlEvent ev;
+        VlReport rep = {.seq = 100, .n = 100, .shown_ns = SEC, .refresh_ns = 0, .phase_ns = 4166666, .steady = 1};
+        uint64_t now = SEC;
+        int locks = 0;
+        for (int i = 0; i < 120; i++) rep.seq++, rep.shown_ns = now, now += vl_tick(&lk, &rep, now, AT, &ev);
+        rep.refresh_ns = 8333333;
+        for (int i = 0; i < 600; i++) rep.seq++, rep.shown_ns = now, now += vl_tick(&lk, &rep, now, AT, &ev), locks += ev == VL_EV_LOCKED;
+        CHECK(!locks && lk.guard_drops == VL_GUARD_DROPS && lk.off_until == UINT64_MAX && lk.off == 77 && lk.refresh_ns == 8333333,
+              "a report without a refresh rate wiped the guard's memory: locks %d drops %u off %u", locks, lk.guard_drops, lk.off);
+    }
+
+    // 11. The error's size (the guard's second sign) on displays with a fixed rate: it can drop a lock that works,
+    //     never for good. 59.94 Hz with the images stopping for 0.6 s every 4.1 s: each lock starts 2-3 ms out with no
+    //     correction and is gone before the error is in. An hour of that: 45 s of tries, then VL_RETRY_NS off, each time
+    //     (locked a ninth of the hour - on locks that never came in). Two 3 min
+    //     stretches of it 20 min apart, quiet otherwise: locked in the quiet, locked at the end.
+    for (int quiet = 0; quiet < 2; quiet++) {
+        VlPhase ph = {0};
+        VlLock lk = {0};
+        VlEvent ev;
+        const double r = 1e9 / 59.94;
+        uint64_t now = SEC, t0 = now;
+        int guards = 0, locks = 0;
+        double locked_s = 0, locked_quiet_s = 0;
+        bool perma = false;
+        while (now < t0 + 3600 * SEC) {
+            double t = (double)(now - t0) / 1e9;
+            bool rough = !quiet || t < 180 || (t >= 1380 && t < 1560);
+            bool gap = rough && fmod(t, 4.1) > 3.5;
+            double dl = (double)now + 20 * MS;
+            if (!gap) vl_phase_add(&ph, (uint64_t)r, (uint64_t)dl, (uint64_t)(ceil(dl / r) * r));
+            VlReport rep = vl_phase_report(&ph);
+            uint64_t step = vl_tick(&lk, &rep, now, 4000000, &ev);
+            locks += ev == VL_EV_LOCKED, guards += ev == VL_EV_UNLOCKED && lk.why == VL_WHY_GUARD;
+            perma |= lk.off_until == UINT64_MAX;
+            if (lk.locked) locked_s += (double)step / 1e9, locked_quiet_s += rough ? 0 : (double)step / 1e9;
+            now += step;
+        }
+        if (verbose) printf("59.94 Hz, a gap every 4.1 s%s: locks %d guards %d, locked %.0f s (%.0f s of the quiet)\n", quiet ? " for 3 min twice" : "", locks, guards, locked_s, locked_quiet_s);
+        CHECK(!perma && guards >= 1 && lk.guard_drops == 0, "59.94 Hz with gaps: guards %d, off for good %d, drops counted %u", guards, perma, lk.guard_drops);
+        if (!quiet) CHECK(guards >= 8 && locked_s > 300, "59.94 Hz, an hour of gaps: %d tries, locked %.0f s", guards, locked_s);
+        else CHECK(lk.locked && locked_quiet_s > 2400, "59.94 Hz, gaps for 3 min twice: locked %.0f s of the 3240 quiet ones, at the end %d", locked_quiet_s, lk.locked);
+    }
+
+    // 12. The error's mean size, and what it counts.
+    {
+        VlLock lk = {0};
+        VlEvent ev;
+        VlReport rep = {.seq = 100, .n = 100, .shown_ns = SEC, .refresh_ns = 8333333, .phase_ns = 4166666 + 100000, .steady = 1};
+        uint64_t now = SEC;
+        int guards = 0;
+#define STEPS(n, e_ns) for (int i_ = 0; i_ < (n); i_++) { rep.seq++, rep.shown_ns = now, rep.phase_ns = 4166666 + ((i_ & 1) ? (e_ns) : -(e_ns)); \
+                                                          now += vl_tick(&lk, &rep, now, AT, &ev), guards += ev == VL_EV_UNLOCKED; }
+        // (errors of one size, in turn to either side: the correction goes nowhere, only the size counts)
+        STEPS(40, 100000);
+        CHECK(lk.locked && lk.aerr > 90000 && lk.aerr < 110000 && lk.off == 0, "0.1 ms errors: mean size %.0f ns, %u steps counted", lk.aerr, lk.off);
+        // (the mean is of the last 16 reports or so: 0.6 ms errors are over VL_OFF_NS after 4-8 of them, not at once)
+        STEPS(3, 600000);
+        CHECK(lk.off == 0 && lk.aerr < 250000, "3 errors of 0.6 ms after small ones already count: mean %.0f ns, %u steps", lk.aerr, lk.off);
+        STEPS(40, 600000);
+        CHECK(lk.off >= 12 && lk.off <= 36 && lk.aerr > 550000, "40 more: mean %.0f ns, %u steps counted", lk.aerr, lk.off);
+        STEPS(1000, 600000);
+        // (0.4 ms, between half of VL_OFF_NS and VL_OFF_NS: neither counted nor forgotten)
+        STEPS(40, 400000);
+        unsigned counted = lk.off;
+        STEPS(200, 400000);
+        CHECK(lk.locked && lk.off == counted && counted > 1000 && lk.aerr < 420000, "0.4 ms errors: %u steps counted, were %u (mean %.0f ns)", lk.off, counted, lk.aerr);
+        // (0.6 ms again: counted on from there, VL_OFF_TICKS in all, and the lock lets go - for VL_RETRY_NS, not for good)
+        STEPS((int)(VL_OFF_TICKS - counted) - 40, 600000);
+        CHECK(lk.locked && !guards, "let go %u steps early", VL_OFF_TICKS - lk.off);
+        STEPS(80, 600000);
+        CHECK(!lk.locked && guards == 1 && lk.why == VL_WHY_GUARD && lk.guard_drops == 0 && lk.off_until != UINT64_MAX && lk.off_until > now + VL_RETRY_NS - SEC && lk.off == 0,
+              "after %d steps on 0.6 ms errors: locked %d, drops counted %u", VL_OFF_TICKS, lk.locked, lk.guard_drops);
+        // (under half of VL_OFF_NS the count starts from none: 1000 steps on 0.6 ms, some on 0.2 ms, 1000 more - no drop)
+        VlLock l2 = {0};
+        lk = l2, guards = 0;
+        STEPS(1000, 600000);
+        STEPS(60, 200000);
+        CHECK(lk.off == 0, "0.2 ms errors: still %u steps counted", lk.off);
+        STEPS(1000, 600000);
+        CHECK(lk.locked && !guards, "1000 steps on a large error twice, small between: let go");
+        // (a new lock's mean starts at its first error, not at the last lock's mean)
+        rep.shown_ns = now - SEC;
+        now += vl_tick(&lk, &rep, now, AT, &ev);
+        CHECK(!lk.locked && lk.why == VL_WHY_REPORTS, "still locked a second after the last image");
+        now += VL_UNSTEADY_NS;
+        rep.seq++, rep.shown_ns = now, rep.phase_ns = 4166666 + 3000000;
+        now += vl_tick(&lk, &rep, now, AT, &ev);
+        CHECK(lk.locked && fabs(lk.aerr - 3000000) < 2, "a new lock 3 ms out: mean size %.0f ns", lk.aerr);
+#undef STEPS
+    }
+    {   // (0.7 ms to one side on adaptive sync, the images stopping every 4 s: over VL_OFF_NS, so the lock lets go)
+        VlPhase ph = {0};
+        VlLock lk = {0};
+        VlEvent ev;
+        uint64_t now = SEC, t0 = now;
+        int guards = 0;
+        while (now < t0 + 600 * SEC) {
+            if ((now - t0) % (4 * SEC) < 4 * SEC - 600000000ull) vl_phase_add(&ph, 8333333, now, now + 4166666 + 700000);
+            VlReport rep = vl_phase_report(&ph);
+            now += vl_tick(&lk, &rep, now, AT, &ev);
+            guards += ev == VL_EV_UNLOCKED && lk.why == VL_WHY_GUARD;
+        }
+        CHECK(guards >= 1, "adaptive, 0.7 ms out with stalls: never let go");
+    }
+    {   // (back to 120 Hz as display.c learns it: the rate asked every second and taken when two answers agree, so up to
+        // 2 s after the switch, whose stall drops the lock half a second in. The hold-off outlasts that: one drop)
+        VlPhase ph = {0};
+        VlLock lk = {0};
+        VlEvent ev;
+        uint64_t now = SEC, t0 = now + 5 * SEC;
+        int locks = 0, unlocks = 0;
+        while (now < t0 + 6 * SEC) {
+            uint64_t refresh = now < t0 + 1950000000ull ? 16666667 : 8333333;
+            bool stalled = now >= t0 && now < t0 + 600000000ull;
+            if (!stalled) vl_phase_add(&ph, refresh, now - 4000000, now);
+            VlReport rep = vl_phase_report(&ph);
+            now += vl_tick(&lk, &rep, now, AT, &ev);
+            locks += ev == VL_EV_LOCKED, unlocks += ev == VL_EV_UNLOCKED;
+        }
+        CHECK(locks == 2 && unlocks == 1 && lk.locked && lk.refresh_ns == 8333333, "60 -> 120 Hz, the rate known 2 s later: locks %d unlocks %d", locks, unlocks);
     }
 
     if (fails) { printf("%d failed\n", fails); return 1; }

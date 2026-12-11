@@ -17,7 +17,7 @@ void disp_present_call(uint64_t frame, uint64_t vsync_deadline_ns);
 // time, after that when two calls in a row gave the new rate
 void disp_set_refresh_hz(double hz);
 // (the main thread, with it) whether that display shows images at a fixed refresh rate: 1 yes, 0 no (adaptive sync,
-// ProMotion) or not known. Until a backend says 1 the vsync lock stays off: what it steers on means nothing on a
+// ProMotion). Not called while there is no answer (no screen). Until a backend says 1 the vsync lock stays off: what it steers on means nothing on a
 // display that shows an image when it comes. "No" counts at once, "yes" after two calls in a row (the first: at once)
 void disp_set_fixed_rate(int fixed);
 bool disp_fixed_rate(void);
