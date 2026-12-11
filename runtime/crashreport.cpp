@@ -354,11 +354,12 @@ void crashreport_on_crash(void) {
 extern char **environ;
 // macOS and Linux start a program with its environment's strings at the top of the main thread's stack, and the
 // minidump holds that stack whole: every variable of the shell the game was started from went into a report, tokens
-// included (seen in a test dump). From here on getenv() reads heap copies, which the minidump
-// doesn't hold, and the strings on the stack are cleared. First in main(), before anything keeps a getenv() pointer.
-// Only those above this function's frame are cleared (the stack grows down): an entry something put in before main()
-// (putenv from an injected library's constructor) can be a read-only literal or libc's own heap string.
-void crashreport_move_env(void) {
+// included (seen in a test dump). From here on getenv() reads heap copies, which the minidump doesn't hold, and the
+// strings on the stack are cleared. First in main(), before anything keeps a getenv() pointer.
+// The strings cleared are the ones main()'s envp points to: the kernel's own array on the stack, which putenv / setenv
+// never change, so every string it names is a writable stack string - also those that something before main()
+// (an injected library's constructor) replaced or unset in environ, whose stack strings would otherwise stay behind.
+void crashreport_move_env(char **envp) {
     size_t n = 0;
     while (environ[n]) n++;
     char **e = (char **)malloc((n + 1) * sizeof *e);
@@ -366,19 +367,16 @@ void crashreport_move_env(void) {
     for (size_t i = 0; i < n; i++)
         if (!(e[i] = strdup(environ[i]))) return;  // (out of memory at startup: left as it was)
     e[n] = NULL;
-    char **old = environ;
     environ = e;
-    uintptr_t frame = (uintptr_t)__builtin_frame_address(0);
-    for (size_t i = 0; i < n; i++)
-        if ((uintptr_t)old[i] > frame) memset(old[i], 0, strlen(old[i]));
+    for (char **p = envp; p && *p; p++) memset(*p, 0, strlen(*p));
 }
 #else
-void crashreport_move_env(void) {}  // (Windows: crashpad leaves the environment block out, tools/build_sentry.sh)
+void crashreport_move_env(char **) {}  // (Windows: crashpad leaves the environment block out, tools/build_sentry.sh)
 #endif
 
 #else  // built without crash reports
 
-void crashreport_move_env(void) {}
+void crashreport_move_env(char **) {}
 
 void crashreport_init(void) {}
 void crashreport_shutdown(void) {}
