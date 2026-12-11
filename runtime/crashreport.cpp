@@ -15,6 +15,7 @@
 //                                 the whole path: segv (a bad write), abort (abort()), fatal (the runtime's FATAL)
 #include "crashreport.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -355,6 +356,8 @@ extern char **environ;
 // minidump holds that stack whole: every variable of the shell the game was started from went into a report, tokens
 // included (seen in a test dump). From here on getenv() reads heap copies, which the minidump
 // doesn't hold, and the strings on the stack are cleared. First in main(), before anything keeps a getenv() pointer.
+// Only those above this function's frame are cleared (the stack grows down): an entry something put in before main()
+// (putenv from an injected library's constructor) can be a read-only literal or libc's own heap string.
 void crashreport_move_env(void) {
     size_t n = 0;
     while (environ[n]) n++;
@@ -365,7 +368,9 @@ void crashreport_move_env(void) {
     e[n] = NULL;
     char **old = environ;
     environ = e;
-    for (size_t i = 0; i < n; i++) memset(old[i], 0, strlen(old[i]));
+    uintptr_t frame = (uintptr_t)__builtin_frame_address(0);
+    for (size_t i = 0; i < n; i++)
+        if ((uintptr_t)old[i] > frame) memset(old[i], 0, strlen(old[i]));
 }
 #else
 void crashreport_move_env(void) {}  // (Windows: crashpad leaves the environment block out, tools/build_sentry.sh)
