@@ -385,7 +385,16 @@ static bool main_stack(uintptr_t *lo, uintptr_t *hi) {
     bool ok = !pthread_attr_getstack(&a, &addr, &size);
     pthread_attr_destroy(&a);
     *lo = (uintptr_t)addr, *hi = *lo + size;
-    return ok && size;
+    if (!ok || !size) return false;
+    // glibc gives the main thread's top as the page above __libc_stack_end (argc's place), not the stack mapping's
+    // end: the kernel's strings above it can lie past that page (some launches on the Linux VM: then none counted
+    // as on the stack). The last string the kernel writes there, the program path (AT_EXECFN), ends the block.
+    uintptr_t fn = (uintptr_t)getauxval(AT_EXECFN);
+    if (fn > *lo && fn - *lo < (64u << 20)) {
+        uintptr_t end = fn + strlen((const char *)fn) + 1;
+        if (end > *hi) *hi = end;
+    }
+    return true;
 #endif
 }
 void crashreport_move_env(int argc, char **argv, char **envp, char **apple) {
