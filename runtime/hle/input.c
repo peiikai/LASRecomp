@@ -426,9 +426,28 @@ static bool pad_at_rest(void) {
     int32_t lx = pad_lx, ly = pad_ly, rx = pad_rx, ry = pad_ry;
     return !pad_buttons && abs(lx) < 8000 && abs(ly) < 8000 && abs(rx) < 8000 && abs(ry) < 8000;
 }
+#ifdef __ANDROID__
+// A gamepad with no axis at all isn't a controller to play with: a phone's fingerprint sensor can register one (the
+// OnePlus 7 Pro's "gf_input": navigation keys and a BTN_EAST, so Android and SDL call it a gamepad); taken as the pad,
+// the touch controls hid and never came back. Never the pad read, so the touch controls stay. After mamcjr's
+// LASRecompAndroid (MIT, 71f6a4a; from its author's BOTWRecomp #477). LARECOMP_PAD_ANY=1: every gamepad counts.
+static bool pad_usable(SDL_Gamepad *g) {
+    static int any = -1;
+    if (any < 0) any = getenv("LARECOMP_PAD_ANY") && atoi(getenv("LARECOMP_PAD_ANY"));
+    if (any || SDL_GetNumJoystickAxes(SDL_GetGamepadJoystick(g)) != 0) return true;
+    static SDL_JoystickID logged;
+    if (logged != SDL_GetGamepadID(g)) {
+        logged = SDL_GetGamepadID(g);
+        LOG("[input] %s has no axes: not a controller, left out (LARECOMP_PAD_ANY=1: counted)\n", SDL_GetGamepadName(g));
+    }
+    return false;
+}
+#else
+static bool pad_usable(SDL_Gamepad *g) { (void)g; return true; }
+#endif
 static void use_pad(SDL_JoystickID id, const char *why) {
     SDL_Gamepad *g = SDL_GetGamepadFromID(id);
-    if (!g || g == pad) return;
+    if (!g || g == pad || !pad_usable(g)) return;
     if (pad) {
         led_restore("controller changed");
         SDL_RumbleGamepad(pad, 0, 0, 0);
