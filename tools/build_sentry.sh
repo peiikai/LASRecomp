@@ -12,13 +12,34 @@ VER=0.13.6
 SHA=fef7a0a0de0cb621fe73d9815068b378b14a40e4c105f39d5b64f27ce16bec83
 P=${SENTRY_PREFIX:-$PWD/build/sentry}
 S=$P-src
-[ -f "$P/lib/libsentry.a" ] && { echo "$P: built already (delete it to rebuild)"; exit 0; }
+# (PATCHES: what this script changes in sentry's source; a build without them - an older build/sentry - is built again)
+PATCHES="no-environment-block-1"
+[ -f "$P/lib/libsentry.a" ] && [ "$(cat "$P/patches" 2>/dev/null)" = "$PATCHES" ] &&
+    { echo "$P: built already (delete it to rebuild)"; exit 0; }
 mkdir -p "$S"
 [ -f "$S/sentry-native-$VER.zip" ] || curl -fsSL -o "$S/sentry-native-$VER.zip.part" \
     "https://github.com/getsentry/sentry-native/releases/download/$VER/sentry-native.zip" &&
     { [ -f "$S/sentry-native-$VER.zip" ] || mv "$S/sentry-native-$VER.zip.part" "$S/sentry-native-$VER.zip"; }
 echo "$SHA  $S/sentry-native-$VER.zip" | (command -v shasum >/dev/null && shasum -a 256 -c --quiet || sha256sum -c --quiet)
 rm -rf "$S/src" && mkdir -p "$S/src" && (cd "$S/src" && unzip -q "../sentry-native-$VER.zip")
+# Windows minidumps leave out the process environment: crashpad's handler copies the PEB's environment block into
+# every dump (ProcessSnapshotWin::InitializePebData, no option to turn it off), and with it every variable of the
+# shell or session the game was started from, tokens included (seen in a Windows test dump). Paths that hold the user
+# name stay (command line, current folder, the program's and modules' paths). The game keeps its environment (DLL and
+# driver search, child processes); only the dump goes without it. macOS / Linux: runtime/crashreport.cpp
+# crashreport_move_env.
+F="$S/src/external/crashpad/snapshot/win/process_snapshot_win.cc"
+grep -q '^      process_parameters\.Environment,$' "$F" ||
+    { echo "build_sentry: crashpad's environment capture not found (crashpad changed: look again)" >&2; exit 1; }
+N=$(wc -l < "$F")
+awk '/^  AddMemorySnapshot\($/ { held = $0; next }
+     held != "" && /^      process_parameters\.Environment,$/ { held = ""; skip = 2; next }
+     held != "" { print held; held = "" }
+     skip > 0 { skip--; next }
+     { print }' "$F" > "$F.new" && mv "$F.new" "$F"
+[ $((N - $(wc -l < "$F"))) = 4 ] && ! grep -q 'process_parameters\.Environment' "$F" ||
+    { echo "build_sentry: crashpad's environment capture not removed as expected" >&2; exit 1; }
+echo "build_sentry: crashpad environment capture removed"
 
 args=(-G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX="$P"
       -DSENTRY_BACKEND=crashpad -DSENTRY_BUILD_SHARED_LIBS=OFF -DSENTRY_BUILD_TESTS=OFF -DSENTRY_BUILD_EXAMPLES=OFF
@@ -38,3 +59,4 @@ cmake -S "$S/src" -B "$S/build" "${args[@]}"
 cmake --build "$S/build" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)"
 cmake --install "$S/build"
 ls "$P"/bin/crashpad_handler* >/dev/null
+echo "$PATCHES" > "$P/patches"

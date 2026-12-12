@@ -8,6 +8,10 @@
 extern "C" {
 #endif
 
+// First thing in main(): the environment's strings copied to the heap and the originals cleared - macOS and Linux keep
+// them at the top of the main thread's stack, which a crash report's minidump holds whole. main()'s arguments: envp
+// (NULL where SDL calls main), apple (macOS's fourth; NULL elsewhere).
+void crashreport_move_env(int argc, char **argv, char **envp, char **apple);
 // Started in main() once the data folder and settings are known (not for --prepare / --list-settings / --build-ios).
 // Before the game's own crash handlers are installed, so ours run first and hand the crash on (runtime/platform/*).
 void crashreport_init(void);
