@@ -332,8 +332,53 @@ void vk_log_memory(const char *why) {
 }
 
 // ---- pipeline cache file
+#ifdef __ANDROID__
+// One file per driver (cache/vk_pipelines-<driver version>-<cache UUID>.bin, with its .tag), after mamcjr's
+// LASRecompAndroid (MIT, 94a33fe; from its author's Swap2-Native). With one file for every driver, switching between a
+// custom driver (Turnip) and the phone's own threw the whole cache away each time: the other driver's file failed its
+// tag, the start compiled every pipeline again, and the next save overwrote it. Files another build left (their tag
+// names another version, so no driver can use them) are removed at this one's first save; so is the old single file.
+static char pcache_file[96], pcache_tagf[100];
+static void pcache_names(void) {
+    if (pcache_file[0]) return;
+    const uint8_t *u = g_vk.props.pipelineCacheUUID;
+    snprintf(pcache_file, sizeof pcache_file, "cache/vk_pipelines-%08x-%02x%02x%02x%02x%02x%02x%02x%02x.bin",
+             g_vk.props.driverVersion, u[0], u[1], u[2], u[3], u[12], u[13], u[14], u[15]);
+    snprintf(pcache_tagf, sizeof pcache_tagf, "%s.tag", pcache_file);
+}
+#define PCACHE_FILE (pcache_names(), pcache_file)
+#define PCACHE_TAG (pcache_names(), pcache_tagf)
+static void pcache_remove_stale(void) {
+    extern const char *larecomp_version(void);  // runtime/ui/launcher.mm
+    remove("cache/vk_pipelines.bin");
+    remove("cache/vk_pipelines.bin.tag");
+    DIR *d = opendir("cache");
+    if (!d) return;
+    char ver[128];
+    snprintf(ver, sizeof ver, "%s ", larecomp_version());
+    for (struct dirent *e; (e = readdir(d));) {
+        size_t n = strlen(e->d_name);
+        if (strncmp(e->d_name, "vk_pipelines-", 13) || n < 8 || strcmp(e->d_name + n - 8, ".bin.tag")) continue;
+        char tagp[300], have[128] = "";
+        snprintf(tagp, sizeof tagp, "cache/%s", e->d_name);
+        FILE *f = fopen(tagp, "rb");
+        if (!f) continue;
+        size_t got = fread(have, 1, sizeof have - 1, f);
+        fclose(f);
+        have[got] = 0;
+        if (!strncmp(have, ver, strlen(ver))) continue;  // (this build's: another driver's, kept)
+        char binp[300];
+        snprintf(binp, sizeof binp, "%.*s", (int)strlen(tagp) - 4, tagp);
+        remove(binp);
+        remove(tagp);
+        LOG("[vk] pipeline cache: removed %s (another build's)\n", binp);
+    }
+    closedir(d);
+}
+#else
 #define PCACHE_FILE "cache/vk_pipelines.bin"
 #define PCACHE_TAG "cache/vk_pipelines.bin.tag"
+#endif
 static size_t pcache_saved;  // bytes of the last save (or load)
 void vk_pipeline_cache_save(void);
 
@@ -1038,6 +1083,10 @@ void vk_pipeline_cache_save(void) {
             char tag[512];
             pipeline_cache_tag(tag, sizeof tag);
             if (!shader_cache_tag_ok(PCACHE_TAG, tag)) shader_cache_tag_write(PCACHE_TAG, tag);
+#ifdef __ANDROID__
+            static bool cleaned;
+            if (!cleaned) cleaned = true, pcache_remove_stale();
+#endif
             pcache_saved = sz;
             LOG("[vk] pipeline cache: saved %zu bytes\n", sz);
         }
