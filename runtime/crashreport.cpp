@@ -389,8 +389,9 @@ static bool main_stack(uintptr_t *lo, uintptr_t *hi) {
     // glibc gives the main thread's top as the page above __libc_stack_end (argc's place), not the stack mapping's
     // end: the kernel's strings above it can lie past that page (some launches on the Linux VM: then none counted
     // as on the stack). The last string the kernel writes there, the program path (AT_EXECFN), ends the block.
+    // (measured from that reported top, not the bottom: with a large or unlimited stack limit the bottom is far away)
     uintptr_t fn = (uintptr_t)getauxval(AT_EXECFN);
-    if (fn > *lo && fn - *lo < (64u << 20)) {
+    if (fn >= *hi && fn - *hi < (64u << 20)) {
         uintptr_t end = fn + strlen((const char *)fn) + 1;
         if (end > *hi) *hi = end;
     }
