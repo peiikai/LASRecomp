@@ -662,6 +662,11 @@ static void create_device(void) {
     bool fault = has_ext(ep, ne, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);  // device-lost diagnostics (vk_device_fault_report)
     if (fault) ext[n_ext++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
     g_fault_ext = fault;
+    // GPU breadcrumbs (exec.c bc_mark): a hang ends in "device lost" with no fault address - the driver timed the GPU
+    // out (#1014, RX 5700 XT on AMD's Windows driver) - and only markers the GPU wrote as it went say what it was on
+    const char *bce = getenv("LARECOMP_VK_BREADCRUMBS");
+    bool marker = has_ext(ep, ne, VK_AMD_BUFFER_MARKER_EXTENSION_NAME) && !(bce && !atoi(bce));
+    if (marker) ext[n_ext++] = VK_AMD_BUFFER_MARKER_EXTENSION_NAME;
     bool budget = has_ext(ep, ne, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);  // (real per-heap budgets: vk_log_memory)
     if (budget) ext[n_ext++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
     // pipeline-building features: logged below (issue #92); dynamic vertex input used, the library one only measured
@@ -962,6 +967,7 @@ static void create_device(void) {
     volkLoadDevice(g_vk.dev);
 #endif
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
+    if (marker) g_vk.buffer_marker = (PFN_vkCmdWriteBufferMarkerAMD)vkGetDeviceProcAddr(g_vk.dev, "vkCmdWriteBufferMarkerAMD");
     if (g_vk.vids) {
         g_vk.set_vertex_input = (PFN_vkCmdSetVertexInputEXT)vkGetDeviceProcAddr(g_vk.dev, "vkCmdSetVertexInputEXT");
         if (!g_vk.set_vertex_input) g_vk.vids = false;

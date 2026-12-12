@@ -733,6 +733,21 @@ void rec_CmdWriteTimestamp2(VkCommandBuffer cb, VkPipelineStageFlags2 stage, VkQ
     CMD_QUEUE(CmdWriteTimestamp2, cb, stage, pool, query);
 }
 
+// (through g_vk.buffer_marker: an extension's command, not a loader export)
+CMD_ARGS(CmdWriteBufferMarkerAMD, VkPipelineStageFlagBits stage; VkBuffer buf; VkDeviceSize off; uint32_t value;)
+static void CmdWriteBufferMarkerAMD_run(const void *p) {
+    const CmdWriteBufferMarkerAMDArgs *a = p;
+    g_vk.buffer_marker(a->cb, a->stage, a->buf, a->off, a->value);
+}
+void rec_CmdWriteBufferMarkerAMD(VkCommandBuffer cb, VkPipelineStageFlagBits stage, VkBuffer buf, VkDeviceSize off, uint32_t value) {
+    CmdWriteBufferMarkerAMDArgs args = {cb, stage, buf, off, value};
+    if (on <= 0) { CmdWriteBufferMarkerAMD_run(&args); return; }
+    ENQ_T0();
+    *(CmdWriteBufferMarkerAMDArgs *)push(CmdWriteBufferMarkerAMD_run, sizeof args, 0) = args;
+    commit();
+    ENQ_END();
+}
+
 CMD_ARGS(CmdSetBlendConstants, float c[4];)
 static void CmdSetBlendConstants_run(const void *p) { const CmdSetBlendConstantsArgs *a = p; vkCmdSetBlendConstants(a->cb, a->c); }
 void rec_CmdSetBlendConstants(VkCommandBuffer cb, const float c[4]) {

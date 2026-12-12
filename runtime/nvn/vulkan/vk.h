@@ -57,6 +57,9 @@ typedef struct {
     // baked into each pipeline - fewer pipelines. Off: no extension / feature, or LARECOMP_VK_DYN_VERTEX=0.
     bool vids;
     PFN_vkCmdSetVertexInputEXT set_vertex_input;
+    // VK_AMD_buffer_marker (device.c): GPU breadcrumbs, so a device loss names the work the GPU was on (exec.c bc_mark,
+    // #1014). NULL: off (no extension, or LARECOMP_VK_BREADCRUMBS=0).
+    PFN_vkCmdWriteBufferMarkerAMD buffer_marker;
     // LARECOMP_VK_GPL_PROBE=1 only (exec.c gpl_probe, measurement): VK_EXT_graphics_pipeline_library enabled
     bool gpl_probe;
     bool map_placed, unmap_reserve;  // VK_EXT_map_memory_placed: driver memory mapped at a given address (exec.c guest_heap_dmabuf)
