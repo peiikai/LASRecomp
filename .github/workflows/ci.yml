@@ -510,7 +510,7 @@ jobs:
           location: C:\ci-msys2
           update: true
           install: make git python curl tar xz unzip
-          pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
+          pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p curl:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
             vulkan-memory-allocator:p
       - name: App builds
         run: make -j"$(nproc)" build/lasrecomp.exe
@@ -626,13 +626,14 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       # MSYS2 on C: (NTFS): on the runner's ReFS D: clang.exe (a hard link of clang++.exe) builds .c files as C++
+      # curl: MSYS2's FFmpeg needs libcurl-4.dll but doesn't depend on curl, so without it nothing that links it starts.
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANGARM64
           location: C:\ci-msys2
           update: true
           install: make git curl unzip
-          pacboy: clang:p lld:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
+          pacboy: clang:p lld:p python:p sdl3:p ffmpeg:p curl:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
             vulkan-memory-allocator:p
       - name: App builds
         run: make -j"$(nproc)" build/lasrecomp.exe

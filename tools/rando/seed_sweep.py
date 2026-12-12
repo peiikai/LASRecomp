@@ -35,7 +35,8 @@ LAS = os.path.join(ROOT, 'third_party', 'LAS-Randomizer')
 # seeds reported unbeatable (made by older builds; with the fix they come out different, and must be beatable)
 FIXED = ['MBHMM-13FR6-2000W-40GAZ-X700Z',  # #144: shovel in the Pothole Field, all 5 golden leaves buried
          'MBME8-68NR6-2000W-48GTZ-X700Y',  # #81: shovel next to the Tail Key chest, feather / rooster / powder buried
-         '5F5HF-AB703-5RKZW-E4VTZ-9D100-0035Z']  # entrance shuffle: the Flippers in a toadstool clearing bush (bush-05A-1)
+         '5F5HF-AB703-5RKZW-E4VTZ-9D100-0035Z',  # entrance shuffle: the Flippers in a toadstool clearing bush (bush-05A-1)
+         'NFAVT-6YJ07-4000W-4CSVZ-S9030-00014']  # #950: shopsanity, the Bow before the shop's arrows (shelves 3 and 4 sell arrows and bombs now)
 
 # ---- seed IDs (runtime/ui/rando_tab.mm)
 B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
