@@ -428,11 +428,14 @@ void crashreport_move_env(int argc, char **argv, char **envp, char **apple) {
         g_env_scrub = "strings", g_env_cleared = named;
     } else {
         // no stack bounds (glibc reads them from /proc/self/maps) or none of envp's strings inside them (a split
-        // stack mapping, musl): the strings envp names above this function's frame - the stack grows down, and
-        // libraries and the heap lie below it on Linux
+        // stack mapping, musl): on Linux the strings envp names above this function's frame - the stack grows down,
+        // and libraries and the heap lie below it. Not on macOS: the shared cache and malloc's large zones lie above
+        // the main stack there (a putenv literal would fault), and its stack bounds are always known.
+#ifndef __APPLE__
         uintptr_t frame = (uintptr_t)__builtin_frame_address(0);
         for (size_t i = 0; envp[i]; i++)
             if ((uintptr_t)envp[i] > frame) memset(envp[i], 0, strlen(envp[i])), g_env_cleared++;
+#endif
         g_env_scrub = g_env_cleared ? "strings above the frame" : "nothing";
     }
 }
