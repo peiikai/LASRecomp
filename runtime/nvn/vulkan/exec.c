@@ -559,7 +559,7 @@ static char bc_ring[4096][120];
 static void bc_init(void) {
     if (!g_vk.buffer_marker) return;
     const char *e = getenv("LARECOMP_VK_BREADCRUMBS");
-    bc_level = e ? atoi(e) : 1;
+    bc_level = e ? atoi(e) : 2;  // (test-1014-breadcrumbs: each draw too)
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 256, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST, .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                                   .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT};
