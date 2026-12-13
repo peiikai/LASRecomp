@@ -1778,6 +1778,7 @@ static void begin_pass(void) {
         LOG(", samples %u\n", pass_samples);
     }
     rec_CmdBeginRendering(cb, &ri);
+    bc_mark(cb, 1, "  pass begun (%ux%u)", ri.renderArea.extent.width, ri.renderArea.extent.height);  // (its load / clear done)
     ss_forget();  // (whatever ran between the passes may have set its own state)
     in_pass = true;
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
@@ -7840,6 +7841,7 @@ static bool scratch_image(ScratchImage *si, uint32_t w, uint32_t h, VkFormat fmt
 static void depth_blit_via_color(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy,
                                  int sw, int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh) {
     if (s->samples != 1 || d->samples != 1) return;  // (buffer copies and blits are single-sample only, as before)
+    bc_mark(cb, 1, "  depth copy through a colour image (%dx%d -> %dx%d)", sw, sh, dw, dh);
     // bits per texel of the depth aspect in a buffer: 4 (D32 / X8_D24 variants) or 2 (D16)
     uint32_t bpp = s->format == VK_FORMAT_D16_UNORM || s->format == VK_FORMAT_D16_UNORM_S8_UINT ? 2 : 4;
     VkFormat cf = bpp == 2 ? VK_FORMAT_R16_UINT : VK_FORMAT_R32_UINT;
@@ -7960,6 +7962,8 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     if (naliases) s = alias_read(st_)->backend;
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);
+    bc_mark(cb, 1, "copy texture %ux%u fmt %#x lv%u (%dx%d) -> %ux%u fmt %#x lv%u (%dx%d)%s", s->width, s->height, st_->format, slv, sw, sh,
+            d->width, d->height, dt->format, dlv, dw, dh, s->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? " depth" : "");
     VkImageAspectFlags sa = s->aspect, da = d->aspect;
     if (!mirror_y && s->samples > 1 && d->samples == 1 && sw == dw && sh == dh && s->format == d->format && !(sa & VK_IMAGE_ASPECT_DEPTH_BIT)) {
         VkImageResolve rv = {.srcSubresource = {sa, slv, sly, 1}, .srcOffset = {sx0, sy0, 0}, .dstSubresource = {da, dlv, dly, 1},
@@ -8403,6 +8407,7 @@ static void post_pass_ex(VkCommandBuffer cb, const char *fs, const VkImageView *
 static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy,
                                 int sw, int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh) {
     if (s->samples != 1 || d->samples != 1 || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return false;
+    bc_mark(cb, 1, "  depth upsample draw (%dx%d -> %dx%d)", sw, sh, dw, dh);
     static VkPipeline pipes[4];
     static VkFormat fmts[4];
     VkFormat df = d->format;
