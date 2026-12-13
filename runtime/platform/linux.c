@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #ifdef __ANDROID__
+#include <android/api-level.h>
 #include <android/log.h>
 #include <sys/system_properties.h>
 #include <unwind.h>
@@ -92,6 +93,12 @@ static bool wt_register(uint64_t lo, uint64_t hi) {
 static void wt_init(uint64_t lo, uint64_t hi) {
     const char *e = getenv("LARECOMP_WRITE_TRACKING");
     if (e && !atoi(e)) return;
+#ifdef __ANDROID__
+    // Android 11's app seccomp filter has no userfaultfd (allowed from Android 12): the call is a SIGSYS that ends the
+    // app while libmain loads (this runs from reserve_guest_space), before the log is open - #1016, a Realme X50 on
+    // Android 11 closing on a black screen. No Android kernel has the 6.7 features yet either.
+    if (android_get_device_api_level() < 31) { fprintf(stderr, "[plat] no page write tracking: Android 11\n"); return; }
+#endif
     // user-mode faults only: allowed without privileges (vm.unprivileged_userfaultfd=0); the asynchronous protection
     // is lifted by the kernel either way, also for its own writes (read() into guest memory)
     g_uffd = (int)syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK | UFFD_USER_MODE_ONLY);
