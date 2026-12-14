@@ -89,14 +89,18 @@ Settings g_settings = {
 // regionJP/JPja, regionKR/KRkr, regionTW/TWch, regionCN/CNch), and the game picks one from the system language it
 // reads back (runtime/services/am.c), exactly as it does on the console. Codes as the Switch reports them, except for
 // the Chinese ones: the game only recognizes zh-Hans / zh-Hant and falls back to Japanese when told zh-CN / zh-TW.
+// Spanish is two: es is Spain's (EUes), es-419 Latin America's (USes), as the console's own setting has them (issue
+// #1015). British English (en-GB, EUen) and Canadian French (fr-CA, USfr) would go in the same way.
 // Then the menus' own (N_GAME_LANGUAGES on): the game has no text in them, its text stays English.
-const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "es", "fr", "de", "it", "nl", "ru", "ko",
+const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "es", "es-419", "fr", "de", "it", "nl", "ru", "ko",
                                                    "zh-Hans", "zh-Hant", "pt-BR"};
-const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English", "Spanish", "French", "German",
-                                                   "Italian", "Dutch", "Russian", "Korean", "Chinese (Simplified)",
-                                                   "Chinese (Traditional)", "Portuguese (Brazil)"};
-const char *const g_language_endonyms[N_LANGUAGES] = {"Auto", "日本語", "English", "Español", "Français", "Deutsch",
-                                                      "Italiano", "Nederlands", "Русский", "한국어", "简体中文", "繁體中文",
+const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English", "Spanish",
+                                                   "Spanish (Latin America)", "French", "German", "Italian", "Dutch",
+                                                   "Russian", "Korean", "Chinese (Simplified)", "Chinese (Traditional)",
+                                                   "Portuguese (Brazil)"};
+const char *const g_language_endonyms[N_LANGUAGES] = {"Auto", "日本語", "English", "Español",
+                                                      "Español (Latinoamérica)", "Français", "Deutsch", "Italiano",
+                                                      "Nederlands", "Русский", "한국어", "简体中文", "繁體中文",
                                                       "Português (Brasil)"};
 
 // A locale name ("es_ES.UTF-8", "zh-Hans-CN", "ja-JP", "zh_TW") -> one of the game's codes, NULL for none of its
@@ -124,6 +128,10 @@ static const char *match_locale(const char *e) {
     static const struct { const char *loc, *code; } map[] = {{"ja", "ja"}, {"ko", "ko"}, {"ru", "ru"}, {"nl", "nl"},
                                                              {"de", "de"}, {"it", "it"}, {"fr", "fr"}, {"es", "es"},
                                                              {"en", "en-US"}, {"pt", "pt-BR"}};
+    // Spanish with a region other than Spain's (es-MX, es_AR.UTF-8, es-419): Latin America's, as on the console
+    if (!strcmp(l, "es") && (e[2] == '_' || e[2] == '-') &&
+        !(tolower((unsigned char)e[3]) == 'e' && tolower((unsigned char)e[4]) == 's' && !isalnum((unsigned char)e[5])))
+        return "es-419";
     for (size_t i = 0; i < sizeof map / sizeof *map; i++)
         if (!strcmp(l, map[i].loc)) return map[i].code;
     return NULL;
