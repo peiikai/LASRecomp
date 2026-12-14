@@ -1405,6 +1405,10 @@ void vk_exec_init(void) {
             maxwell_glsl_quad_deriv ? "through derivatives" : "as subgroup shuffles", qe ? "LARECOMP_VK_QUAD_DERIV" :
             frag ? "the driver has them in fragment shaders" : "the driver has no subgroups in fragment shaders",
             sgp.supportedStages, sgp.supportedOperations);
+        // (translate.c quad_lod) the LOD of discarding shaders' samples from the quad's live pixels: needs ballots too
+        maxwell_glsl_quad_lod = frag && (sgp.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT);
+        LOG("[vk] discarding shaders' sample LOD from the quad's live pixels: %s\n",
+            getenv("LARECOMP_NO_QUAD_LOD") ? "off (LARECOMP_NO_QUAD_LOD)" : maxwell_glsl_quad_lod && !maxwell_glsl_quad_deriv ? "on" : "off (no fragment ballots / shuffles)");
     }
     {   // the HSV recolour behind a specialization constant (shader.h maxwell_glsl_tint_branch), by default on Adreno and
         // Mali: unused, its code still cost Turnip 40% of the house's lit pass (720p, Adreno 650: 8.3 -> 5.0 ms without
