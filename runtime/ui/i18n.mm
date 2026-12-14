@@ -60,10 +60,11 @@ const char *const k_zh_hant[][2] = {
 const char *const k_pt_br[][2] = {
 #include "lang/pt-BR.inc"
     {NULL, NULL}};
-// by g_language_codes index (Auto and English: none)
-const Pair *const k_tables[N_LANGUAGES] = {NULL, k_ja, NULL, k_es, k_fr, k_de, k_it, k_nl, k_ru, k_ko, k_zh_hans, k_zh_hant,
-                                           k_pt_br};
-enum { L_JA = 1, L_EN = 2, L_RU = 8, L_KO = 9, L_ZH_HANS = 10, L_ZH_HANT = 11 };
+// by g_language_codes index (Auto and English: none). The regional ones (en-GB, es-419, fr-CA) share their language's
+// menus: one table each.
+const Pair *const k_tables[N_LANGUAGES] = {NULL, k_ja, NULL, NULL, k_es, k_es, k_fr, k_fr, k_de, k_it, k_nl, k_ru, k_ko,
+                                           k_zh_hans, k_zh_hant, k_pt_br};
+enum { L_JA = 1, L_EN = 2, L_RU = 11, L_KO = 12, L_ZH_HANS = 13, L_ZH_HANT = 14 };
 
 struct Table {
     std::unordered_map<std::string_view, const char *> text;
