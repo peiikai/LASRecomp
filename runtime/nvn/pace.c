@@ -174,6 +174,41 @@ static bool hold_30(bool on) {
     return held;
 }
 
+// The FPS row's 30 or 60 (Dynamic resolution off; issue #1017, as ReTri): the player's frame rate, fixed - neither this
+// pacer nor the game's own frame controller switches it. Auto is the pacer as above. On an Arc 140T (Mesa ANV) the
+// pacer held 30 where 60 fit: held, the GPU clocked down and took ~19 ms a frame against ~11 at 60, and the game's own
+// controller (LARECOMP_PACE=0) fell to 30 after each hitch and took seconds to come back for the same reason. Fixed 60
+// plays a frame that misses its vsync in slow motion (one world step a frame), as ReTri's 60 does.
+static int pace_fixed(void) {
+#ifdef PACE_TEST
+    return 0;
+#else
+    if (g_settings.dyn_res) return 0;
+    return g_settings.fps == FPS_TARGET_30 ? 30 : g_settings.fps == FPS_TARGET_60 ? 60 : 0;
+#endif
+}
+
+// Fixed 60: the most extra vsyncs the game's frame controller may choose (+0x4e3, normally 1) is 0 while it lasts, so
+// a late frame can't take it to its 30 fps mode; the game's own value again after. Re-asserted every frame.
+static void fix_60(bool on) {
+    static bool held;
+    static uint8_t saved;
+#ifdef PACE_TEST
+    extern uint64_t pace_test_game_mgr;
+    uint64_t fw = pace_test_game_mgr;
+#else
+    uint64_t fw = *(volatile uint64_t *)(uintptr_t)GA(GAME_MGR);
+#endif
+    if (!fw) { held = false; return; }  // (between boots / before the game set up)
+    volatile uint8_t *max = (volatile uint8_t *)(uintptr_t)(fw + FW_MIN_EXTRA_VSYNCS + 1);
+    if (on) {
+        if (*max) saved = *max, held = true, *max = 0;
+    } else if (held) {
+        if (!*max) *max = saved;
+        held = false;
+    }
+}
+
 // The held 30 fps mode's present interval (see above): called last in each frame's pace_frame, after its present. The
 // game then waits for the next vsync (a frame that took 20 ms is shown 33 ms after the one before it: the wait is
 // for the next vsync, not one already passed). Held, a frame that started after vsync S may not let the game start
@@ -213,12 +248,12 @@ void pace_hitch(const char *why) {
     __atomic_store_n(&hitch_at, plat_now_ns(), __ATOMIC_RELEASE);
 }
 
-// Any thread: a user setting changed the GPU's load (what: "resolution", "upscaler", "anti-aliasing"); pace_frame
-// starts over on its next frame (see above).
+// Any thread: a user setting changed the GPU's load (what: "resolution", "upscaler", "anti-aliasing", "FPS target");
+// pace_frame starts over on its next frame (see above).
 static const char *reset_what;
 void pace_settings_changed(const char *what) {
     pace_hitch(what[0] == 'r' ? "a resolution setting change" : what[0] == 'u' ? "an upscaler setting change"
-                                                                               : "an anti-aliasing setting change");
+               : what[0] == 'F' ? "an FPS setting change" : "an anti-aliasing setting change");
     __atomic_store_n(&reset_what, what, __ATOMIC_RELEASE);
 #ifndef PACE_TEST
     extern void interp_budget_reset(void);  // (frame interpolation's GPU budget: interp.c)
@@ -325,6 +360,10 @@ void pace_frame(void) {
     spike_test();
     static int on = -1;
     if (on < 0) { const char *e = getenv("LARECOMP_PACE"); on = !e || atoi(e) != 0; }
+    int fixed = pace_fixed();
+    fix_60(fixed == 60);
+    if (fixed) pace_slow = false;  // (30 is held by pace_target_30 instead, as Dynamic's target 30)
+    bool pacing = on && !fixed;
     static uint64_t last, last_wait;
     static uint8_t over[60];  // (bit 0: over - busy or late; bit 1: over by busy time; bit 2: over by CPU time)
     static float recent[60];  // the last 60 frames' cost (ms at 60 fps)
@@ -368,7 +407,7 @@ void pace_frame(void) {
     static int gpu_said;    // (logged once per hold: the CPU had headroom but the GPU didn't)
     static int cpu_clear;   // gameplay frames in a row with clear headroom by CPU time alone
     const char *reset = __atomic_exchange_n(&reset_what, (const char *)NULL, __ATOMIC_ACQ_REL);
-    if (reset && on) {  // a user setting changed the GPU's load: the hold and the backoff start over (see above)
+    if (reset && pacing) {  // a user setting changed the GPU's load: the hold and the backoff start over (see above)
         LOG("[pace] %s setting changed: back-off cleared, trying 60\n", reset);
         pace_slow = late_hold = trying = false, backoff = 1, back_at = 0, try_gpu60 = -1;
         clear = calm = cpu_clear = try_n = 0, scene = 0, gpu_said = 0;
@@ -376,7 +415,7 @@ void pace_frame(void) {
         memset(over, 0, sizeof over);
         memset(recent, 0, sizeof recent);
     }
-    if (__atomic_exchange_n(&try_60, 0, __ATOMIC_ACQ_REL) && on && pace_slow) {  // (see above)
+    if (__atomic_exchange_n(&try_60, 0, __ATOMIC_ACQ_REL) && pacing && pace_slow) {  // (see above)
         LOG("[pace] dynamic resolution looks for 60: trying 60\n");
         pace_slow = late_hold = trying = false, back_at = now, try_back = true, gpu_back = gpu_avg;
         clear = calm = cpu_clear = try_n = 0, gpu_said = 0;
@@ -393,7 +432,7 @@ void pace_frame(void) {
             __atomic_store_n(&hitch_why, (const char *)why, __ATOMIC_RELAXED);
             __atomic_store_n(&hitch_at, now, __ATOMIC_RELEASE);
         }
-        hold_cadence(hold_30(pace_slow && on));
+        hold_cadence(hold_30(pace_slow && pacing));
         return;
     }
     double busy = (p > wt ? p - wt : 0) / 1e6;
@@ -472,7 +511,10 @@ void pace_frame(void) {
     if (grace) {
         if (ha != grace_of) grace_of = ha, ign_n = 0, ign_why = hw;
         ign_n++, ign_busy += b, ign_late += late && !b;
-        if (!on) return;
+        if (!pacing) {
+            if (fixed) hold_cadence(hold_30(false));
+            return;
+        }
         hold_cadence(hold_30(pace_slow));
         return;
     }
@@ -482,7 +524,10 @@ void pace_frame(void) {
     over[idx] = (uint8_t)(o | b << 1 | c << 2);
     recent[idx] = (float)(late && p / 1e6 > cost ? p / 1e6 : cost);
     idx = (idx + 1) % 60;
-    if (!on) return;  // (measured and counted all the same: LARECOMP_LOG_PACE, the stats)
+    if (!pacing) {  // (measured and counted all the same: LARECOMP_LOG_PACE, the stats)
+        if (fixed) hold_cadence(hold_30(false));  // (fixed 30: held by pace_target_30)
+        return;
+    }
     float med = median60(recent);
     if (!pace_slow && back_at && backoff > 1 && now - back_at > 60000000000ull) {
         backoff = 1;

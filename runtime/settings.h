@@ -16,7 +16,8 @@ enum { UPSCALE_BILINEAR = 0, UPSCALE_METALFX = 1 /* macOS */, UPSCALE_FSR1 = 2 /
 enum { AA_OFF = 0, AA_SMAA = 1 };
 // the game's shadow map: none, half the Switch's size, or 1 to 4 times it (output_scale_shadow). In menu order.
 enum { SHADOW_OFF = 0, SHADOW_HALF, SHADOW_DEFAULT, SHADOW_2X, SHADOW_3X, SHADOW_4X };
-enum { FPS_TARGET_60 = 0, FPS_TARGET_30 = 1, FPS_TARGET_MIXED = 2 };  // Internal FPS target (pace.c pace_target_30)
+// FPS target (pace.c pace_target_30); AUTO only for the FPS row (g_settings.fps): the frame pacer decides
+enum { FPS_TARGET_60 = 0, FPS_TARGET_30 = 1, FPS_TARGET_MIXED = 2, FPS_TARGET_AUTO = 3 };
 enum { AO_SWITCH = 0, AO_HIGH = 1, AO_OFF = 2 };  // the game's ambient occlusion: the Switch's size, up to twice it (output_scale_ao), or none
 enum { PROMPTS_AUTO = 0, PROMPTS_NINTENDO = 1, PROMPTS_XBOX = 2, PROMPTS_PLAYSTATION = 3 };
 enum { DPAD_NOTHING = 0, DPAD_ITEMS = 1, DPAD_MOVE = 2 };
@@ -50,6 +51,7 @@ typedef struct {
     int ao_quality;      // AO_*: the resolution of the game's ambient occlusion
     int shadow_quality;  // SHADOW_*: the resolution of the game's shadow map
     int fps_target;      // FPS_TARGET_*: the game's 30 or 60 fps mode, or 30 outdoors (the Field) and 60 indoors
+    int fps;             // FPS_TARGET_AUTO / _30 / _60: the FPS row under Resolution, in effect while Dynamic is off
     int dyn_min;         // Dynamic resolution's lowest render height in lines: 360, 540 or 720
     float volume;        // master volume, 1 = 100%
     int audio_out;       // AUDIO_OUT_*: speaker layout of the game's sound (runtime/services/audio.c)
@@ -163,9 +165,9 @@ extern const char *const g_weathers[N_WEATHERS];  // (by WEATHER_*: Off, Rain, S
 extern const char *const g_enemy_colour_modes[N_ENEMY_COLOUR_MODES];  // (the menu's names)
 
 extern Settings g_settings;
-// The FPS target in effect: Dynamic resolution's own (user 2026-11-12) - with a resolution of the player's choosing
-// the frame pacer decides (pace.c), as at 60
-static inline int settings_fps_target(void) { return g_settings.dyn_res ? g_settings.fps_target : FPS_TARGET_60; }
+// The FPS target in effect: Dynamic resolution's own (user 2026-11-12), or with a resolution of the player's choosing
+// the FPS row (as ReTri; issue #1017): Auto is the frame pacer's choice (pace.c), 30 / 60 the game's mode, fixed
+static inline int settings_fps_target(void) { return g_settings.dyn_res ? g_settings.fps_target : g_settings.fps; }
 
 const char *touch_control_name(int i);  // the on-screen controls' ini names (touch_ctl_<name>), "" past TOUCH_NCTL
 
