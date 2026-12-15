@@ -528,12 +528,12 @@ if _os.path.exists(_rv):
 def write_if_changed(path, text):
     """Leaves unchanged chunks untouched so make only recompiles what a patch affected."""
     try:
-        with open(path) as f:
+        with open(path, newline='') as f:
             if f.read() == text:
                 return
     except FileNotFoundError:
         pass
-    with open(path, 'w') as f:
+    with open(path, 'w', newline='\n') as f:
         f.write(text)
 
 
@@ -691,6 +691,7 @@ def main():
         if not args.new_chunk_bounds:
             print(f'{args.name}: no saved file cuts for build {key}, cutting by size', file=sys.stderr)
         chunks = by_size()
+    costs = []
     nchunks = done = 0
     firsts = []
     for fns in chunks:
@@ -707,10 +708,16 @@ def main():
         text += [f'void {fname(r)}(Cpu *c);\n' for r in sorted(refs)]
         text += [f'void {sanitize(hle[a])}(Cpu *c);\n' for a in sorted(set(hle) & {a for a, _, _ in fns})]
         text += ['\n'.join(body), '\n']
-        write_if_changed(path, ''.join(text))
+        chunk = ''.join(text)
+        write_if_changed(path, chunk)
+        costs.append((chunk.count('case '), f'{args.name}/{args.name}_{nchunks:03d}'))
         nchunks += 1
         # (the start screen's setup reads these for its progress bar: runtime/gamebuild.c)
         print(f'{args.name}: progress {done}/{len(order)} files {nchunks}', file=sys.stderr, flush=True)
+    # Match runtime/gen/module.cpp, including stable ordering for equal switch counts.
+    costs.sort(key=lambda pair: -pair[0])
+    write_if_changed(os.path.join(args.outdir, 'compile_order.txt'),
+                     ''.join(f'{count} {name}\n' for count, name in costs))
     if args.new_chunk_bounds:
         what = args.name + (f' {game_addresses.VERSIONS[version][0]}' if args.name == 'main' else '')
         chunk_bounds.save(key, what, [a - args.base for a in firsts])
