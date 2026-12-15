@@ -26,6 +26,12 @@ int main(void) {
     language_pack_select("ar");
     assert(!language_pack_arabic());
     put("languages/ar/font.ttf");
+    language_pack_select("ar");
+    assert(!language_pack_arabic());
+    assert(!make_dir("languages/ar/romfs/regionUS"));
+    assert(!make_dir("languages/ar/romfs/regionUS/USen"));
+    assert(!make_dir("languages/ar/romfs/regionUS/USen/message"));
+    put("languages/ar/romfs/regionUS/USen/message/System.msbt");
     language_pack_select("en-US");
     assert(!language_pack_file("romfs/test", path, sizeof path));
     language_pack_select("ar");
