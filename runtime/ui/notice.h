@@ -31,3 +31,5 @@ void notice_panel(ImDrawList *dl, ImVec2 a, ImVec2 b, float alpha, float scale);
 
 // The Settings' Interface page (menu.mm tabs_body)
 void interface_draw(float scale);
+// B / Esc took the cursor from its right column back to Notifications this frame (the menu mustn't close on it)
+bool interface_took_back(void);
