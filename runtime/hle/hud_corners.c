@@ -16,6 +16,7 @@
 // bars are cleared after the scene composite and the frame is shown whole (widescreen_present_crop).
 // The render-thread part also serves the pause screen's backdrop on every platform (runtime/hle/pause_fill.c).
 #include "../game_addresses.h"
+#include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -159,8 +160,33 @@ int hud_xy_alpha(void) {
 }
 
 // The rupee count sits under the X button, where D-pad = Items draws its cross (runtime/ui/dpad_overlay.mm): it moves
-// left (layout units) to under the X / Y buttons' left edge, clear of the cross's left arm
-static float rupee_dx(void) { return g_settings.dpad_mode == DPAD_ITEMS ? -RUPEE_DX : 0; }
+// left (layout units) to under the X / Y buttons' left edge, clear of the cross's left arm. The pause menu's Items page
+// shows the same pane, and there the cross flies off to the left of the Y button: the count goes back to the game's
+// own spot (issue #1025), in the same 0.2 s as the cross, and back out when the page closes.
+bool inventory_items_page_shown(void);  // runtime/ui/inventory_overlay.mm
+static float rupee_dx(void) {
+    static float at = -1;  // (0 moved left, 1 the game's spot; -1 not set yet: just there)
+    static uint64_t last;
+    extern uint64_t renderer_present_count(void);
+    if (g_settings.dpad_mode != DPAD_ITEMS) return at = -1, 0;
+    float want = inventory_items_page_shown() ? 1 : 0;
+    uint64_t f = renderer_present_count();
+    if (at < 0) at = want;
+    else if (f != last) {
+        float step = (f - last > 12 ? 12 : f - last) / 12.0f;  // (12 frames: the cross's 0.2 s at 60)
+        at = at < want ? fminf(want, at + step) : fmaxf(want, at - step);
+    }
+    last = f;
+    return -RUPEE_DX * (1 - at * at * (3 - 2 * at));
+}
+
+// runtime/gen/patches.cpp ITEMS_PAGE_SITE (via runtime/ui/inventory_overlay.mm): the Items page's update, game thread.
+// The HUD's own update (rt_hud_corners_tick) isn't counted on while the pause menu is up: the count moves from here too.
+void hud_corners_items_page_tick(void) {
+    uint64_t p = g_pane[RUPEE];
+    if (!p || !name_is(p, "N_Rupee_00") || !child_of_hud(p)) return;
+    set_xy(RUPEE, g_authored[RUPEE] + g_right + rupee_dx(), *(const float *)(uintptr_t)(p + 0x34));
+}
 
 void rt_hud_corners_tick(uint64_t hud) {
     extern uint64_t renderer_present_count(void);
