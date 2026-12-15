@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as directory:
     cases = [(setting, {}, code) for setting, code in
              [('zh-CN', 'zh-Hans'), ('zh-TW', 'zh-Hant'), ('zh-Hans', 'zh-Hans'),
               ('zh-Hant', 'zh-Hant'), ('en-US', 'en-US'), ('ja', 'ja'), ('unknown', 'en-US'),
-              ('pt-BR', 'en-US'), ('es', 'es'), ('es-419', 'es-419'), ('en-GB', 'en-GB'), ('fr', 'fr'),
+              ('pt-BR', 'en-US'), ('ar', 'en-US'), ('es', 'es'), ('es-419', 'es-419'), ('en-GB', 'en-GB'), ('fr', 'fr'),
               ('fr-CA', 'fr-CA')]]
     if sys.platform.startswith('linux'):
         for locale in ['zh_CN.UTF-8', 'zh_SG.UTF-8', 'zh-Hans', 'zh-Hans-HK', 'zh_Hans_CN', 'zh']:
@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as directory:
                 env.update(locale)
                 subprocess.run([str(exe), code, seed], env=env, check=True, capture_output=True)
                 saved = ini.read_text()
-                expected = 'auto' if setting in ['auto', 'unknown'] else setting if setting == 'pt-BR' else code  # (the menus' only)
+                expected = 'auto' if setting in ['auto', 'unknown'] else setting if setting in ('pt-BR', 'ar') else code
                 assert f'language = {expected}\n' in saved
                 assert f'rando_seed = {seed}\n' in saved
                 count += 1

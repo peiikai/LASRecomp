@@ -17,6 +17,7 @@
 
 #include "../hle.h"
 #include "../rando.h"
+#include "../language_pack.h"
 #include "../rando/apply/build.h"
 #include "../rando/seed.h"
 #include "../ipc.h"
@@ -489,6 +490,7 @@ static void rom_index(void) {
     // Randomizer seed: replacement files are served from the seed folder. The file-meta table is patched
     // (in a copy) to point them at data appended past the end of the image; reads there go to host files.
     seed_build(dmeta, dsz);
+    bool translated = language_pack_arabic();
     for (int i = 0; i < rom_nfiles; i++) {
         char host[1200];
         size_t built_size = 0;
@@ -500,7 +502,13 @@ static void rom_index(void) {
             snprintf(host, sizeof host, "%s/romfs/%s", rando_seed_dir(), rom_files[i].path);
             sb.st_size = (off_t)(built ? built_size : later_size);
         } else {
-            if (!rando_romfs_override(rom_files[i].path, host, sizeof host)) continue;
+            // Seed changes take precedence over translated files, including legacy seeds.
+            if (!rando_romfs_override(rom_files[i].path, host, sizeof host)) {
+                if (!translated) continue;
+                char rel[1200];
+                int n = snprintf(rel, sizeof rel, "romfs/%s", rom_files[i].path);
+                if (n < 0 || (size_t)n >= sizeof rel || !language_pack_file(rel, host, sizeof host)) continue;
+            }
             if (stat(host, &sb)) continue;
         }
         if (!ov_meta) {
@@ -523,7 +531,10 @@ static void rom_index(void) {
         ov_n++;
         ov_end = (ov_end + size + 0xF) & ~0xFull;
     }
-    if (ov_n) LOG("[fs] randomizer: %d romfs files replaced\n", ov_n);
+    if (ov_n) {
+        if (translated) LOG("[fs] %d romfs files replaced\n", ov_n);
+        else LOG("[fs] randomizer: %d romfs files replaced\n", ov_n);
+    }
     if (ov_meta) { patches[npatches++] = (Patch){ov_meta_off, ov_meta_size, ov_meta}; }
     // The game's own files (before a seed's added files; the crash dialog checks them), their sizes summed (the files
     // that aren't the game's left out: issue #553), and the files that aren't the game's named. Copies of the game code at the root (game_romfs_exefs_copy) are left out.

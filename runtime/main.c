@@ -17,6 +17,7 @@
 #include "gamelib.h"
 #include "paths.h"
 #include "settings.h"
+#include "language_pack.h"
 #include "hle.h"
 #include "kernel.h"
 #include "rando.h"
@@ -223,7 +224,10 @@ static void boot(const char *root) {
     if (!gamelib_load(root, why, sizeof why)) FATAL("%s\n", why);
     loader_load(exefs);
     rando_boot();  // the chosen seed's data patches go into the freshly loaded module
-    { extern void settings_load(void); settings_load(); }
+    settings_load();
+    language_pack_select(settings_menu_language());
+    if (g_settings.language == LANG_PACK_ARABIC && !language_pack_arabic())
+        LOG("[language] Missing or incomplete languages/ar pack, using English\n");
     discord_poke();  // (Discord Rich Presence: --play skips the start screen)
     discord_set_scene(rando_seed_dir() ? DISCORD_RANDO : DISCORD_VANILLA);
     kernel_init();

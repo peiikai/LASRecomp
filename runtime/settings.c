@@ -91,17 +91,17 @@ Settings g_settings = {
 // the Chinese ones: the game only recognizes zh-Hans / zh-Hant and falls back to Japanese when told zh-CN / zh-TW.
 // English, Spanish and French are two each, as the console's own setting has them: en-US (USen) / en-GB (EUen), es
 // (EUes) / es-419 (USes), fr (EUfr) / fr-CA (USfr) (issues #916, #1015).
-// Then the menus' own (N_GAME_LANGUAGES on): the game has no text in them, its text stays English.
+// Menu translations and language packs use en-US as the game language.
 const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "en-GB", "es", "es-419", "fr", "fr-CA",
-                                                   "de", "it", "nl", "ru", "ko", "zh-Hans", "zh-Hant", "pt-BR"};
+                                                   "de", "it", "nl", "ru", "ko", "zh-Hans", "zh-Hant", "pt-BR", "ar"};
 const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English (US)", "English (UK)", "Spanish",
                                                    "Spanish (Latin America)", "French", "French (Canada)", "German",
                                                    "Italian", "Dutch", "Russian", "Korean", "Chinese (Simplified)",
-                                                   "Chinese (Traditional)", "Portuguese (Brazil)"};
+                                                   "Chinese (Traditional)", "Portuguese (Brazil)", "Arabic"};
 const char *const g_language_endonyms[N_LANGUAGES] = {"Auto", "日本語", "English (US)", "English (UK)", "Español",
                                                       "Español (Latinoamérica)", "Français", "Français (Canada)",
                                                       "Deutsch", "Italiano", "Nederlands", "Русский", "한국어", "简体中文",
-                                                      "繁體中文", "Português (Brasil)"};
+                                                      "繁體中文", "Português (Brasil)", "Arabic"};
 
 // A locale name ("es_ES.UTF-8", "zh-Hans-CN", "ja-JP", "zh_TW") -> one of the game's codes, NULL for none of its
 // languages.
@@ -185,7 +185,7 @@ const char *settings_menu_language(void) {
 const char *settings_language(void) {
     const char *c = settings_menu_language();
     for (int i = N_GAME_LANGUAGES; i < N_LANGUAGES; i++)
-        if (!strcmp(c, g_language_codes[i])) return "en-US";  // (the menus' only)
+        if (!strcmp(c, g_language_codes[i])) return "en-US";
     return c;
 }
 
