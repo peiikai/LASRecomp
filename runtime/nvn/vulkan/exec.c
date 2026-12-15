@@ -2729,6 +2729,13 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
                                            .pInputAssemblyState = &c->ia, .pViewportState = &c->vs, .pRasterizationState = &c->rs,
                                            .pMultisampleState = &c->ms, .pDepthStencilState = &c->ds, .pColorBlendState = &c->cb,
                                            .pDynamicState = &c->dy, .layout = k->prog->layout};
+    // test-1014-skip: a pass with no colour target gets no fragment shader when the shader only writes colour (the
+    // depth pre-pass and shadow draws). Vulkan allows it; the colour write was unused (validation:
+    // ShaderOutputNotConsumed). LARECOMP_VK_DEPTH_NO_FS=1 turns it on.
+    static int no_fs = -1;
+    if (no_fs < 0) { const char *e = getenv("LARECOMP_VK_DEPTH_NO_FS"); no_fs = e && atoi(e); if (no_fs) LOG("[vk] depth-only passes: no fragment shader\n"); }
+    const ShaderInfo *fi = k->prog->fi;
+    if (no_fs && !k->ncolor && !k->a2c && fi && !fi->writes_depth && !fi->uses_discard && !fi->uses_gmem_store) c->pi.stageCount = 1;
 }
 
 static void build_pipeline(void *arg) {
@@ -6409,7 +6416,7 @@ static bool gpl_probe_one(const PipeKey *k, uint32_t nonce, double t[7]) {
         switch (i) {
         case 0: pi.pVertexInputState = c.pi.pVertexInputState; pi.pInputAssemblyState = &c.ia; break;
         case 1: pi.stageCount = 1; pi.pStages = &c.stages[0]; pi.pViewportState = &c.vs; pi.pRasterizationState = &c.rs; break;
-        case 2: pi.stageCount = 1; pi.pStages = &c.stages[1]; pi.pDepthStencilState = &c.ds; pi.pMultisampleState = &c.ms; break;
+        case 2: pi.stageCount = c.pi.stageCount - 1; pi.pStages = &c.stages[1]; pi.pDepthStencilState = &c.ds; pi.pMultisampleState = &c.ms; break;
         case 3: pi.pColorBlendState = &c.cb; pi.pMultisampleState = &c.ms; break;
         }
         t0 = SDL_GetTicksNS();
@@ -7626,6 +7633,25 @@ static void draw_(CmdRec *r, bool indexed) {
         }
     }
     if (!nruns) { run_at[0] = 0; run_n[0] = inst; nruns = 1; run_gold[0] = false; }
+    {   // test-1014-skip: LARECOMP_SKIP_DRAW=<fs hash>[:<count>],... skips those draws (the model #1014's hangs stop on)
+        static int nskip = -1;
+        static uint64_t skip_h[8];
+        static uint32_t skip_n[8];
+        if (nskip < 0) {
+            nskip = 0;
+            const char *e = getenv("LARECOMP_SKIP_DRAW");
+            while (e && *e && nskip < 8) {
+                char *end;
+                skip_h[nskip] = strtoull(e, &end, 16);
+                skip_n[nskip] = *end == ':' ? (uint32_t)strtoul(end + 1, &end, 10) : 0;
+                LOG("[vk] skipping draws with fs hash %016llx, count %u (0: any)\n", (unsigned long long)skip_h[nskip], skip_n[nskip]);
+                nskip++;
+                e = *end == ',' ? end + 1 : NULL;
+            }
+        }
+        for (int i = 0; i < nskip; i++)
+            if (g_cur_fs_hash == skip_h[i] && (!skip_n[i] || skip_n[i] == (use_index ? icount : count))) return;
+    }
     bc_mark(cb, 2, "draw vs %llx fs %llx (fs hash %016llx) %u x %u%s", (unsigned long long)st.program->stages[0].code_addr,
             (unsigned long long)st.program->stages[1].code_addr, (unsigned long long)g_cur_fs_hash, use_index ? icount : count, inst,
             use_index ? " indexed" : "");
