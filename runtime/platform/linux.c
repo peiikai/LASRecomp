@@ -452,8 +452,8 @@ bool plat_cli_tty(void) { return g_cli_isatty && g_log_path[0]; }
 // alone looks like the app never started.
 static void require_cpu(void) {
     __builtin_cpu_init();
-    if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("bmi2")) return;
-    static const char msg[] = "LAS Recomp needs a CPU with AVX2 (Intel Haswell / 2013 or newer, AMD Excavator / Zen or "
+    if (__builtin_cpu_supports("avx")) return;
+    static const char msg[] = "LAS Recomp needs a CPU with AVX (Intel Sandy Bridge / 2011 or newer, AMD Bulldozer / 2011 or "
                               "newer).";
     fprintf(stderr, "FATAL: %s\n", msg);
     if (g_log_path[0]) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "LAS Recomp", msg, NULL);
