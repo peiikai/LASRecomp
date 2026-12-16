@@ -20,7 +20,7 @@ __thread uint64_t g_blocked_ns, g_rq_wait_ns, g_rq_lock_ns, g_submit_ns, g_gpu_w
 volatile uint64_t g_vsync_count, g_vsync_ns;
 uint64_t pace_test_game_mgr;
 int pace_test_fixed;  // the FPS row: 0 Auto, 30 or 60 (pace.c pace_fixed)
-static uint8_t game_mgr[0x500];
+static uint8_t game_mgr[0x700];
 static uint64_t zone;
 static void vsyncs(void) { g_vsync_count = t_ns / VSYNC_NS, g_vsync_ns = g_vsync_count * VSYNC_NS; }
 uint64_t plat_now_ns(void) { return t_ns; }
@@ -298,12 +298,14 @@ static double first_held = -1;  // (fixed60_auto_in_load: when the pacer first h
 static int held_after_load(int holds, int backs, double held_s, double lc, bool end, double secs) {
     return !bad && first_held >= 7 && first_held < 10;
 }
-// The game's own writes around a level load (f_7000858190 and the lock sites, pace.c fix_60): the lock (the most =
-// the least), and the next scene's set-up - unlocked, the most 1, then the scene's least if no more than the most.
+// The game's own writes (pace.c fix_60): a least, always with +0x649 = the least + 1; a level load's lock (the most =
+// the least), with least 0 right after it at some lock sites; the next scene's set-up - unlocked, the most 1, then
+// the scene's least if no more than the most.
+static void game_least(int least) { game_mgr[0x4e2] = (uint8_t)least, game_mgr[0x649] = (uint8_t)(least + 1); }
 static void game_lock(void) { game_mgr[0x4e5] = 1, game_mgr[0x4e3] = game_mgr[0x4e2]; }
 static void game_setup(int least) {
     if (game_mgr[0x4e5]) game_mgr[0x4e5] = 0, game_mgr[0x4e3] = 1;
-    if (game_mgr[0x4e3] >= least) game_mgr[0x4e2] = (uint8_t)least;
+    if (game_mgr[0x4e3] >= least) game_least(least);
 }
 // A switch of the FPS row, as the game's settings watcher does it (output_scale.c: pace_settings_changed)
 static void fps_row(int fixed) {
@@ -331,6 +333,53 @@ static void fixed60_scene_least1(double t, int n, Frame *f) {
     if (t >= 2.5 && game_mgr[0x4e5]) game_setup(1);
     if (t > 2.6 && t < 4) expect(game_mgr[0x4e2] == 0 && game_mgr[0x4e3] == 0, "fixed 60 not 60 in the scene", t);
     if (t > 4.1) expect(game_mgr[0x4e2] == 1 && game_mgr[0x4e3] == 1, "the scene's least lost", t);
+}
+// Fixed 60, and the switch to Auto on the very frame the game's set-up unlocks after a load: the game's most 1 is
+// kept (not our 0), so Auto can hold at GPU 20 ms.
+static void fixed60_auto_on_unlock(double t, int n, Frame *f) {
+    gpu20(t, n, f);
+    static bool done;
+    if (t >= 2 && t < 4 && !game_mgr[0x4e5] && !done) game_lock();
+    if (t >= 4 && game_mgr[0x4e5]) game_setup(0), done = true, fps_row(0);
+    else if (!done) fps_row(60);
+    if (t > 4.05) expect(game_mgr[0x4e3] == 1, "the unlock's most lost", t);
+}
+static int held_by_end(int holds, int backs, double held_s, double lc, bool end, double secs) { return !bad && holds >= 1; }
+// The same switching to fixed 30: held at once.
+static void fixed60_30_on_unlock(double t, int n, Frame *f) {
+    steady(t, n, f);
+    static bool done;
+    if (t >= 2 && t < 4 && !game_mgr[0x4e5] && !done) game_lock();
+    if (t >= 4 && game_mgr[0x4e5]) game_setup(0), done = true, fps_row(30);
+    else if (!done) fps_row(60);
+    if (t > 4.05) expect(game_mgr[0x4e2] == 1 && game_mgr[0x4e3] == 1, "fixed 30 not held", t);
+}
+// Fixed 60, a scene asking for least 1, then the game's own least 0 with no lock (main_027 70066's write): Auto at
+// 2.5 s gets 0, not the scene's stale 1.
+static void fixed60_least_back_to_0(double t, int n, Frame *f) {
+    steady(t, n, f);
+    static int step;
+    int was = step;  // (a frame the game wrote on: checked from the next, after pace_frame)
+    fps_row(t < 2.5 ? 60 : 0);
+    if (t >= 1 && step == 0) game_lock(), step = 1;
+    if (t >= 1.5 && step == 1) game_setup(1), step = 2;
+    if (t >= 2 && step == 2) game_least(0), step = 3;
+    if (step == was && t > 1.1 && t < 2.5) expect(game_mgr[0x4e2] == 0 && game_mgr[0x4e3] == 0, "fixed 60 not 60", t);
+    if (step == was && t > 2.6) expect(game_mgr[0x4e2] == 0 && game_mgr[0x4e3] == 1, "a stale least back", t);
+}
+// The same switching to Auto during the lock (3.5-4 s): the game's lock as it would be - the most = the least then (1),
+// the least 0.
+static void fixed60_auto_in_lock_after_least1(double t, int n, Frame *f) {
+    steady(t, n, f);
+    static int step;
+    int was = step;  // (a frame the game wrote on: checked from the next, after pace_frame)
+    fps_row(t < 3.7 ? 60 : 0);
+    if (t >= 1 && step == 0) game_lock(), step = 1;
+    if (t >= 1.5 && step == 1) game_setup(1), step = 2;
+    if (t >= 3.5 && step == 2) game_lock(), game_least(0), step = 3;
+    if (t >= 4.5 && step == 3) game_setup(0), step = 4;
+    if (step == was && t > 3.8 && t < 4.5) expect(game_mgr[0x4e2] == 0 && game_mgr[0x4e3] == 1 && game_mgr[0x4e5], "the lock's values", t);
+    if (step == was && t > 4.6) expect(game_mgr[0x4e2] == 0 && game_mgr[0x4e3] == 1, "the game's own values not back", t);
 }
 // Fixed 30, then 60, then Auto: the hold's least isn't taken for the game's (the game's 0 and 1 again).
 static void fixed30_60_auto(double t, int n, Frame *f) {
@@ -401,6 +450,13 @@ static const Case cases[] = {
     {"#1017: fixed 60 and a scene asking for its 30 fps mode: 60 there, the scene's own again on Auto", 6,
      fixed60_scene_least1, fixed_ok},
     {"#1017: fixed 30, then 60, then Auto: the game's own values again", 6, fixed30_60_auto, fixed_ok},
+    {"#1035: fixed 60, Auto on the frame the game unlocks after a load: its most 1 kept, held at GPU 20 ms", 12,
+     fixed60_auto_on_unlock, held_by_end},
+    {"#1035: fixed 60, fixed 30 on the frame the game unlocks: held at once", 6, fixed60_30_on_unlock, fixed_ok},
+    {"#1035: fixed 60, a scene's least 1, then the game's own least 0 (no lock): Auto gets 0, not the stale 1", 6,
+     fixed60_least_back_to_0, fixed_ok},
+    {"#1035: fixed 60, a scene's least 1, Auto during the next lock: the lock as the game made it", 6,
+     fixed60_auto_in_lock_after_least1, fixed_ok},
     {"#1017: fixed 30, then Auto at GPU 11 ms: held, then 60", 6, fixed30_then_auto, fixed_ok},
     {"#1017: fixed 30, then Auto, LARECOMP_PACE=0: the hold ends all the same", 6, fixed30_then_auto_pace_off, fixed_ok},
 };
@@ -408,6 +464,7 @@ static const Case cases[] = {
 static int run(const Case *c) {
     memset(game_mgr, 0, sizeof game_mgr);
     game_mgr[0x4e3] = 1;  // (the game allows its 30 fps mode)
+    game_mgr[0x649] = 0xff;  // (the game's least + 1: not set yet)
     pace_test_game_mgr = (uint64_t)(uintptr_t)game_mgr;
     rng = 9, zone = 0, level = "Field";
     vsyncs();

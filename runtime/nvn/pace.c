@@ -200,10 +200,14 @@ static int pace_fixed(void) {
 // The game writes these bytes itself, and those writes are kept as its own (game_min / game_max) for the restore:
 // - a level load locks its choice (+0x4e5 = 1, the most = the least: 60 while loading with least 0);
 // - the next scene's set-up unlocks it (the most 1 again) and then applies the scene's own least (f_7000858190, from
-//   the scene's virtual at +0x68; skipped if more than the most). Seen here as the most no longer 0: both are the
-//   game's. A set-up with no lock before it would compare with our 0 and skip a least of 1 - every set-up logged came
-//   after a lock, and every scene tried asks for least 0 (title, Field, houses, Tail Cave; #1027 review).
+//   the scene's virtual at +0x68; skipped if more than the most). Seen here as the most no longer 0;
+// - every least it writes (that set-up's, 0 right after a lock, 0 on its own) comes with +0x649 = the least + 1
+//   (0 and 0xff: not set), which we don't touch: the game's least, read there - a 0 over our 0 isn't seen otherwise.
+// Read every frame while held, the frame that leaves 60 too (a set-up's 1 then must not become our 0 again: hold_30
+// needs the most 1 - #1035 review). A set-up with no lock before it would compare with our 0 and skip a least of 1 -
+// every set-up logged came after a lock, and every scene tried asks for least 0 (title, Field, houses, Tail Cave).
 #define FW_LOCKED 0x4e5
+#define FW_LEAST_PLUS_1 0x649
 static void fix_60(bool on) {
     static bool held, was_locked;
     static uint8_t game_min, game_max;
@@ -216,20 +220,20 @@ static void fix_60(bool on) {
     if (!fw) { held = false; return; }  // (between boots / before the game set up)
     volatile uint8_t *min = (volatile uint8_t *)(uintptr_t)(fw + FW_MIN_EXTRA_VSYNCS), *max = min + 1;
     bool locked = *(volatile uint8_t *)(uintptr_t)(fw + FW_LOCKED) != 0;
+    if (held) {  // the game's own writes since the last frame
+        if (locked && !was_locked) game_max = game_min;  // (a lock: the most = the least, before a least that followed)
+        uint8_t least1 = *(volatile uint8_t *)(uintptr_t)(fw + FW_LEAST_PLUS_1);
+        if (least1 && least1 != 0xff) game_min = least1 - 1;
+        if (*max) game_max = *max;  // (an unlock)
+    }
+    was_locked = locked;
     if (on) {
         if (!held) game_min = *min, game_max = *max, held = true;
-        else {
-            if (locked && !was_locked) game_max = game_min;          // (a lock: the most = the least)
-            if (*max) game_min = *min, game_max = *max;              // (an unlock and the scene's least)
-            else if (*min) game_min = *min;
-        }
         *min = 0, *max = 0;
     } else if (held) {
-        if (!was_locked && locked) game_max = game_min;
         *min = game_min, *max = game_max;
         held = false;
     }
-    was_locked = locked;
 }
 
 // The held 30 fps mode's present interval (see above): called last in each frame's pace_frame, after its present. The
