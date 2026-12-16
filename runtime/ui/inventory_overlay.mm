@@ -98,8 +98,23 @@ static bool items_page_shown(void) {
     uint64_t f = g_items_frame;
     return f && renderer_present_count() - f <= 2;
 }
-// race_overlay.mm: the pause menu's Items page is up (the run timer hides there)
-extern "C" bool inventory_items_page_shown(void) { return items_page_shown(); }
+// The Ocarina's song choice, over the Items page: the page's own update (ITEMS_PAGE_SITE) runs only in its state 2
+// (Loop); the choice is states 4-7 (pop in, loop, pop out after a song, pop out), the page's state byte at +0xfd (its
+// state machine +0xf0, the current state +0xd). Back in Loop, the page's update runs from the next frame on.
+static std::atomic<uint64_t> g_song_frame{0};
+static bool song_choice_shown(void) {
+    uint64_t o = g_items_obj, f = renderer_present_count();
+    if (!o || !pause_menu_shown()) return false;
+    uint8_t s = LD8(o + 0xfd);
+    if (s >= 4 && s <= 7) {
+        g_song_frame = f;
+        return true;
+    }
+    return s == 2 && g_song_frame && f - g_song_frame <= 2;
+}
+// race_overlay.mm, dpad_overlay.mm: the pause menu's Items page is up, its song choice too (the run timer hides there;
+// the D-pad cross stays, #1038)
+extern "C" bool inventory_items_page_shown(void) { return items_page_shown() || song_choice_shown(); }
 // pets.c (game thread): the grid cursor while the Items page is shown, else -1
 extern "C" int inventory_items_cursor(void) {
     if (!items_page_shown() || !g_items_obj) return -1;
@@ -195,7 +210,7 @@ extern "C" int rt_tunic_upgrades(void);  // runtime/hle/qol.c
 extern "C" bool inventory_overlay_wanted(void) {
     int have, need;
     return (trade_shown() || pets_ghost_state() >= 0 || companion_card() || rt_tunic_upgrades() || triforce_counts(&have, &need)) &&
-           rando_seed_dir() && items_page_shown();
+           rando_seed_dir() && inventory_items_page_shown();
 }
 
 // ---- pets. Drawn glyphs (no game art): the Ghost, and a face per companion for the card.
