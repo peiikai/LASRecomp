@@ -32,7 +32,7 @@ These are the minimums during the beta and may change as development continues.
 | | Minimum |
 |---|---|
 | OS | Windows 10 or 11 (64-bit), or 64-bit Linux from about 2022 or newer (including the Steam Deck) |
-| CPU | x86-64 with AVX2 and FMA: Intel 4th gen (Haswell) or newer, or AMD Ryzen |
+| CPU | x86-64 with AVX: Intel 2nd gen (Sandy Bridge) or newer, or AMD Bulldozer or newer |
 | GPU | Vulkan 1.3 with an up-to-date driver, about as fast as a Switch or faster. For example: NVIDIA GTX 900 series or newer, AMD Radeon RX 400 series or Ryzen integrated graphics or newer, Intel Iris Xe or newer |
 | RAM | 8 GB (16 GB recommended) |
 | Disk | About 12 GB free for setup |
@@ -182,7 +182,7 @@ Python 3.12.
 
 ### Windows
 
-Requirements: Windows 10+ x86-64, a CPU with AVX2 and a GPU with Vulkan 1.3. More detail in
+Requirements: Windows 10+ x86-64, a CPU with AVX and a GPU with Vulkan 1.3. More detail in
 [docs/BUILD-windows.md](docs/BUILD-windows.md). Windows on ARM (experimental) builds with the same setup script; see
 that page.
 
@@ -197,7 +197,7 @@ that page.
 
 ### Linux
 
-Requirements: x86-64 with AVX2 (or aarch64, experimental), a GPU with Vulkan 1.3, clang, SDL 3, FFmpeg, shaderc and
+Requirements: x86-64 with AVX (or aarch64, experimental), a GPU with Vulkan 1.3, clang, SDL 3, FFmpeg, shaderc and
 Vulkan Memory Allocator from your distribution, Python 3.12. Packages, cross builds and details in
 [docs/linux.md](docs/linux.md).
 
