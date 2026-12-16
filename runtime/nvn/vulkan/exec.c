@@ -1419,6 +1419,19 @@ void vk_exec_init(void) {
             qe ? "LARECOMP_VK_QUAD_DERIV" : qo ? "LARECOMP_VK_QUAD_OPS" :
             frag ? "the driver has them in fragment shaders" : "the driver has no subgroups in fragment shaders",
             sgp.supportedStages, sgp.supportedOperations);
+        // (translate.c quad_lod) the LOD of discarding shaders' samples from the quad's live pixels: needs ballots too.
+        // Off by default on Adreno and Mali until it has run on one (#1022: tested on RADV, NVIDIA and Metal); a ballot
+        // and three shuffles in every shader whose pixels can leave early, and shuffles in fragment shaders already
+        // hung Turnip on the 6xx. LARECOMP_VK_QUAD_LOD=1 / =0 overrides.
+        const char *ql = getenv("LARECOMP_VK_QUAD_LOD");
+        bool ql_gpu = g_vk.props.vendorID != 0x5143 && g_vk.props.vendorID != 0x13B5;  // (Qualcomm, Arm)
+        bool ql_ok = frag && (sgp.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT);
+        maxwell_glsl_quad_lod = ql_ok && (ql ? atoi(ql) != 0 : ql_gpu);
+        LOG("[vk] discarding shaders' sample LOD from the quad's live pixels: %s\n",
+            getenv("LARECOMP_NO_QUAD_LOD") ? "off (LARECOMP_NO_QUAD_LOD)" :
+            !ql_ok || maxwell_glsl_quad_deriv ? "off (no fragment ballots / shuffles)" :
+            ql ? (maxwell_glsl_quad_lod ? "on (LARECOMP_VK_QUAD_LOD)" : "off (LARECOMP_VK_QUAD_LOD)") :
+            maxwell_glsl_quad_lod ? "on" : "off (default for this GPU: not yet tested)");
     }
     {   // the HSV recolour behind a specialization constant (shader.h maxwell_glsl_tint_branch), by default on Adreno and
         // Mali: unused, its code still cost Turnip 40% of the house's lit pass (720p, Adreno 650: 8.3 -> 5.0 ms without
