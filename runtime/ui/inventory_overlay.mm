@@ -82,10 +82,12 @@ static void load_trade_flags(void) {
 static bool flag_set(int i) { return i >= 0 && i < 2048 && (LD8(EVENT_FLAGS + (i >> 3)) >> (i & 7)) & 1; }
 
 extern "C" Cpu *kernel_current_cpu(void);
+extern "C" void hud_corners_items_page_tick(void);  // runtime/hle/hud_corners.c
 extern "C" void rt_items_page_tick(void) {
     g_items_frame = renderer_present_count();
     Cpu *c = kernel_current_cpu();
     if (c) g_items_obj = c->x[0];
+    hud_corners_items_page_tick();  // (runtime/hle/hud_corners.c: the rupee count back to its spot, D-pad = Items)
 }
 
 // runtime/gen/patches.cpp PAUSE_MENU_SITE: the pause menu's update ran (any page, and between pages)
