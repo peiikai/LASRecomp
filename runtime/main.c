@@ -437,7 +437,7 @@ static int cli_options(int argc, char **argv, bool *list, bool *prepare) {
         else if (!strcmp(a, "--version")) {
             extern const char *larecomp_version(void);  // runtime/ui/launcher.mm
             char v[96];
-            snprintf(v, sizeof v, "LAS Recomp %s\n", larecomp_version());
+            snprintf(v, sizeof v, "ReAwakening %s\n", larecomp_version());
             rt_cli_print(v);
             return 0;
         }

@@ -592,7 +592,7 @@ void settings_load(void) {
 
 // The settings file's text (settings_save writes it)
 static void write_settings(FILE *f) {
-    fprintf(f, "# LAS Recomp settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
+    fprintf(f, "# ReAwakening settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
     fprintf(f, "aspect = %s\n", g_settings.aspect == ASPECT_ORIGINAL ? "original" : "unlocked");
     fprintf(f, "hud = %s\n", g_settings.hud_pos == HUD_EDGES ? "edges" : "centered");
     fprintf(f, "fullscreen = %d\n", g_settings.fullscreen);
