@@ -532,8 +532,8 @@ static void require_cpu(void) {
     return;
 #else
     __builtin_cpu_init();
-    if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("bmi2")) return;
-    MessageBoxA(NULL, "LAS Recomp needs a CPU with AVX2 (Intel Haswell / 2013 or newer, AMD Excavator / Zen or newer).",
+    if (__builtin_cpu_supports("avx")) return;
+    MessageBoxA(NULL, "LAS Recomp needs a CPU with AVX (Intel Sandy Bridge / 2011 or newer, AMD Bulldozer / 2011 or newer).",
                 "LAS Recomp", MB_ICONERROR | MB_OK);
     ExitProcess(1);
 #endif
