@@ -1574,6 +1574,24 @@ static inline bool ss_need(uint32_t bit, bool same) {
     return true;
 }
 
+// test-1014-depthlayout: LARECOMP_VK_DEPTH_LAYOUT=1 puts a pass's depth / stencil image in
+// DEPTH_STENCIL_ATTACHMENT_OPTIMAL for the pass (GENERAL before and after), instead of GENERAL throughout (#1014: AMD's
+// GPU hangs all fall in passes that write or test the main depth buffer)
+static int depth_layout_on = -1;
+static VkImage dl_image;
+static VkImageSubresourceRange dl_range;
+static void depth_layout_barrier(VkCommandBuffer cb, VkImage img, const VkImageSubresourceRange *r, bool to_attachment) {
+    VkImageMemoryBarrier2 ib = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+        .oldLayout = to_attachment ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        .newLayout = to_attachment ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = img, .subresourceRange = *r};
+    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &ib};
+    rec_CmdPipelineBarrier2(cb, &di);
+}
+
 static void vk_end_pass_at(int line);
 void vk_end_pass(void) { vk_end_pass_at(0); }
 #define vk_end_pass() vk_end_pass_at(__LINE__)
@@ -1582,6 +1600,7 @@ static void vk_end_pass_at(int line) {
     if (prof && line < 4096) prof_end_line[line]++;
     rec_CmdEndRendering(vk_cmd());
     in_pass = false;
+    if (dl_image) { depth_layout_barrier(vk_cmd(), dl_image, &dl_range, false); dl_image = VK_NULL_HANDLE; }
     if (g_debug_frame && st.rt.ncolor && st.rt.color[0] && st.rt.color[0]->backend) {
         char path[256];
         static uint64_t debug_pass_frame = ~0ull;
@@ -1776,6 +1795,19 @@ static void begin_pass(void) {
                 has_d ? da.imageLayout : sa.imageLayout, has_d ? da.loadOp : -1, has_s ? sa.loadOp : -1);
         else LOG(", no depth / stencil");
         LOG(", samples %u\n", pass_samples);
+    }
+    if (depth_layout_on < 0) {
+        const char *e = getenv("LARECOMP_VK_DEPTH_LAYOUT");
+        depth_layout_on = e && atoi(e);
+        if (depth_layout_on) LOG("[vk] depth / stencil attachments in DEPTH_STENCIL_ATTACHMENT_OPTIMAL during passes (LARECOMP_VK_DEPTH_LAYOUT)\n");
+    }
+    if (depth_layout_on && (has_d || has_s)) {
+        TexBackend *b = st.rt.depth->backend;
+        dl_image = b->image;
+        dl_range = (VkImageSubresourceRange){.aspectMask = b->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT),
+                                             .levelCount = VK_REMAINING_MIP_LEVELS, .layerCount = VK_REMAINING_ARRAY_LAYERS};
+        depth_layout_barrier(cb, dl_image, &dl_range, true);
+        da.imageLayout = sa.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     }
     rec_CmdBeginRendering(cb, &ri);
     bc_mark(cb, 1, "  pass begun (%ux%u)", ri.renderArea.extent.width, ri.renderArea.extent.height);  // (its load / clear done)
