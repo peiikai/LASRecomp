@@ -19,6 +19,7 @@ static uint64_t t_ns = 1000000000ull, cpu_ns, gpu_total_ns;
 __thread uint64_t g_blocked_ns, g_rq_wait_ns, g_rq_lock_ns, g_submit_ns, g_gpu_wait_ns, g_present_ns, g_hooks_ns;
 volatile uint64_t g_vsync_count, g_vsync_ns;
 uint64_t pace_test_game_mgr;
+int pace_test_fixed;  // the FPS row: 0 Auto, 30 or 60 (pace.c pace_fixed)
 static uint8_t game_mgr[0x500];
 static uint64_t zone;
 static void vsyncs(void) { g_vsync_count = t_ns / VSYNC_NS, g_vsync_ns = g_vsync_count * VSYNC_NS; }
@@ -287,6 +288,43 @@ static int backoff_kept(int holds, int backs, double held_s, double lc, bool end
     return holds == 2 && backs == 2 && !end && lc >= 33 && lc < 40;  // (held again; back only after the backed-off wait)
 }
 
+// The FPS row's fixed modes (issue #1017). bad: a frame that broke the case's rule (checked by fixed_ok).
+static int bad;
+static void expect(bool ok, const char *what, double t) {
+    if (!ok && !bad++) printf(" [%s at %.1fs]", what, t);
+}
+static int fixed_ok(int holds, int backs, double held_s, double lc, bool end, double secs) { return !bad && holds == 0; }
+static int fixed_then_held(int holds, int backs, double held_s, double lc, bool end, double secs) { return !bad && end; }
+// Fixed 60 at GPU 20 ms: never held, the game's most extra vsyncs 0. A level load locks the game's choice (+0x4e5,
+// the most = the least: 0) and the switch to Auto comes during it: the game's 0 stays until its unlock puts 1 back,
+// then Auto holds as at #310.
+static void fixed60_auto_in_load(double t, int n, Frame *f) {
+    gpu20(t, n, f);
+    pace_test_fixed = t < 5.5 ? 60 : 0;
+    if (t > 0.1 && t < 5) expect(game_mgr[0x4e3] == 0 && game_mgr[0x4e2] == 0, "fixed 60 not 60", t);
+    if (t >= 5 && !game_mgr[0x4e5] && t < 7) game_mgr[0x4e5] = 1, game_mgr[0x4e3] = game_mgr[0x4e2];  // (the lock)
+    if (t > 5.6 && t < 7) expect(game_mgr[0x4e3] == 0 && game_mgr[0x4e2] == 0, "the game's lock changed", t);
+    if (t >= 7 && game_mgr[0x4e5]) game_mgr[0x4e5] = 0, game_mgr[0x4e3] = 1;  // (the next scene's set-up: unlocked)
+}
+// Fixed 60, then Auto with no lock: the game's most 1 again.
+static void fixed60_then_auto(double t, int n, Frame *f) {
+    steady(t, n, f);
+    pace_test_fixed = t < 3 ? 60 : 0;
+    if (t > 3.1) expect(game_mgr[0x4e3] == 1, "the most not back", t);
+}
+// Fixed 30 at GPU 11 ms: held from the first frames; Auto at 3 s: back at 60 (the least 0 again).
+static void fixed30_then_auto(double t, int n, Frame *f) {
+    steady(t, n, f);
+    pace_test_fixed = t < 3 ? 30 : 0;
+    if (t > 0.1 && t < 3) expect(game_mgr[0x4e2] == 1, "fixed 30 not held", t);
+    if (t > 3.1) expect(game_mgr[0x4e2] == 0, "fixed 30 hold kept", t);
+}
+// The same with LARECOMP_PACE=0 (the pacer off): the hold ends on the switch all the same.
+static void fixed30_then_auto_pace_off(double t, int n, Frame *f) {
+    if (!n) setenv("LARECOMP_PACE", "0", 1);
+    fixed30_then_auto(t, n, f);
+}
+
 static const Case cases[] = {
     {"steady: GPU 11 ms, CPU 5 ms (fits 60)", 60, steady, never_held},
     {"play log hitches: GPU 10-13 ms, door jump / save / texture hash / unsignalled stall / scale step + late bursts",
@@ -323,6 +361,11 @@ static const Case cases[] = {
      igpu_downclock_heavy, igpu_tries_back_off},
     {"#811: that GPU in a cave for 40 s (tries fail, backing off), then a field that fits 60: back at 60 soon", 90,
      igpu_cave_then_field, igpu_field_back_soon},
+    {"#1017: fixed 60 at GPU 20 ms, Auto during a level load's lock: the game's lock kept, then held", 20,
+     fixed60_auto_in_load, fixed_then_held},
+    {"#1017: fixed 60, then Auto: the game's own most again", 6, fixed60_then_auto, fixed_ok},
+    {"#1017: fixed 30, then Auto at GPU 11 ms: held, then 60", 6, fixed30_then_auto, fixed_ok},
+    {"#1017: fixed 30, then Auto, LARECOMP_PACE=0: the hold ends all the same", 6, fixed30_then_auto_pace_off, fixed_ok},
 };
 
 static int run(const Case *c) {

@@ -145,7 +145,8 @@ int pace_cpu_frames(void) { return ncpu; }
 // target (output_scale.c dyn_update).
 bool pace_target_30(void) {
 #ifdef PACE_TEST
-    return false;
+    extern int pace_test_fixed;
+    return pace_test_fixed == 30;
 #else
     extern const char *game_level_name(void);  // hle/widescreen.c
     int t = settings_fps_target();
@@ -153,8 +154,11 @@ bool pace_target_30(void) {
 #endif
 }
 
+static bool held_30;  // (hold_30's: the game held in its 30 fps mode, for whichever reason)
+bool pace_held_30(void) { return held_30; }
+
 static bool hold_30(bool on) {
-    static bool held;
+    bool held = held_30;
     on = on || pace_target_30();  // (the FPS target: held whatever the pacer measures)
     static uint8_t saved;
 #ifdef PACE_TEST  // (tools/test_pace.c: a simulated game manager)
@@ -163,7 +167,7 @@ static bool hold_30(bool on) {
 #else
     uint64_t fw = *(volatile uint64_t *)(uintptr_t)GA(GAME_MGR);
 #endif
-    if (!fw) return held = false;  // (between boots / before the game set up)
+    if (!fw) return held_30 = false;  // (between boots / before the game set up)
     volatile uint8_t *min = (volatile uint8_t *)(uintptr_t)(fw + FW_MIN_EXTRA_VSYNCS), *max = min + 1;
     if (on && *max >= 1) {
         if (!held) saved = *min, held = true;
@@ -171,7 +175,7 @@ static bool hold_30(bool on) {
     } else if (held) {
         *min = saved, held = false;
     }
-    return held;
+    return held_30 = held;
 }
 
 // The FPS row's 30 or 60 (Dynamic resolution off; issue #1017, as ReTri): the player's frame rate, fixed - neither this
@@ -181,7 +185,8 @@ static bool hold_30(bool on) {
 // plays a frame that misses its vsync in slow motion (one world step a frame), as ReTri's 60 does.
 static int pace_fixed(void) {
 #ifdef PACE_TEST
-    return 0;
+    extern int pace_test_fixed;  // (tools/test_pace.c: the FPS row)
+    return pace_test_fixed;
 #else
     if (g_settings.dyn_res) return 0;
     return g_settings.fps == FPS_TARGET_30 ? 30 : g_settings.fps == FPS_TARGET_60 ? 60 : 0;
@@ -190,6 +195,12 @@ static int pace_fixed(void) {
 
 // Fixed 60: the most extra vsyncs the game's frame controller may choose (+0x4e3, normally 1) is 0 while it lasts, so
 // a late frame can't take it to its 30 fps mode; the game's own value again after. Re-asserted every frame.
+// The game writes that byte itself around a level load: it locks its choice (+0x4e5 = 1, the most = the least - 0,
+// so 60 while loading) and the next scene's set-up unlocks it, the most 1 again, before it applies the scene's own
+// least (f_7000858190: skipped if more than the most). A switch away from 60 while it's locked leaves the game's 0
+// (its unlock puts 1 back): our 1 there would let hold_30 hold 30 during the load (#1027 review). Every scene tried asks for least 0 (title, Field, houses,
+// Tail Cave); one asking for 1 would be honoured at 30 while fixed 60 lasts too - the game's own choice for it.
+#define FW_LOCKED 0x4e5
 static void fix_60(bool on) {
     static bool held;
     static uint8_t saved;
@@ -204,7 +215,7 @@ static void fix_60(bool on) {
     if (on) {
         if (*max) saved = *max, held = true, *max = 0;
     } else if (held) {
-        if (!*max) *max = saved;
+        if (!*max && !*(volatile uint8_t *)(uintptr_t)(fw + FW_LOCKED)) *max = saved;
         held = false;
     }
 }
@@ -361,6 +372,9 @@ void pace_frame(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("LARECOMP_PACE"); on = !e || atoi(e) != 0; }
     int fixed = pace_fixed();
+    static int was_fixed;  // (LARECOMP_PACE=0: from fixed 30 to Auto, the hold ends here once)
+    bool unfix = fixed || was_fixed;
+    was_fixed = fixed;
     fix_60(fixed == 60);
     if (fixed) pace_slow = false;  // (30 is held by pace_target_30 instead, as Dynamic's target 30)
     bool pacing = on && !fixed;
@@ -512,7 +526,7 @@ void pace_frame(void) {
         if (ha != grace_of) grace_of = ha, ign_n = 0, ign_why = hw;
         ign_n++, ign_busy += b, ign_late += late && !b;
         if (!pacing) {
-            if (fixed) hold_cadence(hold_30(false));
+            if (unfix) hold_cadence(hold_30(false));
             return;
         }
         hold_cadence(hold_30(pace_slow));
@@ -525,7 +539,7 @@ void pace_frame(void) {
     recent[idx] = (float)(late && p / 1e6 > cost ? p / 1e6 : cost);
     idx = (idx + 1) % 60;
     if (!pacing) {  // (measured and counted all the same: LARECOMP_LOG_PACE, the stats)
-        if (fixed) hold_cadence(hold_30(false));  // (fixed 30: held by pace_target_30)
+        if (unfix) hold_cadence(hold_30(false));  // (fixed 30: held by pace_target_30)
         return;
     }
     float med = median60(recent);
