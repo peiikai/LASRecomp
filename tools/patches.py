@@ -325,6 +325,40 @@ def _items_nav(gen, a):
 PATCHES[ITEMS_NAV_SITE] = _items_nav
 
 
+# The Ocarina's song choice (D-pad items, runtime/hle/dpad_items.c; #1038). On the Items page, Y / X on the Ocarina open
+# the song choice (main+0xeb83e4: the button kept at +0x4024; the page's states 4-7, pop in, loop, pop out) instead of
+# putting it on the button; its loop (main+0xeb89e0) stores the song chosen and then puts the Ocarina on the button
+# (main+0xeb8b7c, bl ITEMS_ASSIGN(page, cell, button)). Before any song is learned the page puts it on the button
+# straight away (main+0xeb8468). A d-pad direction on the Ocarina presses Y for the page: these open the choice for
+# that direction, and its "put it on the button" puts it on the direction.
+SONG_CHOICE_OPEN_SITE = A.SONG_CHOICE_OPEN_SITE
+
+
+def _song_choice_open(gen, a):
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == 0xb8286a7f, hex(w)  # str wzr, [x19, x8] (+0x4024: for Y)
+    return ('{ ST32(c->x[19] + c->x[8], 0); extern void rt_song_choice_open(void); rt_song_choice_open(); }'
+            f'  /* {a:#x}: str wzr, [x19, x8] (the song choice opens for Y) */')
+
+
+PATCHES[SONG_CHOICE_OPEN_SITE] = _song_choice_open
+
+
+def _items_assign(gen, a):  # (from_choice: the song choice's, else the page's own for Y)
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    from_choice = a == SONG_ASSIGN_SITE
+    assert w == (0x94000905 if from_choice else 0x94000aca), hex(w)  # bl ITEMS_ASSIGN
+    return addr_text(f'{{ extern int rt_song_assign(int); if (rt_song_assign({int(from_choice)})) c->x[0] = 0; '
+                     f'else {{ extern void f_@ITEMS_ASSIGN@(Cpu *); c->x[30] = {a + 4:#x}ull; f_@ITEMS_ASSIGN@(c); }} }}'
+                     f'  /* {a:#x}: bl ITEMS_ASSIGN (the Ocarina: a d-pad direction instead) */')
+
+
+ITEMS_ASSIGN_SITE = A.ITEMS_ASSIGN_SITE
+SONG_ASSIGN_SITE = A.SONG_ASSIGN_SITE
+PATCHES[ITEMS_ASSIGN_SITE] = _items_assign
+PATCHES[SONG_ASSIGN_SITE] = _items_assign
+
+
 # The file select's cursor (main+0xe61040, each frame while it is shown): a list helper (main+0xe6b160) moves the cursor
 # byte (+0x159b0, the one before it at +0x159b1) up or down among the four files and says whether it moved; on a move
 # the game lets the old file go, picks the new one and plays its sound. A tap on a file (touch screens) puts the cursor
