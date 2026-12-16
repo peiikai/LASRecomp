@@ -193,17 +193,20 @@ static int pace_fixed(void) {
 #endif
 }
 
-// Fixed 60: the most extra vsyncs the game's frame controller may choose (+0x4e3, normally 1) is 0 while it lasts, so
-// a late frame can't take it to its 30 fps mode; the game's own value again after. Re-asserted every frame.
-// The game writes that byte itself around a level load: it locks its choice (+0x4e5 = 1, the most = the least - 0,
-// so 60 while loading) and the next scene's set-up unlocks it, the most 1 again, before it applies the scene's own
-// least (f_7000858190: skipped if more than the most). A switch away from 60 while it's locked leaves the game's 0
-// (its unlock puts 1 back): our 1 there would let hold_30 hold 30 during the load (#1027 review). Every scene tried asks for least 0 (title, Field, houses,
-// Tail Cave); one asking for 1 would be honoured at 30 while fixed 60 lasts too - the game's own choice for it.
+// Fixed 60: the game's frame controller (f_700000c910) chooses max(least, min(vsyncs late, most)) extra vsyncs, so
+// the least (+0x4e2) and the most (+0x4e3, normally 1) are both 0 while it lasts: a late frame can't take it to its
+// 30 fps mode, and neither can a scene that asks for least 1 (with only the most 0, such a scene would flip between 30
+// on a frame on time and 60 on a late one). Re-asserted every frame; the game's own values again after.
+// The game writes these bytes itself, and those writes are kept as its own (game_min / game_max) for the restore:
+// - a level load locks its choice (+0x4e5 = 1, the most = the least: 60 while loading with least 0);
+// - the next scene's set-up unlocks it (the most 1 again) and then applies the scene's own least (f_7000858190, from
+//   the scene's virtual at +0x68; skipped if more than the most). Seen here as the most no longer 0: both are the
+//   game's. A set-up with no lock before it would compare with our 0 and skip a least of 1 - every set-up logged came
+//   after a lock, and every scene tried asks for least 0 (title, Field, houses, Tail Cave; #1027 review).
 #define FW_LOCKED 0x4e5
 static void fix_60(bool on) {
-    static bool held;
-    static uint8_t saved;
+    static bool held, was_locked;
+    static uint8_t game_min, game_max;
 #ifdef PACE_TEST
     extern uint64_t pace_test_game_mgr;
     uint64_t fw = pace_test_game_mgr;
@@ -211,13 +214,22 @@ static void fix_60(bool on) {
     uint64_t fw = *(volatile uint64_t *)(uintptr_t)GA(GAME_MGR);
 #endif
     if (!fw) { held = false; return; }  // (between boots / before the game set up)
-    volatile uint8_t *max = (volatile uint8_t *)(uintptr_t)(fw + FW_MIN_EXTRA_VSYNCS + 1);
+    volatile uint8_t *min = (volatile uint8_t *)(uintptr_t)(fw + FW_MIN_EXTRA_VSYNCS), *max = min + 1;
+    bool locked = *(volatile uint8_t *)(uintptr_t)(fw + FW_LOCKED) != 0;
     if (on) {
-        if (*max) saved = *max, held = true, *max = 0;
+        if (!held) game_min = *min, game_max = *max, held = true;
+        else {
+            if (locked && !was_locked) game_max = game_min;          // (a lock: the most = the least)
+            if (*max) game_min = *min, game_max = *max;              // (an unlock and the scene's least)
+            else if (*min) game_min = *min;
+        }
+        *min = 0, *max = 0;
     } else if (held) {
-        if (!*max && !*(volatile uint8_t *)(uintptr_t)(fw + FW_LOCKED)) *max = saved;
+        if (!was_locked && locked) game_max = game_min;
+        *min = game_min, *max = game_max;
         held = false;
     }
+    was_locked = locked;
 }
 
 // The held 30 fps mode's present interval (see above): called last in each frame's pace_frame, after its present. The
@@ -359,7 +371,7 @@ void pace_hud(PaceHud *h) {
     h->frames = hud.frames, h->fps = hud.fps, h->n = hud.n;
     for (int i = 0; i < hud.n; i++) h->frame_ms[i] = hud.ms[(hud.at - hud.n + i + HUD_FRAMES) % HUD_FRAMES];
     h->cpu_game = hud.cpu_game, h->cpu_render = hud.cpu_render, h->gpu = hud.gpu, h->work_ms = hud.work;
-    h->hold30 = pace_is_slow();
+    h->hold30 = pace_held_30();  // (the pacer's hold, or an FPS setting or target of 30)
 }
 
 // The game's own GPU time per frame (pace_frame's moving average, ms; -1: no GPU timer) - frame interpolation's
@@ -375,6 +387,7 @@ void pace_frame(void) {
     static int was_fixed;  // (LARECOMP_PACE=0: from fixed 30 to Auto, the hold ends here once)
     bool unfix = fixed || was_fixed;
     was_fixed = fixed;
+    if (fixed == 60 && held_30) hold_30(false);  // (from 30: the game's own least first, for fix_60 to keep)
     fix_60(fixed == 60);
     if (fixed) pace_slow = false;  // (30 is held by pace_target_30 instead, as Dynamic's target 30)
     bool pacing = on && !fixed;
