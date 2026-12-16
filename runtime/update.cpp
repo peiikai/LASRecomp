@@ -15,7 +15,9 @@ void update_restart(void) {}
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
+#include <limits.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <atomic>
 #include <string>
@@ -25,7 +27,10 @@ void update_restart(void) {}
 #ifdef _WIN32
 #include "zipfile.h"
 #else
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 extern "C" const char *larecomp_version(void);  // runtime/ui/launcher.mm (LARECOMP_VERSION)
@@ -56,6 +61,16 @@ static bool app_location(std::string *dir, std::string *appimage_name, const cha
 #else
     const char *a = getenv("APPIMAGE");
     if (!a || a[0] != '/') { if (why) *why = "not run as an AppImage"; return false; }
+    // $APPIMAGE and $APPDIR are inherited: a build started from another AppImage's process tree (the tarball, a
+    // build from source) has them too. Only the AppImage's own program, inside its mounted $APPDIR, may replace it.
+    const char *d = getenv("APPDIR");
+    char exe[1100], rd[PATH_MAX], re[PATH_MAX];
+    size_t n;
+    if (!d || !*d || !plat_exe_path(exe, sizeof exe) || !realpath(d, rd) || !realpath(exe, re) ||
+        strncmp(re, rd, n = strlen(rd)) || (re[n] != '/' && rd[n - 1] != '/')) {
+        if (why) *why = "not run from this AppImage";
+        return false;
+    }
     std::string p = a;
     size_t sl = p.rfind('/');
     *dir = sl == 0 ? "/" : p.substr(0, sl);
@@ -75,11 +90,52 @@ static void end_process(void) {
 // ---- start and start screen
 static void restart_app(const std::string &dir, const std::string &appimage_name);
 
+// One copy at a time looks after an update: a second copy started while the first is between its first start and
+// the start screen would take that for a new version that never got there and roll back under the running one. The
+// first takes <app>/.lasrecomp-update.lock (held until it ends, or until it starts the new version: restart_app);
+// a copy that finds it held leaves the update alone. Where the lock can't be made at all (a folder it can't write),
+// nothing changes from before.
+#ifdef _WIN32
+static HANDLE g_instance = INVALID_HANDLE_VALUE;
+#else
+static int g_instance = -1;
+#endif
+static bool another_copy_has_it(const std::string &dir) {
+    std::string f = upd_join(dir, ".lasrecomp-update.lock");
+#ifdef _WIN32
+    if (g_instance != INVALID_HANDLE_VALUE) return false;
+    wchar_t w[1100];
+    if (!MultiByteToWideChar(CP_UTF8, 0, f.c_str(), -1, w, 1100)) return false;
+    g_instance = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, NULL);
+    return g_instance == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
+#else
+    if (g_instance >= 0) return false;
+    g_instance = open(f.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (g_instance < 0) return false;
+    if (flock(g_instance, LOCK_EX | LOCK_NB) == 0) return false;
+    bool held = errno == EWOULDBLOCK;
+    close(g_instance), g_instance = -1;
+    return held;
+#endif
+}
+static void instance_release(void) {
+#ifdef _WIN32
+    if (g_instance != INVALID_HANDLE_VALUE) CloseHandle(g_instance), g_instance = INVALID_HANDLE_VALUE;
+#else
+    if (g_instance >= 0) close(g_instance), g_instance = -1;
+#endif
+}
+static bool g_other_copy;
+
 void update_boot(void) {
     std::string dir, name;
     if (!app_location(&dir, &name, NULL)) return;
     UpdPaths p{dir};
     if (!upd_exists(p.work())) return;
+    if ((g_other_copy = another_copy_has_it(dir))) {
+        fprintf(stderr, "[update] another copy is running from this folder: it looks after the update\n");
+        return;
+    }
     int r = upd_boot(p, larecomp_version());
     if (r == UPD_BOOT_RESTORED) {
         fprintf(stderr, "[update] the update didn't finish or the new version never reached the start screen: the "
@@ -95,7 +151,8 @@ void update_reached_start_screen(void) {
     std::string dir, name;
     if (!app_location(&dir, &name, NULL)) return;
     UpdPaths p{dir};
-    if (upd_exists(p.work())) upd_commit(p);
+    if (!upd_exists(p.work()) || g_other_copy || another_copy_has_it(dir)) return;  // (already ours from update_boot)
+    upd_commit(p);
 }
 
 int update_available(const char **why) {
@@ -296,6 +353,7 @@ static void fresh_launch_env(void) {
 static void restart_app(const std::string &dir, const std::string &appimage_name) {
     if (getenv("LARECOMP_UPDATE_NO_RESTART")) { fprintf(stderr, "[update] not restarting (test)\n"); fflush(stderr); end_process(); }
     fflush(stdout), fflush(stderr);
+    instance_release();  // (the new start must find the lock free: this process ends right after)
 #ifdef _WIN32
     (void)appimage_name;
     char exe[1100];

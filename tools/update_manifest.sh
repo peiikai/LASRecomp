@@ -1,8 +1,8 @@
 #!/bin/bash
 # The self-updater's signed manifest for one release file (runtime/update_core.h): build/dist/update-<platform>.txt.
 # release.yml and nightly.yml run it after each platform's build, with the UPDATE_SIGNING_KEY secret in the
-# environment. Without the key (a fork, or a run before the key existed) it only warns: the release still ships, and
-# the start screen's Update needs the manifest, so players there use Download.
+# environment. Without the key it stops the build for a release or a nightly: their Update needs the manifest, so
+# without it Update would fail for every player. Test builds (test-<name>, Download only) and forks only warn.
 # Usage: tools/update_manifest.sh <version> <platform> <file> [<folder the zip holds>]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -10,6 +10,13 @@ cd "$(dirname "$0")/.."
 out=build/dist/update-$2.txt
 rm -f "$out"
 if [ -z "${UPDATE_SIGNING_KEY:-}" ]; then
+    case "$1" in
+    test-*) ;;
+    *) if [ "${GITHUB_REPOSITORY:-peiikai/LASRecomp}" = peiikai/LASRecomp ]; then
+           echo "::error::UPDATE_SIGNING_KEY is not set: no update manifest for $2, so Update would fail for every player"
+           exit 1
+       fi ;;
+    esac
     echo "::warning::UPDATE_SIGNING_KEY is not set: no update manifest for $2 (players there update with Download)"
     exit 0
 fi

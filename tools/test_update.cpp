@@ -179,6 +179,27 @@ static void swap_tests() {
         CHECK(upd_boot(p, "v2") == UPD_BOOT_RESTORED, "restored");
         CHECK(upd_exists(p.app + "/lasgen/_internal/base_library.zip"), "the old helper kept with the old version");
     }
+    {   // killed while the commit deletes old/ (on NTFS old/ often goes before the journal): the next start finishes
+        // the commit instead of putting back the part of old/ that was left (a mix of two versions)
+        UpdPaths p = make_app("commit_killed", &files);
+        CHECK(upd_swap(p, files, "v2", "v1", &why), "swap: %s", why.c_str());
+        CHECK(upd_boot(p, "v2") == UPD_BOOT_STARTED, "first start");
+        upd_commit(p, true);
+        UpdJournal j;
+        CHECK(upd_read_journal(p, &j) && j.state == "committed", "journal says committed before anything goes");
+        upd_remove_tree(p.old_dir() + "/lasrecomp.exe");  // (part of old/ already deleted)
+        upd_remove_tree(p.old_dir() + "/SDL3.dll");
+        CHECK(upd_boot(p, "v2") == UPD_BOOT_NOTHING, "next start: no rollback");
+        CHECK(is_new(p) && data_intact(p) && !upd_exists(p.work()), "new files kept, the rest of old/ gone");
+    }
+    {   // the same, but the start screen comes before any restart: the commit finishes there
+        UpdPaths p = make_app("commit_twice", &files);
+        CHECK(upd_swap(p, files, "v2", "v1", &why), "swap: %s", why.c_str());
+        CHECK(upd_boot(p, "v2") == UPD_BOOT_STARTED, "first start");
+        upd_commit(p, true);
+        upd_commit(p);
+        CHECK(is_new(p) && data_intact(p) && !upd_exists(p.work()), "second commit finishes it");
+    }
     {   // the new version starts but never reaches the start screen: the next start restores
         UpdPaths p = make_app("crashy", &files);
         CHECK(upd_swap(p, files, "v2", "v1", &why), "swap: %s", why.c_str());
