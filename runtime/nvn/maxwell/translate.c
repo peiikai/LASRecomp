@@ -72,7 +72,9 @@ static void sp(Str *s, const char *fmt, ...) {
 // output colour, in its gamma encoding: for colours whose hue is within ltint[1].y of ltint[1].x (>= 0.5: any) and
 // saturation >= ltint[1].z, the hue goes to ltint[1].x + ltint[0].x + (its distance from ltint[1].x) * ltint[1].w
 // (turns: .w = 1 a plain shift, < 1 also pulls the hues together), saturation * .y, value * .z (kept <= 1 unless it
-// was above). The shading stays: only the colour moves. ltint[2] / [3] (ltint[2].w < 0): a second such change with
+// was above). The shading stays: only the colour moves. ltint[1].z < 0: a whole-map window (the tree canopies) - every
+// colour in the hue window moves, greys included, saturation at least -ltint[1].z, and a value scale above 1 lifts on
+// a curve (1 - (1 - v)^.z) instead of clipping the lit parts to white. ltint[2] / [3] (ltint[2].w < 0): a second such change with
 // its own hue window, made from the same colour (a draw blending two recoloured maps, e.g. grass and sand: each keeps
 // its own; where both windows take a colour, the two results are averaged by weight). `c` is the colour target's
 // expression ("c0" / "o.c0"), v3 / v4 the vector types ("vec3" / "float3").
@@ -80,10 +82,13 @@ static void emit_recolour_window(Str *s, const char *v3, const char *v4, int k, 
     // (rc_hh0 / rc_ss0 / rc_vv0: the colour's HSV) -> r: the changed colour (linear), m: its weight
     sp(s, "    float rc_sd%d = fract(rc_hh0 - ltint[%d].x + 0.5f) - 0.5f, rc_dh%d = abs(rc_sd%d);\n", k, k + 1, k, k);
     sp(s, "    float %s = (ltint[%d].y >= 0.5f ? 1.0f : 1.0f - smoothstep(ltint[%d].y * 0.6f, ltint[%d].y, rc_dh%d)) *\n"
-          "              smoothstep(ltint[%d].z * 0.5f, ltint[%d].z + 1e-4f, rc_ss0);\n", m, k + 1, k + 1, k + 1, k, k + 1, k + 1);
-    sp(s, "    float rc_hh%d = fract(ltint[%d].x + ltint[%d].x + rc_sd%d * ltint[%d].w), rc_ss%d = clamp(rc_ss0 * ltint[%d].y, 0.0f, 1.0f);\n",
-       k + 1, k + 1, k, k, k + 1, k + 1, k);
-    sp(s, "    float rc_vv%d = min(rc_vv0 * ltint[%d].z, max(rc_vv0, 1.0f));\n", k + 1, k);
+          "              (ltint[%d].z < 0.0f ? 1.0f : smoothstep(ltint[%d].z * 0.5f, ltint[%d].z + 1e-4f, rc_ss0));\n",
+       m, k + 1, k + 1, k + 1, k, k + 1, k + 1, k + 1);
+    sp(s, "    float rc_hh%d = fract(ltint[%d].x + ltint[%d].x + rc_sd%d * ltint[%d].w), "
+          "rc_ss%d = clamp(max(rc_ss0 * ltint[%d].y, -ltint[%d].z), 0.0f, 1.0f);\n",
+       k + 1, k + 1, k, k, k + 1, k + 1, k, k + 1);
+    sp(s, "    float rc_vv%d = ltint[%d].z < 0.0f && ltint[%d].z > 1.0f ? 1.0f - pow(max(1.0f - rc_vv0, 0.0f), ltint[%d].z) :\n"
+          "              min(rc_vv0 * ltint[%d].z, max(rc_vv0, 1.0f));\n", k + 1, k + 1, k, k, k);
     sp(s, "    %s rc_k%d = clamp(abs(fract(%s(rc_hh%d) + %s(1.0f, 2.0f / 3.0f, 1.0f / 3.0f)) * 6.0f - %s(3.0f)) - %s(1.0f), "
           "%s(0.0f), %s(1.0f));\n", v3, k, v3, k + 1, v3, v3, v3, v3, v3);
     sp(s, "    %s %s = pow(rc_vv%d * mix(%s(1.0f), rc_k%d, %s(rc_ss%d)), %s(2.2f));\n", v3, r, k + 1, v3, k, v3, k + 1, v3);
