@@ -548,15 +548,20 @@ PATCHES[BOTTLE1_USE_SITE] = _bottle1_use
 # and the same for X with #2 / +0xa3. The Y test also passes for a newly pressed d-pad direction, and the read then
 # answers the item itself when a direction just pressed holds it - else the item on Y (Y pressed) or none. A direction
 # and Y (or X) pressed together use both items, as Y and X do (bomb arrows); the button slots never change.
+# Sites 12-14: a bottle with a fairy is let out elsewhere (main+0xdd20b0), from the "bottle N pressed" bytes that
+# Link's per-frame input update (main+0xd355c0) sets at +0x15f8 .. +0x15fa with the same Y / X test and read (#1031);
+# its own "use it now?" check says no for a fairy, so without these a fairy on the d-pad did nothing.
 EQUIP_Y_TEST_SITES = (
     A.EQUIP_Y_TEST_SITES_0, A.EQUIP_Y_TEST_SITES_1, A.EQUIP_Y_TEST_SITES_2, A.EQUIP_Y_TEST_SITES_3,
     A.EQUIP_Y_TEST_SITES_4, A.EQUIP_Y_TEST_SITES_5, A.EQUIP_Y_TEST_SITES_6, A.EQUIP_Y_TEST_SITES_7,
     A.EQUIP_Y_TEST_SITES_8, A.EQUIP_Y_TEST_SITES_9, A.EQUIP_Y_TEST_SITES_10, A.EQUIP_Y_TEST_SITES_11,
+    A.EQUIP_Y_TEST_SITES_12, A.EQUIP_Y_TEST_SITES_13, A.EQUIP_Y_TEST_SITES_14,
 )
 EQUIP_Y_READ_SITES = (
     A.EQUIP_Y_READ_SITES_0, A.EQUIP_Y_READ_SITES_1, A.EQUIP_Y_READ_SITES_2, A.EQUIP_Y_READ_SITES_3,
     A.EQUIP_Y_READ_SITES_4, A.EQUIP_Y_READ_SITES_5, A.EQUIP_Y_READ_SITES_6, A.EQUIP_Y_READ_SITES_7,
     A.EQUIP_Y_READ_SITES_8, A.EQUIP_Y_READ_SITES_9, A.EQUIP_Y_READ_SITES_10, A.EQUIP_Y_READ_SITES_11,
+    A.EQUIP_Y_READ_SITES_12, A.EQUIP_Y_READ_SITES_13, A.EQUIP_Y_READ_SITES_14,
 )
 
 
@@ -568,7 +573,8 @@ def _equip_y_test(gen, a):
             f'  /* {a:#x}: tbnz w8, #3 (Y newly pressed, or a d-pad direction) */')
 
 
-EQUIP_Y_READ_SLOTS = (0xf, 0xe, 0xd, 0x6, 0x5, 0x4, 0x3, 0x2, 0x7, 0xc, 0x8, 0x9)  # (each check's item, its `cmp`)
+EQUIP_Y_READ_SLOTS = (0xf, 0xe, 0xd, 0x6, 0x5, 0x4, 0x3, 0x2, 0x7, 0xc, 0x8, 0x9,  # (each check's item, its `cmp`)
+                      0xd, 0xe, 0xf)
 
 
 def _equip_y_read(gen, a):

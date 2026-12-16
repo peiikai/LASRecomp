@@ -7,6 +7,8 @@
 //   newly pressed with the item on Y, PlayerStatus +0xa2, or X with it on X, +0xa3) that runs only while Link may use
 //   items. runtime/gen/patches.cpp EQUIP_Y_*_SITES make a newly pressed direction count there too, for its own item: one press
 //   uses it, and with Y or X pressed at the same time both items are used (bomb arrows). X / Y keep their items.
+//   A bottle's fairy is let out by another check of the same kind (Link's "bottle N pressed" bytes, #1031): the same
+//   patches cover it.
 //   An item no longer owned (a bottle traded, a seed's take-back) leaves its direction.
 // Saved with each save slot: savedataN.bin -> savedataN.bin.dpad, written with the save and matched to it by the
 // save's body CRC (as the weather cycle, runtime/nvn/weather_cycle.c); a save without one starts empty.
