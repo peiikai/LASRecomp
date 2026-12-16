@@ -372,7 +372,6 @@ void interface_draw(float scale) {
     }
 
     opt_begin("##interface", scale, true);
-    opt_compact();
     opt_section("Interface");
     if (in_right) opt_mark_next();
     bool open = opt_link("Notifications", "Choose which notifications are shown.", on == nk ? L("All") : on ? L("Some") : L("None"));
