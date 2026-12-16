@@ -127,7 +127,11 @@ static bool opt_stage(int stage) {
         on = e ? atoi(e) != 0 : g_vk.props.vendorID == 0x13B5;  // (ARM)
         if (on) LOG("[vk] fragment / compute shaders optimised (spirv-opt)%s\n", e ? " (LARECOMP_VK_OPT_FS)" : ": Mali");
     }
-    return getenv("LARECOMP_VK_OPT") || (on && stage != STAGE_VERTEX);
+    // test-1014-vsopt: LARECOMP_VK_OPT_VS=1 optimises vertex shaders only (#1014: AMD's GPU hangs all stop on skinned
+    // models' vertex shaders, which are big at -O0)
+    static int vs = -1;
+    if (vs < 0) { const char *e = getenv("LARECOMP_VK_OPT_VS"); vs = e && atoi(e); if (vs) LOG("[vk] vertex shaders optimised (spirv-opt, LARECOMP_VK_OPT_VS)\n"); }
+    return getenv("LARECOMP_VK_OPT") || (on && stage != STAGE_VERTEX) || (vs && stage == STAGE_VERTEX);
 }
 
 uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t *nwords) {
