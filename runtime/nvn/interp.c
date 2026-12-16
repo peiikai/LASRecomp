@@ -627,8 +627,8 @@ int interp_gpu_allowed(int mids, double interval_ms) {
     uint64_t now = plat_now_ns();
     double gap = last ? (now - last) / 1e6 : 0;
     last = now;
-    extern bool pace_is_slow(void);
-    bool slow = pace_is_slow();  // (the game held in its 30 fps mode)
+    extern bool pace_held_30(void);
+    bool slow = pace_held_30();  // (the game held in its 30 fps mode: the pacer's hold, or an FPS setting of 30)
     int late = gap > 100.0 ? TRY_LATE + 1 : gap > (slow ? 50.0 : 25.0);
     enum { EST, TRYING, KEPT };
     static int state = EST, n, nlate, wait, wait_for = 60, made, cap, on;
