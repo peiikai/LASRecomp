@@ -1451,10 +1451,11 @@ void vk_exec_init(void) {
     LOG("[vk] fast min / max %s (%s)\n", maxwell_glsl_fast_minmax ? "on" : "off", fm ? "LARECOMP_VK_FAST_MINMAX" : "default here");
     // A pipeline with no colour target gets no fragment shader when its shader only writes colour (the depth pre-pass
     // and shadow draws; Vulkan allows it, and the colour it wrote was unused: validation's ShaderOutputNotConsumed).
-    // Default on AMD: AMD's Windows driver 25.8.1 on an RX 5700 XT ran smoother with it and hung less often
-    // (#1014; the hangs on skinned models are not fixed by it). LARECOMP_VK_DEPTH_NO_FS=1 / =0 overrides.
+    // Default on AMD's own driver: 25.8.1 on Windows, RX 5700 XT, ran smoother with it and hung less often (#1014; the
+    // hangs on skinned models are not fixed by it). RADV is untested and has not had those hangs. Turning it on or off
+    // rebuilds the depth-only pipelines once. LARECOMP_VK_DEPTH_NO_FS=1 / =0 overrides.
     const char *dn = getenv("LARECOMP_VK_DEPTH_NO_FS");
-    depth_no_fs = dn ? atoi(dn) != 0 : g_vk.props.vendorID == 0x1002;
+    depth_no_fs = dn ? atoi(dn) != 0 : g_vk.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY;
     LOG("[vk] depth-only draws without a fragment shader %s (%s)\n", depth_no_fs ? "on" : "off",
         dn ? "LARECOMP_VK_DEPTH_NO_FS" : "default for this GPU");
     // The command buffers of every slot, from the pool, before the recorder thread exists: from then on the pool and
