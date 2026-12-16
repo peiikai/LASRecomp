@@ -1,8 +1,8 @@
 #!/bin/bash
 # The self-updater end to end on its AppImage path (runtime/update.cpp), on macOS or Linux, with no network beyond
 # this machine: a throwaway signing key, a local web server (python3 -m http.server) holding a signed manifest and a
-# fake AppImage (a shell script), and tools/test_update_e2e.cpp standing in for the app. Covers: an update and its
-# restart, the first start and the start screen keeping it, a new version that never gets there (rolled back), and
+# fake AppImage (a shell script), and tools/test_update_e2e.cpp standing in for the app. Covers: an update (nightly
+# and release) and its restart, the first start and the start screen keeping it, a new version that never gets there (rolled back), and
 # the failures that must leave the app as it was: bad signature, truncated or damaged download, a manifest for
 # another platform or an older nightly, no manifest, a folder that can't be written.
 # Usage: tools/test_update_e2e.sh   (from anywhere; prints "all passed" and exits 0)
@@ -82,6 +82,14 @@ check "manifest for another platform" 'fails_clean start nightly linux-aarch64 2
 check "a release tag gets no nightly" 'fails_clean start v0.7.0 $PLAT 0'
 mkdir -p "$T/srv/v0.7.0" && cp "$T/srv/nightly/"* "$T/srv/v0.7.0/"
 check "a release whose manifest names another version" 'fails_clean start v0.7.0 $PLAT 0 && grep -q "another version" "$T/out"'
+# a release updates the same way (release builds have Update: LARECOMP_UPDATE_RELEASES)
+RFILE=${E2E_PREFIX:-ReAwakening}-v0.7.0-$PLAT.AppImage
+appimage v2 > "$T/srv/v0.7.0/$RFILE"
+"$T/update_sign" manifest v0.7.0 "$PLAT" "$T/srv/v0.7.0/$RFILE" > "$T/srv/v0.7.0/update-$PLAT.txt"
+fresh
+check "a release installs" 'V=v0.6.3 app start v0.7.0 $PLAT 0 && grep -q "^done" "$T/out" && is_v2'
+check "release: first start, start screen keeps it" 'V=v0.7.0 app boot && grep -q "first start" "$T/out" && V=v0.7.0 app commit && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+fresh
 cp "$T/srv/nightly/update-$PLAT.txt" "$T/good"
 sed 's/^version .*/version nightly-202611171001-abc1234/' "$T/good" > "$T/srv/nightly/update-$PLAT.txt"
 check "changed manifest (bad signature)" 'fails_clean start nightly $PLAT 202611151000 && grep -q "signature does not match" "$T/out"'
