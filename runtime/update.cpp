@@ -102,7 +102,15 @@ static HANDLE g_instance = INVALID_HANDLE_VALUE;
 #else
 static int g_instance = -1;
 #endif
+static pthread_mutex_t g_instance_lock = PTHREAD_MUTEX_INITIALIZER;  // (the update thread and the main thread use it)
+static bool another_copy_has_it_locked(const std::string &dir);
 static bool another_copy_has_it(const std::string &dir) {
+    pthread_mutex_lock(&g_instance_lock);
+    bool r = another_copy_has_it_locked(dir);
+    pthread_mutex_unlock(&g_instance_lock);
+    return r;
+}
+static bool another_copy_has_it_locked(const std::string &dir) {
     std::string f = upd_join(dir, UPD_LOCK);
 #ifdef _WIN32
     if (g_instance != INVALID_HANDLE_VALUE) return false;
@@ -121,11 +129,13 @@ static bool another_copy_has_it(const std::string &dir) {
 #endif
 }
 static void instance_release(void) {
+    pthread_mutex_lock(&g_instance_lock);
 #ifdef _WIN32
     if (g_instance != INVALID_HANDLE_VALUE) CloseHandle(g_instance), g_instance = INVALID_HANDLE_VALUE;
 #else
     if (g_instance >= 0) close(g_instance), g_instance = -1;
 #endif
+    pthread_mutex_unlock(&g_instance_lock);
 }
 static bool g_other_copy;
 void update_release_lock(void) { instance_release(); }
@@ -158,7 +168,12 @@ void update_reached_start_screen(void) {
     upd_commit(p);
 }
 
+// A swap that failed and couldn't be put back: its work folder (old/ and the journal) waits for the next start to undo
+// it, and another try would delete that (update_thread starts by clearing the work folder). Update stays off till then.
+static std::atomic<bool> g_undo_pending{false};
+
 int update_available(const char **why) {
+    if (g_undo_pending) { if (why) *why = "an update didn't finish: the next start undoes it"; return 0; }
     std::string dir, name;
     if (!app_location(&dir, &name, why)) return 0;
     if (!upd_dir_writable(dir)) { if (why) *why = "the app's folder isn't writable"; return 0; }
@@ -301,6 +316,7 @@ static void *update_thread(void *arg) {
         if (!upd_read_journal(p, &j) || upd_restore(p, j))  // (back to how it was)
             return fail("The update couldn't be installed (" + why + "). Nothing was changed.");
         // couldn't put it all back: the work folder (old/ and the journal) stays for the next start to finish it
+        g_undo_pending = true;
         set_status(UPDATE_FAILED, "The update couldn't be installed (" + why + "). Start the game again to undo it.");
         return (void *)NULL;
     }
