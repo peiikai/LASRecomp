@@ -49,6 +49,7 @@ int main(int argc, char **argv) {
         const char *why = "";
         int a = update_available(&why);
         printf("boot: continued\navailable %d %s\n", a, a ? "" : why);
+        if (argc > 2 && !strcmp(argv[2], "commit")) update_reached_start_screen(), printf("committed\n");  // (same process)
         return 0;
     }
     if (!strcmp(cmd, "commit")) { update_reached_start_screen(); printf("committed\n"); return 0; }

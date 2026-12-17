@@ -473,6 +473,7 @@
 {"No details for this update.", "이 업데이트에 대한 정보가 없습니다."},
 {"Update available", "업데이트 가능"},
 {"Update can't change the app's files here. Use Download.", "여기서는 업데이트로 앱 파일을 바꿀 수 없습니다. 다운로드를 사용하세요."},
+{"An update didn't finish. Start the game again to undo it.", "업데이트가 완료되지 않았습니다. 게임을 다시 시작하면 되돌립니다."},
 {"Restarting...", "다시 시작하는 중..."},
 {"Cancel", "취소"},
 {"Update", "업데이트"},

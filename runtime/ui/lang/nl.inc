@@ -473,6 +473,7 @@
 {"No details for this update.", "Geen details voor deze update."},
 {"Update available", "Update beschikbaar"},
 {"Update can't change the app's files here. Use Download.", "Bijwerken kan de bestanden van de app hier niet wijzigen. Gebruik Downloaden."},
+{"An update didn't finish. Start the game again to undo it.", "Een update is niet afgerond. Start het spel opnieuw om hem terug te draaien."},
 {"Restarting...", "Herstarten..."},
 {"Cancel", "Annuleren"},
 {"Update", "Bijwerken"},

@@ -473,6 +473,7 @@
 {"No details for this update.", "Нет сведений об этом обновлении."},
 {"Update available", "Доступно обновление"},
 {"Update can't change the app's files here. Use Download.", "Обновить не может изменить файлы приложения здесь. Используйте Скачать."},
+{"An update didn't finish. Start the game again to undo it.", "Обновление не завершилось. Перезапусти игру, чтобы отменить его."},
 {"Restarting...", "Перезапуск..."},
 {"Cancel", "Отмена"},
 {"Update", "Обновить"},

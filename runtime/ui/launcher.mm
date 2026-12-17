@@ -1237,7 +1237,9 @@ static void update_dialog(float s) {
     if (updater && !can && st == UPDATE_IDLE) {
         static std::string logged;
         if (logged != tag) logged = tag, fprintf(stderr, "[launcher] Update off here: %s\n", why ? why : "?");
-        ImGui::TextColored(plastic_col(th.text_dim), "%s", L("Update can't change the app's files here. Use Download."));
+        if (why == update_why_undo)
+            ImGui::TextColored(plastic_col(th.warn), "%s", L("An update didn't finish. Start the game again to undo it."));
+        else ImGui::TextColored(plastic_col(th.text_dim), "%s", L("Update can't change the app's files here. Use Download."));
     }
     if (running) {
         ImGui::TextUnformatted(st == UPDATE_DONE ? L("Restarting...") : L(msg));
@@ -1985,7 +1987,7 @@ static void draw_busy_overlay(ImVec2 ds, const std::string &job, bool test_busy,
 
 // ------------------------------------------------------------------ the data folder (runtime/paths.h): another one
 // picked (Settings > Prelaunch, the System window), the data moved there or a fresh start, then a restart there
-enum { DF_NONE, DF_ASK, DF_MOVING, DF_FAILED, DF_RESTART };
+enum { DF_NONE, DF_ASK, DF_MOVING, DF_FAILED, DF_RESTART, DF_SPARKLE };  // (DF_SPARKLE: Sparkle restarts the app)
 static int g_df;                  // (main thread)
 static std::string g_df_pick;     // the folder picked (g_lock: the dialog calls back on any thread)
 static bool data_move_active(void) { return g_df != DF_NONE; }  // (asked, moving, or about to restart)
@@ -2037,6 +2039,7 @@ static void df_restart(void) {
 #if PLAT_IOS
     g_df = DF_RESTART;  // (no exec on iOS: the app ends on OK, the player opens it again)
 #else
+    if (sparkle_hold_relaunch(false)) { g_df = DF_SPARKLE; return; }  // (an update was waiting: its relaunch is the restart)
     update_release_lock();  // (Windows: this process waits for the new one, which must find the update lock free)
     rt_paths_restart();
     snprintf(g_df_err, sizeof g_df_err, "%s", LN("Couldn't restart ReAwakening. Start it again to use the new folder."));
@@ -2059,6 +2062,7 @@ static bool android_on_sd(const char *p) {
 // The question / the move's progress, in front of everything (called at the start screen's top level)
 static void data_folder_popup(float s) {
     float sc = s * 720.0f / 1080.0f;
+    if (g_df != DF_SPARKLE) sparkle_hold_relaunch(data_move_active());  // (macOS: Sparkle's relaunch waits for a move)
     int ust = update_status(NULL, NULL, 0);
     bool updating = ust == UPDATE_RUNNING || ust == UPDATE_DONE;  // (its restart would cut a move off: the pick waits)
     pthread_mutex_lock(&g_lock);
@@ -2160,6 +2164,8 @@ static void data_folder_popup(float s) {
         else if (r == -1 && g_df_cancelling) close = true;  // (cancelled: nothing to report)
         else if (r == -1) g_df = DF_FAILED;
         if (r != 0) g_df_cancelling = false;
+    } else if (g_df == DF_SPARKLE) {
+        ImGui::TextUnformatted(L("Restarting..."));
     } else if (g_df == DF_RESTART) {
         ImGui::TextUnformatted(L("ReAwakening needs to restart to use the new folder. It closes now; open it again."));
         ImGui::Spacing();
