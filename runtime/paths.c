@@ -21,6 +21,7 @@
 #include "paths.h"
 #include "platform.h"
 #include "romfs_build.h"
+#include "update.h"
 
 static char g_root[1024], g_start[1024], g_exe_dir[1024];
 
@@ -931,8 +932,10 @@ bool rt_data_move(const char *to, void (*progress)(int step, double frac), char 
 void rt_paths_restart(void) {
     fprintf(stderr, "[paths] restarting\n");
     fflush(stderr);
-    if (chdir(g_start) != 0) fprintf(stderr, "[paths] can't go back to %s\n", g_start);  // (not the old data folder:
-    plat_exec(NULL);                                                                     //  dev mode there)
+    // (back to the start folder, not the old data folder: dev mode there)
+    if (chdir(g_start) != 0) fprintf(stderr, "[paths] can't go back to %s\n", g_start);
+    update_release_lock();  // (Windows: this process waits for the new one, which must find the lock free)
+    plat_exec(NULL);
 }
 
 // Window / Dock icon: icon.png shipped next to the exe or in the .app (none for a plain source build).
