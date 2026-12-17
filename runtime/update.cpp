@@ -5,6 +5,7 @@
 #if !LARECOMP_SELF_UPDATE
 void update_boot(void) {}
 void update_reached_start_screen(void) {}
+void update_release_lock(void) {}
 int update_available(const char **why) { if (why) *why = "not on this platform"; return 0; }
 void update_start(const char *, const char *, long long) {}
 void update_cancel(void) {}
@@ -127,6 +128,7 @@ static void instance_release(void) {
 #endif
 }
 static bool g_other_copy;
+void update_release_lock(void) { instance_release(); }
 
 void update_boot(void) {
     std::string dir, name;
@@ -296,8 +298,11 @@ static void *update_thread(void *arg) {
     set_status(UPDATE_RUNNING, "Installing");
     if (!upd_swap(p, files, m.version, larecomp_version(), &why)) {
         UpdJournal j;
-        if (upd_read_journal(p, &j)) upd_restore(p, j);  // (back to how it was)
-        return fail("The update couldn't be installed (" + why + "). Nothing was changed.");
+        if (!upd_read_journal(p, &j) || upd_restore(p, j))  // (back to how it was)
+            return fail("The update couldn't be installed (" + why + "). Nothing was changed.");
+        // couldn't put it all back: the work folder (old/ and the journal) stays for the next start to finish it
+        set_status(UPDATE_FAILED, "The update couldn't be installed (" + why + "). Start the game again to undo it.");
+        return (void *)NULL;
     }
     remove(dl.c_str());
     upd_remove_tree(p.new_dir());

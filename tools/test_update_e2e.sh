@@ -85,6 +85,14 @@ V=$NEW app boot
 check "a second copy: no rollback under the first" 'V=$NEW held "$T/app" boot > "$T/out" 2>&1; grep -q "another copy" "$T/out" && is_v2 && [ -e "$T/app1/.lasrecomp-update" ]'
 check "a second copy: no commit either" 'V=$NEW held "$T/app" commit > /dev/null 2>&1; [ -e "$T/app1/.lasrecomp-update" ]'
 check "the first copy still commits" 'V=$NEW app commit && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+# the updating copy holds the lock itself through the swap (until it restarts, or lets go to restart another way)
+fresh
+cat > "$T/probe" <<EOP
+#!/bin/sh
+exec python3 -c 'import fcntl,sys; fcntl.flock(open(sys.argv[1],"a"),fcntl.LOCK_EX|fcntl.LOCK_NB)' "$T/app1/.lasrecomp-update.lock" 2>/dev/null
+EOP
+chmod 755 "$T/probe"
+check "the updating copy holds the lock; update_release_lock frees it" 'TEST_LOCK_PROBE="$T/probe" app start nightly $PLAT 202611151000 && grep -q "lock after the update: held" "$T/out" && grep -q "lock after update_release_lock: free" "$T/out"'
 # an update started while another copy has the lock (it may be mid-swap) leaves its work folder alone
 fresh
 mkdir -p "$T/app1/.lasrecomp-update" && echo theirs > "$T/app1/.lasrecomp-update/state"
