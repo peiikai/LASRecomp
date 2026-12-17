@@ -71,6 +71,14 @@ static const char *icon_name(int slot, uint64_t ps) {
     return NULL;
 }
 
+// The Ocarina's song, drawn small at its lower right as on X / Y (#1038): the song chosen for it (PlayerStatus +0xa1,
+// 1 the Ballad, 2 Manbo's Mambo, 3 the Frog's song; 0 none yet). NULL: none
+static const char *song_badge(int slot, uint64_t ps) {
+    static const char *const songs[3] = {"ItemMusic00^q", "ItemMusic01^q", "ItemMusic02^q"};
+    int s = slot == 12 ? LD8(ps + 0xa1) : 0;
+    return s >= 1 && s <= 3 ? songs[s - 1] : NULL;
+}
+
 // count shown with the item (-1: none)
 static int item_count(int slot, uint64_t ps) {
     return slot == 2 ? LD8(ps + 0x9e) : slot == 3 ? LD8(ps + 0x9f) : slot == 8 ? LD8(ps + 0xa0) : -1;
@@ -174,7 +182,9 @@ extern "C" void dpad_overlay_key(char *out, size_t cap) {
                                            : snprintf(out, cap, "%d %d ", page, cross_alpha());  // (and while it fades)
     for (int d = 0; d < 4 && ps; d++) {
         int s = dpad_items_slot(d);
-        n += snprintf(out + n, cap > (size_t)n ? cap - n : 0, "%s.%d ", s >= 0 ? icon_name(s, ps) : "-", s >= 0 ? item_count(s, ps) : 0);
+        const char *b = s >= 0 ? song_badge(s, ps) : NULL;
+        n += snprintf(out + n, cap > (size_t)n ? cap - n : 0, "%s.%d%s ", s >= 0 ? icon_name(s, ps) : "-",
+                      s >= 0 ? item_count(s, ps) : 0, b ? b : "");
     }
 }
 
@@ -233,6 +243,14 @@ extern "C" void dpad_overlay_draw(ImVec2 display, ImFont *font, float scale) {
         const Icon *ic = icon(nm);
         if (ic && ic->state == 1)
             dl->AddImage(ic->id, ImVec2(p.x - h, p.y - h), ImVec2(p.x + h, p.y + h), ImVec2(0, 0), ImVec2(1, 1), col(255, 255, 255, 255));
+        if (const char *b = song_badge(s, ps)) {
+            const Icon *bi = icon(b);
+            float br = h * 0.62f;  // (about as on X / Y)
+            ImVec2 bc(p.x + h * 0.72f, p.y + h * 0.62f);
+            if (bi && bi->state == 1)
+                dl->AddImage(bi->id, ImVec2(bc.x - br, bc.y - br), ImVec2(bc.x + br, bc.y + br), ImVec2(0, 0), ImVec2(1, 1),
+                             col(255, 255, 255, 255));
+        }
         float r = h * 0.8f;
         int n = item_count(s, ps);
         if (n >= 0) {  // (a yellow tag with the number, as the game's)
