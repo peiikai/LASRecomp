@@ -53,7 +53,7 @@ SPARKLE_KEYS=
 if [ "$UPDATE_KEY" != "$(printf '%064d' 0)" ]; then
     case $TAG in
         nightly-*) FEED=https://github.com/peiikai/LASRecomp/releases/download/nightly/appcast-macOS.xml ;;
-        *) FEED=https://github.com/peiikai/LASRecomp/releases/latest/download/appcast-macOS.xml ;;
+        *) FEED=https://github.com/peiikai/LASRecomp/releases/latest/download/appcast-macOS.xml ;;  # (GitHub's "latest" release: keep it the newest version, release.yml)
     esac
     ED_KEY=$(printf '%s' "$UPDATE_KEY" | xxd -r -p | base64)
     # (SUEnableAutomaticChecks false: Sparkle's own schedule off and no permission prompt; the app checks once at launch)

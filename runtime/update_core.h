@@ -273,7 +273,7 @@ static inline bool upd_check_staged(const std::string &staged, const std::vector
 }
 
 // ---- the swap and its journal (<app>/.lasrecomp-update/state)
-// Lines: "state <swapping|installed|started>", "version <new>", "from <old>", then one line per file before it is
+// Lines: "state <swapping|installed|started|committed>", "version <new>", "from <old>", then one line per file before it is
 // touched: "moved <path>" (an old file moved to old/<path>) or "added <path>" (none there before). The state line is
 // rewritten in place (it's first, and the word is padded to 9 letters) after the journal is synced.
 struct UpdPaths {
@@ -390,7 +390,8 @@ static inline int upd_boot(const UpdPaths &p, const std::string &this_version) {
     }
     if (j.state == "swapping" || j.state == "started") return upd_restore(p, j) ? UPD_BOOT_RESTORED : UPD_BOOT_NOTHING;
     if (j.state == "installed" && j.version == this_version) return upd_set_state(p, "started") ? UPD_BOOT_STARTED : UPD_BOOT_NOTHING;
-    // installed, but another version runs (put back by hand?): the old files aren't needed by anyone
+    // committed (a commit killed while it deleted: finish it), or installed while another version runs (put back by
+    // hand?): the old files aren't needed by anyone
     upd_remove_tree(p.work());
     return UPD_BOOT_NOTHING;
 }
@@ -419,9 +420,16 @@ static inline void upd_remove_retired(const UpdPaths &p) {
 }
 
 // The new version reached the start screen: the old files go, and what older versions left that no version has now.
-static inline void upd_commit(const UpdPaths &p) {
+// The journal says "committed" first, so a commit that is killed while it deletes (old/ half gone) is still a commit:
+// the next start removes the rest (upd_boot) instead of putting back the part of old/ that was left. Test hook:
+// stop_after_mark stops (as if killed) right after that.
+static inline void upd_commit(const UpdPaths &p, bool stop_after_mark = false) {
     UpdJournal j;
-    if (upd_read_journal(p, &j) && j.state != "started") return;
+    if (upd_read_journal(p, &j)) {
+        if (j.state != "started" && j.state != "committed") return;
+        if (j.state == "started" && !upd_set_state(p, "committed")) return;  // (can't mark it: keep the old files)
+    }
+    if (stop_after_mark) return;
     upd_remove_tree(p.work());
     upd_remove_retired(p);
 }

@@ -18,7 +18,13 @@
 # name); its draft is a prerelease, as for test-<name> builds.
 # Also on a release published on GitHub (its tag = LARECOMP_VERSION at the tagged commit): the files are built and
 # attached to it, with a "being built" line on top of its notes meanwhile and the sha256 table under them after. A
-# release that already has files (a draft this workflow made, then published) is left alone.
+# release that already has files (a draft this workflow made, then published) is left alone. Releases use the draft
+# flow above: a published release with no files yet is offered to every player (Update and Download fail until the
+# files are up), so this path is only a fallback.
+# macOS finds releases through GitHub's "latest" release (Sparkle's feed: releases/latest/download/appcast-macOS.xml,
+# tools/bundle_macos.sh), Windows and Linux through the highest tag (tag_rank). So the newest version must be the one
+# marked latest: when publishing a hotfix for an older line (a 0.6.x after 0.7.0), untick "Set as latest release", or
+# Macs on the newer line are told they are up to date with the older one.
 # Linux aarch64 lives on the nightly page (nightly.yml). A release's linux-aarch64 file is not built here: it is the
 # newest Linux arm64 nightly, copied under the release's file name, so players on older release builds that still look
 # for it (Beta 5.3 / 5.4) move onto the nightlies (that build only offers newer nightlies). A test build builds it.
@@ -723,7 +729,11 @@ jobs:
             if [ -f ../manifests/appcast-macOS.xml ] && ! ../tools/sparkle_notes.sh ../manifests/appcast-macOS.xml release ../body.md; then
               echo "::warning::release notes not added to appcast-macOS.xml: it keeps the release page link"
             fi
-            gh release upload "$TAG" --clobber * "${MANIFESTS[@]}"
+            # (the files first, then the manifests and feed: a manifest never names a file that isn't up yet. Until
+            #  both are up, the release's Update fails and its Download page has no files: a release published on
+            #  GitHub has that window for the whole build; the draft flow (workflow_dispatch) has none)
+            gh release upload "$TAG" --clobber *
+            [ ${#MANIFESTS[@]} = 0 ] || gh release upload "$TAG" --clobber "${MANIFESTS[@]}"
             gh release edit "$TAG" --notes-file ../notes.md
             gh release view "$TAG" --json url,assets -q '.url, (.assets[] | "\(.name) \(.size)")'
             exit 0
