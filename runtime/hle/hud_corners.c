@@ -1,5 +1,5 @@
 // Every platform: how shown the game's own X / Y item buttons are (hud_xy_alpha, for the D-pad items' cross), and with
-// D-pad = Items the rupee count moved left, out from under that cross (rupee_dx).
+// D-pad = Items the rupee count moved left (rupee_dx) and the Seashell Sensor down (shell_dy), out from under that cross.
 //
 // Phones and tablets: with Aspect ratio = Unlocked and a window wider or taller than 16:9, the game's HUD goes to the real
 // screen corners instead of the centred 16:9 box, in every room so it never jumps at a door; and optionally its X / Y item
@@ -53,8 +53,9 @@ static const struct { const char *name; int side; bool xy, kids_y; } kPanes[] = 
     {"N_ShellRadar_00", RIGHT, false},
 };
 #define NPANES (sizeof kPanes / sizeof kPanes[0])
-enum { SETITEM = 4, RUPEE = 5 };  // (kPanes: N_SetItem_00, the X / Y buttons in play; N_Item_00 / 01 are the Items page's)
+enum { SETITEM = 4, RUPEE = 5, SHELL = 6 };  // (kPanes: N_SetItem_00, the X / Y buttons in play; N_Item_00 / 01 the Items page's)
 #define RUPEE_DX 100.0f
+#define SHELL_DY 140.0f
 static uint64_t g_hud, g_pane[NPANES], g_retry;
 static int g_tries;
 static float g_authored[NPANES], g_authored_y[NPANES];
@@ -161,6 +162,11 @@ int hud_xy_alpha(void) {
 // left (layout units) to under the X / Y buttons' left edge, clear of the cross's left arm
 static float rupee_dx(void) { return g_settings.dpad_mode == DPAD_ITEMS ? -RUPEE_DX : 0; }
 
+// The Seashell Sensor sits under the X button too, on the cross's right arm and its item (#1046): it moves down (layout
+// y is up), below the Down item too. 60 was not enough: its glow as it pops in touched the Down item's count or song
+// badge. Not left, as the rupee count: both can show at once.
+static float shell_dy(void) { return g_settings.dpad_mode == DPAD_ITEMS ? -SHELL_DY : 0; }
+
 void rt_hud_corners_tick(uint64_t hud) {
     extern uint64_t renderer_present_count(void);
     extern int kernel_data_regions(uint64_t *a, uint64_t *s, int max);
@@ -177,6 +183,7 @@ void rt_hud_corners_tick(uint64_t hud) {
         find_panes(hud);
     }
     if (g_pane[RUPEE]) set_xy(RUPEE, g_authored[RUPEE] + rupee_dx(), *(const float *)(uintptr_t)(g_pane[RUPEE] + 0x34));
+    if (g_pane[SHELL]) set_xy(SHELL, *(const float *)(uintptr_t)(g_pane[SHELL] + 0x30), g_authored_y[SHELL] + shell_dy());
 #if PLAT_TOUCH
     float f = widescreen_factor();
     bool in = game_in_play() && world_on_screen();
@@ -199,7 +206,7 @@ void rt_hud_corners_tick(uint64_t hud) {
     }
     for (unsigned i = 0; i < NPANES; i++) {
         if (!g_pane[i]) continue;
-        float y = g_authored_y[i] + up;
+        float y = g_authored_y[i] + up + (i == SHELL ? shell_dy() : 0);
         if (kPanes[i].kids_y) {
             if (g_kid_of != g_pane[i]) find_kids(g_pane[i]);
             float sy = *(const float *)(uintptr_t)(g_pane[i] + 0x4C);  // (its scale, 0.75: the children's units)
