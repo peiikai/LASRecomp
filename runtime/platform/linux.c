@@ -447,8 +447,8 @@ bool plat_cli_write(const char *s, size_t n) { return cli_write(s, n, g_log_path
 bool plat_cli_tty(void) { return g_cli_isatty && g_log_path[0]; }
 
 #if defined(__x86_64__)
-// The recompiled game code is built for x86-64-v3 (Makefile GENARCH: AVX2, FMA, BMI2): say so instead of crashing
-// with an illegal instruction on an older CPU. Without a terminal also in a message box, as on Windows: the log line
+// The recompiled game code is built for x86-64-v2 + AVX (Makefile GENARCH). Check AVX here to give a clear error
+// instead of an illegal-instruction crash on older CPUs. Without a terminal also in a message box, as on Windows: the log line
 // alone looks like the app never started.
 static void require_cpu(void) {
     __builtin_cpu_init();
