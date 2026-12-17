@@ -14,6 +14,7 @@
 #include <execinfo.h>
 #endif
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/userfaultfd.h>
 #include <pthread.h>
 #include <sched.h>
@@ -537,7 +538,15 @@ void plat_system_info(PlatSysInfo *si) {
     }
     struct sysinfo s;
     if (sysinfo(&s) == 0) si->ram = (uint64_t)s.totalram * s.mem_unit;
-    si->package = getenv("APPIMAGE") ? "AppImage" : NULL;  // (set by the AppImage runtime; its value is a path: not logged)
+    // APPIMAGE / APPDIR are set by the AppImage runtime (their values are paths: not logged), and inherited by what it
+    // starts: a tarball build started from inside one is no AppImage, so the binary must be in APPDIR's mount
+    si->package = NULL;
+    const char *appdir = getenv("APPDIR");
+    char mount[PATH_MAX], exe[PATH_MAX];
+    if (getenv("APPIMAGE") && appdir && realpath(appdir, mount) && realpath("/proc/self/exe", exe)) {
+        size_t n = strlen(mount);
+        if (!strncmp(exe, mount, n) && exe[n] == '/') si->package = "AppImage";
+    }
 }
 
 void plat_init(void) {

@@ -85,6 +85,10 @@ V=$NEW app boot
 check "a second copy: no rollback under the first" 'V=$NEW held "$T/app" boot > "$T/out" 2>&1; grep -q "another copy" "$T/out" && is_v2 && [ -e "$T/app1/.lasrecomp-update" ]'
 check "a second copy: no commit either" 'V=$NEW held "$T/app" commit > /dev/null 2>&1; [ -e "$T/app1/.lasrecomp-update" ]'
 check "the first copy still commits" 'V=$NEW app commit && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+# an update started while another copy has the lock (it may be mid-swap) leaves its work folder alone
+fresh
+mkdir -p "$T/app1/.lasrecomp-update" && echo theirs > "$T/app1/.lasrecomp-update/state"
+check "an update while another copy has it: refused, its work kept" '! held "$T/app" start nightly $PLAT 202611151000 > "$T/out" 2>&1; grep -q "Another copy" "$T/out" && is_v1 && [ "$(cat "$T/app1/.lasrecomp-update/state")" = theirs ]'
 
 # failures: nothing changes, nothing left behind
 fails_clean() { ! app "$@" && grep -q "^failed" "$T/out" && is_v1 && [ ! -e "$T/app1/.lasrecomp-update" ]; }

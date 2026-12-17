@@ -93,15 +93,16 @@ static void restart_app(const std::string &dir, const std::string &appimage_name
 // One copy at a time looks after an update: a second copy started while the first is between its first start and
 // the start screen would take that for a new version that never got there and roll back under the running one. The
 // first takes <app>/.lasrecomp-update.lock (held until it ends, or until it starts the new version: restart_app);
-// a copy that finds it held leaves the update alone. Where the lock can't be made at all (a folder it can't write),
-// nothing changes from before.
+// a copy that finds it held leaves the update alone. The copy that downloads and swaps takes it too (update_thread),
+// so one started during the swap doesn't restore under it. Where the lock can't be made at all (a folder it can't
+// write), nothing changes from before.
 #ifdef _WIN32
 static HANDLE g_instance = INVALID_HANDLE_VALUE;
 #else
 static int g_instance = -1;
 #endif
 static bool another_copy_has_it(const std::string &dir) {
-    std::string f = upd_join(dir, ".lasrecomp-update.lock");
+    std::string f = upd_join(dir, UPD_LOCK);
 #ifdef _WIN32
     if (g_instance != INVALID_HANDLE_VALUE) return false;
     wchar_t w[1100];
@@ -227,6 +228,10 @@ static void *update_thread(void *arg) {
         set_status(UPDATE_FAILED, g_cancel ? std::string("Cancelled.") : why);
         return (void *)NULL;
     };
+    if (another_copy_has_it(g_dir)) {  // (theirs: leave the work folder alone, it may be mid-update)
+        set_status(UPDATE_FAILED, "Another copy of the game is running from this folder. Close it, then try again.");
+        return NULL;
+    }
     upd_remove_tree(p.work());  // (an earlier attempt's leftovers)
     if (upd_mkdir(p.work().c_str()) != 0) return fail("Can't write in the app's folder.");
     const char *base = getenv("LARECOMP_UPDATE_URL");
