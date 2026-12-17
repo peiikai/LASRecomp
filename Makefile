@@ -147,7 +147,7 @@ else ifeq ($(PLATFORM),linux)
 EXE      := $(B)/lasrecomp
 DEPINC   := $(if $(DEPS),-I$(DEPS)/include)
 ifeq ($(ARCH),x86_64)
-GENARCH  ?= -march=x86-64-v2 -mavx  # as on Windows: AVX2 + FMA for the lifted FP/SIMD code (checked at startup)
+GENARCH  ?= -march=x86-64-v2 -mavx  # x86-64-v2 + AVX; FMA uses the software fallback where needed
 endif
 GENFLAGS += $(GENARCH) -fPIC
 OSFLAGS  := -Wno-format  # (%llx for uint64_t, which is unsigned long here: the same size)
@@ -175,7 +175,7 @@ WINARCH  := $(firstword $(subst -, ,$(shell $(CC) -dumpmachine)))
 ifeq ($(WINARCH),aarch64)
 GENSIMD  := --simd asm
 else
-GENARCH  ?= -march=x86-64-v2 -mavx  # AVX2 + FMA for the lifted FP/SIMD code (simd.h); override for older CPUs
+GENARCH  ?= -march=x86-64-v2 -mavx  # x86-64-v2 + AVX; FMA uses the software fallback where needed
 endif
 GENFLAGS += -D_FILE_OFFSET_BITS=64 $(GENARCH)
 LDFLAGS  := -fuse-ld=lld -Wl,--stack,16777216 $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lavformat -lavcodec -lavutil -lswscale \
@@ -397,7 +397,7 @@ dmg: app
 # lasrecomp-backup-*.log - and fatal errors show a message box). Its DLLs are looked up
 # with build/deps-win/bin first (the FFmpeg DLL names are the same as MSYS2's GPL ones). vulkan-1.dll is left
 # out: every Vulkan driver installs the loader in System32. Saves, seeds and game files go next to the exe at run time.
-# Needs: Windows 10+ x64, a Vulkan 1.3 driver, an AVX2 CPU (GENARCH x86-64-v3; checked at startup).
+# Needs: Windows 10+ x64, a Vulkan 1.3 driver, and a CPU supporting x86-64-v2 + AVX.
 # ARM64 (experimental, from an MSYS2 CLANGARM64 shell): the same steps give LAS Recomp-<version>-windows-arm64.zip; its
 # helpers are built with an x64 Python 3.12 (RANDO_PY=...: capstone / unicorn have no ARM64 Windows wheels) and run
 # under emulation, everything else is ARM64.
