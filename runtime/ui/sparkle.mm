@@ -25,6 +25,9 @@ static id g_controller;
 
 // (test) LARECOMP_SPARKLE_FEED=<url>: Sparkle reads this feed instead of the build's (a local server); with it Sparkle
 // also runs in builds whose channel has no Update, and in a bundle without a feed in its Info.plist
+static bool g_hold;
+static void (^g_waiting)(void);  // (Sparkle's relaunch, held back)
+
 @interface LASSparkleDelegate : NSObject
 @end
 @implementation LASSparkleDelegate
@@ -42,8 +45,26 @@ static id g_controller;
     install();
     return YES;
 }
+// Right before Sparkle quits the app to install: during a data-folder move it waits (sparkle_hold_relaunch)
+- (BOOL)updater:(id)updater shouldPostponeRelaunchForUpdate:(id)item untilInvokingBlock:(void (^)(void))install {
+    (void)updater, (void)item;
+    if (!g_hold) return NO;
+    fprintf(stderr, "[sparkle] the update installs once the data folder move is done\n");
+    g_waiting = [install copy];
+    return YES;
+}
 @end
 static LASSparkleDelegate *g_delegate;
+
+bool sparkle_hold_relaunch(bool hold) {
+    g_hold = hold;
+    if (hold || !g_waiting) return false;
+    void (^go)(void) = g_waiting;
+    g_waiting = nil;
+    fprintf(stderr, "[sparkle] installing the update now\n");
+    go();
+    return true;
+}
 
 bool sparkle_start(bool check_now) {
     if (g_controller) return true;
@@ -79,6 +100,7 @@ void sparkle_check_now(void) {
     [g_controller checkForUpdates:nil];
 }
 #else
+bool sparkle_hold_relaunch(bool) { return false; }
 bool sparkle_start(bool) { return false; }
 bool sparkle_available(void) { return false; }
 void sparkle_check_now(void) {}

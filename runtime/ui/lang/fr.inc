@@ -473,6 +473,7 @@
 {"No details for this update.", "Aucun détail pour cette mise à jour."},
 {"Update available", "Mise à jour disponible"},
 {"Update can't change the app's files here. Use Download.", "Mettre à jour ne peut pas modifier les fichiers de l'app ici. Utilise Télécharger."},
+{"An update didn't finish. Start the game again to undo it.", "Une mise à jour ne s'est pas terminée. Relance le jeu pour l'annuler."},
 {"Restarting...", "Redémarrage..."},
 {"Cancel", "Annuler"},
 {"Update", "Mettre à jour"},

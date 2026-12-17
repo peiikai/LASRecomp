@@ -473,6 +473,7 @@
 {"No details for this update.", "此更新沒有詳細資訊。"},
 {"Update available", "有可用更新"},
 {"Update can't change the app's files here. Use Download.", "此處無法透過更新修改應用程式檔案。請使用下載。"},
+{"An update didn't finish. Start the game again to undo it.", "更新未完成。請重新啟動遊戲以復原。"},
 {"Restarting...", "正在重新啟動..."},
 {"Cancel", "取消"},
 {"Update", "更新"},

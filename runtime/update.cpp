@@ -2,6 +2,8 @@
 // the swap and its journal).
 #include "update.h"
 
+const char *const update_why_undo = "an update didn't finish: the next start undoes it";
+
 #if !LARECOMP_SELF_UPDATE
 void update_boot(void) {}
 void update_reached_start_screen(void) {}
@@ -177,14 +179,23 @@ void update_reached_start_screen(void) {
     std::string dir, name;
     if (!app_location(&dir, &name, NULL)) return;
     UpdPaths p{dir};
+    if (g_undo_pending) return;  // (the undo update_boot couldn't finish: the work folder stays for the next start)
     if (!upd_exists(p.work()) || g_other_copy || another_copy_has_it(dir)) return;  // (already ours from update_boot)
     upd_commit(p);
 }
 
 int update_available(const char **why) {
-    if (g_undo_pending) { if (why) *why = "an update didn't finish: the next start undoes it"; return 0; }
+    if (g_undo_pending) { if (why) *why = update_why_undo; return 0; }
     std::string dir, name;
     if (!app_location(&dir, &name, why)) return 0;
+    {   // (another copy's: it failed and couldn't put it back, or it's between its first start and the start screen)
+        UpdPaths p{dir};
+        UpdJournal j;
+        if (upd_exists(p.work()) && upd_read_journal(p, &j) && (j.state == "swapping" || j.state == "started")) {
+            if (why) *why = update_why_undo;
+            return 0;
+        }
+    }
     if (!upd_dir_writable(dir)) { if (why) *why = "the app's folder isn't writable"; return 0; }
 #ifndef _WIN32
     if (access((dir + "/" + name).c_str(), W_OK) != 0) { if (why) *why = "the AppImage isn't writable"; return 0; }

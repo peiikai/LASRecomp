@@ -79,9 +79,15 @@ fresh
 app start nightly $PLAT 202611151000
 V=$NEW app boot
 : > "$T/app1/.lasrecomp-update/trash"  # (a file where the restore needs its trash/ folder)
-check "undo blocked at start: work kept, Update off" 'V=$NEW app boot; grep -q "couldn.t be undone yet" "$T/out" && grep -q "^available 0 an update didn.t finish" "$T/out" && [ -e "$T/app1/.lasrecomp-update/state" ]'
+check "undo blocked at start: work kept, Update off, no commit at the start screen" 'V=$NEW app boot commit; grep -q "couldn.t be undone yet" "$T/out" && grep -q "^available 0 an update didn.t finish" "$T/out" && grep -q "^state started" "$T/app1/.lasrecomp-update/state" && is_v2'
 rm -f "$T/app1/.lasrecomp-update/trash"
 check "the next start undoes it" 'V=$NEW app boot; grep -q "previous version is back" "$T/out" && is_v1 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+
+# another copy's unfinished update (its journal on disk): Update off here too
+fresh
+app start nightly $PLAT 202611151000
+V=$NEW app boot
+check "another copy's update between first start and start screen: Update off" '! V=$NEW app available; grep -q "^available 0 an update didn.t finish" "$T/out" && [ -e "$T/app1/.lasrecomp-update/state" ]'
 
 # a second copy started while the first is between its first start and the start screen leaves the update alone
 held() {  # <command...>: runs it while another "copy" holds the app folder's update lock
