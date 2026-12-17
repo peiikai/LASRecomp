@@ -9,6 +9,7 @@
 #define MINN ((U)1 << MB) // smallest normal
 #define VK(v) ((VT){} + (T)(v))
 #define K(v) ((T)(v))
+#include <xmmintrin.h>
 
 SI U FN(fb)(T x) { U u; memcpy(&u, &x, sizeof u); return u; }
 SI T FN(fv)(U u) { T x; memcpy(&x, &u, sizeof x); return x; }
