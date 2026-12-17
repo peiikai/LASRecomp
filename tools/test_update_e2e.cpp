@@ -54,6 +54,12 @@ int main(int argc, char **argv) {
         while ((st = update_status(&frac, msg, sizeof msg)) == UPDATE_RUNNING) usleep(20000);
         printf("%s: %s\n", st == UPDATE_DONE ? "done" : "failed", msg);
         fflush(stdout);
+        if (const char *probe = getenv("TEST_LOCK_PROBE")) {  // (exits 1 while someone holds the lock, 0 when it's free)
+            printf("lock after the update: %s\n", system(probe) ? "held" : "free");
+            update_release_lock();
+            printf("lock after update_release_lock: %s\n", system(probe) ? "held" : "free");
+            fflush(stdout);
+        }
         if (st == UPDATE_DONE && argc > 5 && !strcmp(argv[5], "restart")) update_restart();
         return st == UPDATE_DONE ? 0 : 1;
     }
