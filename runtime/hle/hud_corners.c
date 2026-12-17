@@ -55,7 +55,7 @@ static const struct { const char *name; int side; bool xy, kids_y; } kPanes[] = 
 #define NPANES (sizeof kPanes / sizeof kPanes[0])
 enum { SETITEM = 4, RUPEE = 5, SHELL = 6 };  // (kPanes: N_SetItem_00, the X / Y buttons in play; N_Item_00 / 01 the Items page's)
 #define RUPEE_DX 100.0f
-#define SHELL_DY 60.0f
+#define SHELL_DY 140.0f
 static uint64_t g_hud, g_pane[NPANES], g_retry;
 static int g_tries;
 static float g_authored[NPANES], g_authored_y[NPANES];
@@ -163,7 +163,8 @@ int hud_xy_alpha(void) {
 static float rupee_dx(void) { return g_settings.dpad_mode == DPAD_ITEMS ? -RUPEE_DX : 0; }
 
 // The Seashell Sensor sits under the X button too, on the cross's right arm and its item (#1046): it moves down (layout
-// y is up), below that item and its count. Not left, as the rupee count: both can show at once.
+// y is up), below the Down item too. 60 was not enough: its glow as it pops in touched the Down item's count or song
+// badge. Not left, as the rupee count: both can show at once.
 static float shell_dy(void) { return g_settings.dpad_mode == DPAD_ITEMS ? -SHELL_DY : 0; }
 
 void rt_hud_corners_tick(uint64_t hud) {
