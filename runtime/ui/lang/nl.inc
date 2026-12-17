@@ -474,6 +474,7 @@
 {"Update available", "Update beschikbaar"},
 {"Update can't change the app's files here. Use Download.", "Bijwerken kan de bestanden van de app hier niet wijzigen. Gebruik Downloaden."},
 {"An update didn't finish. Start the game again to undo it.", "Een update is niet afgerond. Start het spel opnieuw om hem terug te draaien."},
+{"Another copy of the game is finishing an update. Try again soon.", "Een andere kopie van het spel rondt een update af. Probeer het zo opnieuw."},
 {"Restarting...", "Herstarten..."},
 {"Cancel", "Annuleren"},
 {"Update", "Bijwerken"},

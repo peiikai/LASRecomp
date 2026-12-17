@@ -474,6 +474,7 @@
 {"Update available", "업데이트 가능"},
 {"Update can't change the app's files here. Use Download.", "여기서는 업데이트로 앱 파일을 바꿀 수 없습니다. 다운로드를 사용하세요."},
 {"An update didn't finish. Start the game again to undo it.", "업데이트가 완료되지 않았습니다. 게임을 다시 시작하면 되돌립니다."},
+{"Another copy of the game is finishing an update. Try again soon.", "게임의 다른 복사본이 업데이트를 마무리하는 중입니다. 잠시 후 다시 시도하세요."},
 {"Restarting...", "다시 시작하는 중..."},
 {"Cancel", "취소"},
 {"Update", "업데이트"},

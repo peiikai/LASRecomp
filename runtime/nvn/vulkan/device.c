@@ -2084,20 +2084,33 @@ static void exit_after_shot(void) {
 // the instance (the Steam overlay on the Steam Deck, #40) tears its swapchain state down there, and a present from
 // the render thread after that crashed in vkQueuePresentKHR. The swapchain, surface and window are never destroyed
 // explicitly: the process ends with them.
+// Each step's time is logged once it took more than a moment (a slow close shows where it waited)
+static void quit_step(const char *what, uint64_t *t) {
+    uint64_t now = plat_now_ns();
+    if (now - *t > 500000000ull) LOG("[vk] quit: %s took %llu ms\n", what, (unsigned long long)((now - *t) / 1000000));
+    *t = now;
+}
 void backend_quit(void) {
     static atomic_flag once = ATOMIC_FLAG_INIT;
     if (atomic_flag_test_and_set(&once)) return;
     static int trace = -1;
     if (trace < 0) trace = getenv("LARECOMP_VK_TRACE") != NULL;
+    uint64_t t = plat_now_ns(), t0 = t;
+    LOG("[vk] quit\n");  // (with "done" below: a close that stalls shows whether it was here)
     if (trace) LOG("[vk] quit: stopping the render thread\n");
     rq_stop();
+    quit_step("stopping the render thread", &t);
     if (trace) LOG("[vk] quit: stopping the recorder\n");
     rec_quit();  // (what it still had is dropped, not run: no submission or present after this; the queue idle for the wait)
-    if (!g_vk.dev) return;
+    quit_step("stopping the recorder", &t);
+    if (!g_vk.dev) { LOG("[vk] quit: done\n"); return; }
     if (trace) LOG("[vk] quit: waiting for the GPU\n");
     vkDeviceWaitIdle(g_vk.dev);
+    quit_step("waiting for the GPU", &t);
     if (trace) LOG("[vk] quit: saving the pipeline cache\n");
     vk_pipeline_cache_save();
+    quit_step("saving the pipeline cache", &t);
+    LOG("[vk] quit: done in %llu ms\n", (unsigned long long)((t - t0) / 1000000));
 }
 
 // exit() from any thread: backend_quit (when the window close didn't already), then end the process without the DLL

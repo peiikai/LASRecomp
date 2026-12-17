@@ -99,6 +99,7 @@ app start nightly $PLAT 202611151000
 V=$NEW app boot
 check "a second copy: no rollback under the first" 'V=$NEW held "$T/app" boot > "$T/out" 2>&1; grep -q "another copy" "$T/out" && is_v2 && [ -e "$T/app1/.lasrecomp-update" ]'
 check "a second copy: no commit either" 'V=$NEW held "$T/app" commit > /dev/null 2>&1; [ -e "$T/app1/.lasrecomp-update" ]'
+check "a second copy while the first is before its start screen: Update off, says it's finishing" '! V=$NEW held "$T/app" available > "$T/out" 2>&1; grep -q "^available 0 another copy of the game is finishing an update" "$T/out" && [ -e "$T/app1/.lasrecomp-update" ]'
 check "the first copy still commits" 'V=$NEW app commit && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
 # the updating copy holds the lock itself through the swap (until it restarts, or lets go to restart another way)
 fresh
