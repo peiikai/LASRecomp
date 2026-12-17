@@ -44,7 +44,13 @@ int main(int argc, char **argv) {
         printf("available %d %s\n", a, a ? "" : why);
         return a ? 0 : 1;
     }
-    if (!strcmp(cmd, "boot")) { update_boot(); printf("boot: continued\n"); return 0; }
+    if (!strcmp(cmd, "boot")) {
+        update_boot();
+        const char *why = "";
+        int a = update_available(&why);
+        printf("boot: continued\navailable %d %s\n", a, a ? "" : why);
+        return 0;
+    }
     if (!strcmp(cmd, "commit")) { update_reached_start_screen(); printf("committed\n"); return 0; }
     if (!strcmp(cmd, "start") && argc >= 5) {
         update_start(argv[2], argv[3], atoll(argv[4]));

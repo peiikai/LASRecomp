@@ -1198,12 +1198,14 @@ static void update_notes_draw(float sc) {
     }
     ImGui::PopTextWrapPos();
 }
+static bool data_move_active(void);
 static void update_dialog(float s) {
     float sc = s * 720.0f / 1080.0f;
     pthread_mutex_lock(&g_update_lock);
     std::string tag = g_update_tag;
     pthread_mutex_unlock(&g_update_lock);
-    if (g_update_open && !ImGui::IsPopupOpen("##update")) ImGui::OpenPopup("##update");
+    // (not while the data folder is being moved: an update's restart would cut the move off)
+    if (g_update_open && !ImGui::IsPopupOpen("##update") && !data_move_active()) ImGui::OpenPopup("##update");
     ImVec2 ds = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.9f, 1300 * sc), 0));
@@ -1231,7 +1233,7 @@ static void update_dialog(float s) {
     ImGui::Spacing();
     bool updater = update_button_shown(tag), sparkle = updater && sparkle_available();
     const char *why = NULL;
-    bool can = updater && (sparkle || update_available(&why));
+    bool can = updater && (sparkle || update_available(&why)) && !data_move_active();
     if (updater && !can && st == UPDATE_IDLE) {
         static std::string logged;
         if (logged != tag) logged = tag, fprintf(stderr, "[launcher] Update off here: %s\n", why ? why : "?");
@@ -1986,6 +1988,7 @@ static void draw_busy_overlay(ImVec2 ds, const std::string &job, bool test_busy,
 enum { DF_NONE, DF_ASK, DF_MOVING, DF_FAILED, DF_RESTART };
 static int g_df;                  // (main thread)
 static std::string g_df_pick;     // the folder picked (g_lock: the dialog calls back on any thread)
+static bool data_move_active(void) { return g_df != DF_NONE; }  // (asked, moving, or about to restart)
 static RtDataTarget g_df_t;
 static const char *g_df_cloud;    // the folder picked is synced to a cloud drive too (its name; NULL: not)
 static std::atomic<int> g_df_step{0}, g_df_result{0};  // result: 0 running, 1 moved, -1 failed
@@ -2056,9 +2059,11 @@ static bool android_on_sd(const char *p) {
 // The question / the move's progress, in front of everything (called at the start screen's top level)
 static void data_folder_popup(float s) {
     float sc = s * 720.0f / 1080.0f;
+    int ust = update_status(NULL, NULL, 0);
+    bool updating = ust == UPDATE_RUNNING || ust == UPDATE_DONE;  // (its restart would cut a move off: the pick waits)
     pthread_mutex_lock(&g_lock);
     std::string pick;
-    pick.swap(g_df_pick);
+    if (!updating) pick.swap(g_df_pick);
     bool busy = g_busy;
     pthread_mutex_unlock(&g_lock);
     if (!pick.empty() && g_df == DF_NONE && !busy) {

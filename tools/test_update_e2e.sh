@@ -74,6 +74,15 @@ app start nightly $PLAT 202611151000
 V=$NEW app boot
 check "never reached the start screen: rolled back" 'V=$NEW app boot; grep -q "previous version is back" "$T/out" && is_v1 && [ ! -e "$T/app1/.lasrecomp-update" ]'
 
+# the start's undo can't finish (something in the way): the work folder stays, Update stays off that session
+fresh
+app start nightly $PLAT 202611151000
+V=$NEW app boot
+: > "$T/app1/.lasrecomp-update/trash"  # (a file where the restore needs its trash/ folder)
+check "undo blocked at start: work kept, Update off" 'V=$NEW app boot; grep -q "couldn.t be undone yet" "$T/out" && grep -q "^available 0 an update didn.t finish" "$T/out" && [ -e "$T/app1/.lasrecomp-update/state" ]'
+rm -f "$T/app1/.lasrecomp-update/trash"
+check "the next start undoes it" 'V=$NEW app boot; grep -q "previous version is back" "$T/out" && is_v1 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+
 # a second copy started while the first is between its first start and the start screen leaves the update alone
 held() {  # <command...>: runs it while another "copy" holds the app folder's update lock
     python3 -c 'import fcntl,subprocess,sys; f=open(sys.argv[1],"a"); fcntl.flock(f,fcntl.LOCK_EX); sys.exit(subprocess.call(sys.argv[2:]))' \
