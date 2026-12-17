@@ -525,8 +525,8 @@ static void log_to_file_without_console(void) {
     ReleaseMutex(g_log_mutex);
 }
 
-// The recompiled game code is built for x86-64-v3 (Makefile GENARCH: AVX2, FMA, BMI2): say so instead of crashing
-// with an illegal instruction on an older CPU. ARM64 runs the guest's FP/SIMD as its own instructions: nothing to check.
+// The recompiled game code is built for x86-64-v2 + AVX (Makefile GENARCH). Check AVX to give a clear error
+// instead of an illegal-instruction crash on older CPUs. ARM64 runs the guest's FP/SIMD as its own instructions.
 static void require_cpu(void) {
 #if defined(__aarch64__) || defined(_M_ARM64)
     return;
