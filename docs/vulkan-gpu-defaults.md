@@ -22,6 +22,7 @@ Vendor IDs: 0x13B5 Arm (Mali), 0x5143 Qualcomm (Adreno), 0x10DE NVIDIA, 0x8086 I
 | HSV recolour in pipeline variants (a specialization constant; draws with a Cosmetics colour use the variant) | Adreno, Mali | Turnip 26.2, Adreno 650: house lit pass at 720p 8.3 -> 5.1 ms with default Cosmetics | | `LARECOMP_VK_TINT_BRANCH` |
 | 1x1x1 compute workgroups packed into 64-wide ones (when they share nothing) | Adreno, Mali | Turnip 26.2, Adreno 650: the field's 30x17 tile pass 1.01 -> 0.11 ms; Tail Cave at 720p 14.1 -> 12.4 ms | | `LARECOMP_VK_CS_FOLD` |
 | Split pass barriers | Mali | PanVK | | `LARECOMP_VK_SPLIT_BARRIER` |
+| Unbound vertex attributes' constant stream in the highest binding a draw leaves free, not binding 16 | Drivers that allow only 16 vertex input bindings (`maxVertexInputBindings`) | MaliSX2 0.7.0 (Arm r44p1), Mali-G68: Mabe Village's phone booth drew with a black table and vines and stray triangles | | `LARECOMP_VK_ZERO_BINDING=16` |
 | Command buffers release their memory at each begin (a memory leak without it) | Arm's driver (not PanVK) | libmali g29p1 (Mali-G610, RK3588) | | `LARECOMP_VK_CB_RELEASE` |
 | Command buffers reset as soon as their submission completes (their shader scratch memory is otherwise kept per slot: out of memory on 4 GB) | PanVK | PanVK 25.2.7 (Mali-G610, RK3588), 26.2.4 (Indiedroid Nova 4 GB, RK3588S) | | `LARECOMP_VK_CB_EARLY_RESET` |
 | Branch stacks as variables instead of arrays | Intel | | #462 | `LARECOMP_VK_STACK_ARRAYS=1` gives arrays |

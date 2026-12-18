@@ -21,6 +21,7 @@
 #include "spirv_varyings.h"
 #include "vk.h"
 #include "record.h"
+#include "vk_zero_binding.h"
 #include "../renderer.h"
 #include "../interp.h"
 #include "../hud_stats.h"
@@ -1521,6 +1522,7 @@ typedef struct {
     uint32_t attr_mask, used_streams;
     uint32_t attr_fmt[32], attr_off[32], attr_bind[32];
     uint32_t stride[17], divisor[17];  // divisor 0: per vertex; else per instance
+    uint32_t zero_slot;  // the binding of the constant stream (ZERO_BINDING unless pipe_key_fill moved it)
 } VtxLayout;
 
 // Redundant-state filter: what draw() last set in the current command buffer, so unchanged pipeline binds, dynamic
@@ -2513,7 +2515,23 @@ static int rt_kind(uint32_t f) {
 
 // ================================================================== graphics pipelines
 // Everything a pipeline bakes in, captured by value so it can be built on a worker thread.
+// ZERO_BINDING: the constant stream unbound attributes read ((0, 0, 0, 1)). Where the driver allows only 16 bindings
+// (maxVertexInputBindings: MaliSX2 0.7.0, Arm r44p1) binding 16 is past its last one: not allowed, and the draws
+// come out wrong (Mabe Village's phone booth: black table and vines, stray triangles). There pipe_key_fill moves the
+// stream to the highest binding the draw's own streams leave free (vk_zero_binding.h, VtxLayout.zero_slot).
+// LARECOMP_VK_ZERO_BINDING=16: binding 16 on any driver, as before.
 #define ZERO_BINDING 16
+static uint32_t zero_binding_max(void) {
+    static int zb = -1;
+    if (zb < 0) {
+        const char *e = getenv("LARECOMP_VK_ZERO_BINDING");
+        uint32_t lim = g_vk.props.limits.maxVertexInputBindings;
+        zb = (int)vk_zero_binding_max(lim, e && atoi(e) == 16);
+        LOG("[vk] vertex input bindings %u: unbound attributes' constant stream at %s%s\n", lim,
+            zb == 16 ? "binding 16" : "the highest binding a draw leaves free", e ? " (LARECOMP_VK_ZERO_BINDING)" : "");
+    }
+    return (uint32_t)zb;
+}
 typedef struct {
     Prog *prog;
     VkFormat color[8], depth, stencil;
@@ -2618,8 +2636,19 @@ static void pipe_key_fill(PipeKey *k, Prog *pr, const PipeIn *in, const VkFormat
         l->attr_bind[i] = stream;
         l->used_streams |= 1u << stream;
     }
+    l->zero_slot = ZERO_BINDING;
+    if (l->used_streams >> ZERO_BINDING & 1) {  // (ZERO_BINDING: past the driver's last binding, vk_zero_binding.h)
+        uint32_t zb = vk_zero_slot(l->used_streams & ~(1u << ZERO_BINDING), zero_binding_max());
+        if (zb < ZERO_BINDING) {
+            for (int i = 0; i < 32; i++)
+                if ((l->attr_mask >> i & 1) && l->attr_bind[i] == ZERO_BINDING) l->attr_bind[i] = zb;
+            l->used_streams = (l->used_streams & ~(1u << ZERO_BINDING)) | 1u << zb;
+            l->zero_slot = zb;
+        }
+    }
     for (int s = 0; s < 16; s++) {
         if (!(l->used_streams & (1u << s))) continue;
+        if ((uint32_t)s == l->zero_slot) continue;  // (the constant stream: stride and divisor 0)
         l->stride[s] = s < in->nstream ? in->stream[s][0] : 0;
         l->divisor[s] = s < in->nstream && l->stride[s] ? in->stream[s][1] : 0;
         if (l->divisor[s] > 1 && !g_vk.divisor) l->divisor[s] = 1;
@@ -7650,7 +7679,7 @@ static void draw_(CmdRec *r, bool indexed) {
     for (int s = 0; s < 17; s++) {
         if (!(vl.used_streams & (1u << s))) continue;
         VkSpan sp;
-        if (s == ZERO_BINDING) {
+        if ((uint32_t)s == vl.zero_slot) {
             static const float zero[4] = {0, 0, 0, 1};
             sp = vk_transient_copy(zero, 16, 16);
         } else {
