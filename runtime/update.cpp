@@ -24,6 +24,7 @@ void update_restart(void) {}
 #include <string.h>
 
 #include <atomic>
+#include <chrono>
 #include <string>
 
 #include "platform.h"
@@ -105,12 +106,12 @@ static HANDLE g_instance = INVALID_HANDLE_VALUE;
 #else
 static int g_instance = -1;
 #endif
-static pthread_mutex_t g_instance_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_instance_lock = PTHREAD_MUTEX_INITIALIZER;  // (the update thread and the main thread use it)
 #ifdef _WIN32
 static bool g_instance_valid(void) { return g_instance != INVALID_HANDLE_VALUE; }
 #else
 static bool g_instance_valid(void) { return g_instance >= 0; }
-#endif  // (the update thread and the main thread use it)
+#endif
 static bool another_copy_has_it_locked(const std::string &dir);
 static bool another_copy_has_it(const std::string &dir) {
     pthread_mutex_lock(&g_instance_lock);
@@ -136,17 +137,24 @@ static bool another_copy_has_it_locked(const std::string &dir) {
     return held;
 #endif
 }
-// Whether another copy holds the lock now, without keeping it (a quick try, let go at once when it's free)
+// Whether another copy holds the lock now, without keeping it (a quick try, let go at once when it's free). The
+// answer is kept 2 s: the start screen asks every frame, and a copy starting in the instant it's tried sees it held
 static bool lock_held_elsewhere(const std::string &dir) {
+    static std::string last_dir;
+    static bool last_held;
+    static std::chrono::steady_clock::time_point last_at;
+    auto now = std::chrono::steady_clock::now();
     pthread_mutex_lock(&g_instance_lock);
     bool mine = g_instance_valid(), held = false;
-    if (!mine) {
+    if (!mine && dir == last_dir && now - last_at < std::chrono::seconds(2)) held = last_held;
+    else if (!mine) {
         held = another_copy_has_it_locked(dir);
 #ifdef _WIN32
         if (g_instance != INVALID_HANDLE_VALUE) CloseHandle(g_instance), g_instance = INVALID_HANDLE_VALUE;
 #else
         if (g_instance >= 0) close(g_instance), g_instance = -1;
 #endif
+        last_dir = dir, last_held = held, last_at = now;
     }
     pthread_mutex_unlock(&g_instance_lock);
     return held;
