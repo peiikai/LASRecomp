@@ -474,6 +474,7 @@
 {"Update available", "有可用更新"},
 {"Update can't change the app's files here. Use Download.", "此处无法通过更新修改应用文件。请使用下载。"},
 {"An update didn't finish. Start the game again to undo it.", "更新未完成。请重新启动游戏以撤销它。"},
+{"Another copy of the game is finishing an update. Try again soon.", "游戏的另一个副本正在完成更新。请稍后再试。"},
 {"Restarting...", "正在重启..."},
 {"Cancel", "取消"},
 {"Update", "更新"},

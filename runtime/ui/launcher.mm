@@ -1239,6 +1239,8 @@ static void update_dialog(float s) {
         if (logged != tag) logged = tag, fprintf(stderr, "[launcher] Update off here: %s\n", why ? why : "?");
         if (why == update_why_undo)
             ImGui::TextColored(plastic_col(th.warn), "%s", L("An update didn't finish. Start the game again to undo it."));
+        else if (why == update_why_busy)
+            ImGui::TextColored(plastic_col(th.text_dim), "%s", L("Another copy of the game is finishing an update. Try again soon."));
         else ImGui::TextColored(plastic_col(th.text_dim), "%s", L("Update can't change the app's files here. Use Download."));
     }
     if (running) {
@@ -1991,6 +1993,11 @@ enum { DF_NONE, DF_ASK, DF_MOVING, DF_FAILED, DF_RESTART, DF_SPARKLE };  // (DF_
 static int g_df;                  // (main thread)
 static std::string g_df_pick;     // the folder picked (g_lock: the dialog calls back on any thread)
 static bool data_move_active(void) { return g_df != DF_NONE; }  // (asked, moving, or about to restart)
+// A quit during a move (the window closed, Cmd-Q, Sparkle quitting the app to install an update) doesn't cut it off
+// half-way: while it copies or checks, the move is cancelled (the copy removed, the data stays where it was); once the
+// switch is made, its last step (removing the old copy) finishes. Then the app quits.
+static bool g_quit_after_move;
+static uint64_t g_df_sparkle_at;  // (when Sparkle was asked to restart the app: SDL_GetTicks)
 static RtDataTarget g_df_t;
 static const char *g_df_cloud;    // the folder picked is synced to a cloud drive too (its name; NULL: not)
 static std::atomic<int> g_df_step{0}, g_df_result{0};  // result: 0 running, 1 moved, -1 failed
@@ -2039,7 +2046,10 @@ static void df_restart(void) {
 #if PLAT_IOS
     g_df = DF_RESTART;  // (no exec on iOS: the app ends on OK, the player opens it again)
 #else
-    if (sparkle_hold_relaunch(false)) { g_df = DF_SPARKLE; return; }  // (an update was waiting: its relaunch is the restart)
+    if (sparkle_hold_relaunch(false)) {  // (an update was waiting: its relaunch is the restart)
+        g_df = DF_SPARKLE, g_df_sparkle_at = SDL_GetTicks();
+        return;
+    }
     update_release_lock();  // (Windows: this process waits for the new one, which must find the update lock free)
     rt_paths_restart();
     snprintf(g_df_err, sizeof g_df_err, "%s", LN("Couldn't restart ReAwakening. Start it again to use the new folder."));
@@ -2160,13 +2170,18 @@ static void data_folder_popup(float s) {
             if (ImGui::Button(L("Cancel"), bw) || (esc && !g_df_cancelling)) g_df_cancelling = true, rt_data_move_cancel();
             ImGui::EndDisabled();
         }
+        if (r != 0 && g_quit_after_move) {  // (the move is done or undone: the quit that waited goes on)
+            fprintf(stderr, "[launcher] the data folder move ended: quitting\n");
+            fflush(stderr);
+            exit(0);
+        }
         if (r == 1) df_restart();
         else if (r == -1 && g_df_cancelling) close = true;  // (cancelled: nothing to report)
         else if (r == -1) g_df = DF_FAILED;
         if (r != 0) g_df_cancelling = false;
-    } else if (g_df == DF_SPARKLE) {
+    } else if (g_df == DF_SPARKLE && SDL_GetTicks() - g_df_sparkle_at < 15000) {
         ImGui::TextUnformatted(L("Restarting..."));
-    } else if (g_df == DF_RESTART) {
+    } else if (g_df == DF_RESTART || g_df == DF_SPARKLE) {  // (DF_SPARKLE: Sparkle didn't quit the app - its error, say)
         ImGui::TextUnformatted(L("ReAwakening needs to restart to use the new folder. It closes now; open it again."));
         ImGui::Spacing();
         if (ImGui::Button(L("OK"), bw)) { fflush(stderr); exit(0); }
@@ -2847,7 +2862,16 @@ extern "C" void launcher_run(const char *root) {
             }
 #endif
             if (!launcher_pad_event(e)) ImGui_ImplSDL3_ProcessEvent(&e);
-            if (e.type == SDL_EVENT_QUIT) exit(0);
+            if (e.type == SDL_EVENT_QUIT) {
+                if (g_df != DF_MOVING) exit(0);
+                if (!g_quit_after_move) {
+                    bool undo = g_df_step < 2 && g_df_result == 0;
+                    fprintf(stderr, "[launcher] quit during the data folder move: %s first\n",
+                            undo ? "cancelling it" : "finishing it");
+                    if (undo && !g_df_cancelling) g_df_cancelling = true, rt_data_move_cancel();
+                }
+                g_quit_after_move = true;
+            }
         }
         if (ui_in_background()) { SDL_Delay(50); continue; }  // (iOS: a Metal drawable there is an error)
         // extraction finished: re-check, load the background

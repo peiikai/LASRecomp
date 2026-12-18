@@ -474,6 +474,7 @@
 {"Update available", "Update verfügbar"},
 {"Update can't change the app's files here. Use Download.", "Update kann die Dateien der App hier nicht ändern. Nutze Herunterladen."},
 {"An update didn't finish. Start the game again to undo it.", "Ein Update wurde nicht abgeschlossen. Starte das Spiel neu, um es rückgängig zu machen."},
+{"Another copy of the game is finishing an update. Try again soon.", "Eine andere Kopie des Spiels schließt gerade ein Update ab. Versuch es gleich noch einmal."},
 {"Restarting...", "Neustart ..."},
 {"Cancel", "Abbrechen"},
 {"Update", "Aktualisieren"},

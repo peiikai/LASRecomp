@@ -3,6 +3,7 @@
 #include "update.h"
 
 const char *const update_why_undo = "an update didn't finish: the next start undoes it";
+const char *const update_why_busy = "another copy of the game is finishing an update";
 
 #if !LARECOMP_SELF_UPDATE
 void update_boot(void) {}
@@ -104,7 +105,12 @@ static HANDLE g_instance = INVALID_HANDLE_VALUE;
 #else
 static int g_instance = -1;
 #endif
-static pthread_mutex_t g_instance_lock = PTHREAD_MUTEX_INITIALIZER;  // (the update thread and the main thread use it)
+static pthread_mutex_t g_instance_lock = PTHREAD_MUTEX_INITIALIZER;
+#ifdef _WIN32
+static bool g_instance_valid(void) { return g_instance != INVALID_HANDLE_VALUE; }
+#else
+static bool g_instance_valid(void) { return g_instance >= 0; }
+#endif  // (the update thread and the main thread use it)
 static bool another_copy_has_it_locked(const std::string &dir);
 static bool another_copy_has_it(const std::string &dir) {
     pthread_mutex_lock(&g_instance_lock);
@@ -129,6 +135,21 @@ static bool another_copy_has_it_locked(const std::string &dir) {
     close(g_instance), g_instance = -1;
     return held;
 #endif
+}
+// Whether another copy holds the lock now, without keeping it (a quick try, let go at once when it's free)
+static bool lock_held_elsewhere(const std::string &dir) {
+    pthread_mutex_lock(&g_instance_lock);
+    bool mine = g_instance_valid(), held = false;
+    if (!mine) {
+        held = another_copy_has_it_locked(dir);
+#ifdef _WIN32
+        if (g_instance != INVALID_HANDLE_VALUE) CloseHandle(g_instance), g_instance = INVALID_HANDLE_VALUE;
+#else
+        if (g_instance >= 0) close(g_instance), g_instance = -1;
+#endif
+    }
+    pthread_mutex_unlock(&g_instance_lock);
+    return held;
 }
 static void instance_release(void) {
     pthread_mutex_lock(&g_instance_lock);
@@ -192,7 +213,8 @@ int update_available(const char **why) {
         UpdPaths p{dir};
         UpdJournal j;
         if (upd_exists(p.work()) && upd_read_journal(p, &j) && (j.state == "swapping" || j.state == "started")) {
-            if (why) *why = update_why_undo;
+            // (started and that copy still running: it keeps the update at its start screen, nothing to undo)
+            if (why) *why = j.state == "started" && lock_held_elsewhere(dir) ? update_why_busy : update_why_undo;
             return 0;
         }
     }
