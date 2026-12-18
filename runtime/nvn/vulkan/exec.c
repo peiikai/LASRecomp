@@ -1376,12 +1376,21 @@ void vk_exec_init(void) {
     LOG("[vk] shader branch stacks as %s (%s)\n", maxwell_glsl_stack_vars ? "variables" : "arrays",
         sa ? "LARECOMP_VK_STACK_ARRAYS" : "default for this GPU");
     // Structured shaders (static branch stacks + goto elimination instead of the pc-loop, translate.c) by default where
-    // they were measured: Mali (Arm's driver, Mesa's PanVK) and Adreno (Turnip). LARECOMP_VK_STATIC_STACKS=1
-    // LARECOMP_VK_STRUCTURE=1 turn them on elsewhere, =0 off anywhere.
-    maxwell_glsl_structured = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143;  // (Arm, Qualcomm)
-    const char *se = getenv("LARECOMP_VK_STRUCTURE");
-    LOG("[vk] structured shaders %s (%s)\n", (se ? atoi(se) != 0 : maxwell_glsl_structured) ? "on" : "off",
-        se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU");
+    // they were measured: Mali (Arm's driver, Mesa's PanVK), Adreno (Turnip), NVIDIA, Intel and AMD. The pc-loop keeps
+    // every guest register live across the whole shader: ReTri #210's UHD Graphics (i3-1215U, Windows driver 101.7088)
+    // needed 20-45 ms of GPU time per frame at half resolution with it, and ReTri has had them on NVIDIA since its #197.
+    // AMD: ReTri's testers (#137, #149) ran them without problems (GPU time 1.49 -> 1.42 ms on one card); on develop
+    // first to bake while ReTri ships them in a release.
+    // LARECOMP_VK_STATIC_STACKS=1 LARECOMP_VK_STRUCTURE=1 turn them on elsewhere, =0 off anywhere.
+    maxwell_glsl_structured = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143 ||
+                              g_vk.props.vendorID == 0x10DE || g_vk.props.vendorID == 0x8086 ||
+                              g_vk.props.vendorID == 0x1002;  // (Arm, Qualcomm, NVIDIA, Intel, AMD)
+    // (Structuring needs both: translate.c only structures shaders whose stacks were made static.)
+    const char *se = getenv("LARECOMP_VK_STRUCTURE"), *sse = getenv("LARECOMP_VK_STATIC_STACKS");
+    const bool st_on = se ? atoi(se) != 0 : maxwell_glsl_structured, ss_on = sse ? atoi(sse) != 0 : maxwell_glsl_structured;
+    LOG("[vk] structured shaders %s (structure %s by %s, static stacks %s by %s)\n", st_on && ss_on ? "on" : "off",
+        st_on ? "on" : "off", se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU", ss_on ? "on" : "off",
+        sse ? "LARECOMP_VK_STATIC_STACKS" : "default for this GPU");
     // c1 inlined and the hot constant buffer words as push constants by default on Mali and Adreno. Mesa's PanVK reads
     // constant buffers from memory every time. Turnip loads them into its constant file in a per-draw preamble, which
     // push constants shorten (the field's main lit pass on an Adreno 643: 7.52 -> 6.66 ms, preamble 386 -> 304
