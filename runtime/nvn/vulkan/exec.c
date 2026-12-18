@@ -1350,6 +1350,9 @@ static void st_defaults(void) {
 }
 
 static VkPipeline pipe_resolve(void *obj, bool wait);
+// Depth-only draws without a fragment shader (pipe_ci_fill): set in vk_exec_init
+static bool depth_no_fs;
+
 void vk_exec_init(void) {
     prof = getenv("LARECOMP_VK_PROF") != NULL;
     if (prof) prof_up_ns = 0;
@@ -1373,12 +1376,21 @@ void vk_exec_init(void) {
     LOG("[vk] shader branch stacks as %s (%s)\n", maxwell_glsl_stack_vars ? "variables" : "arrays",
         sa ? "LARECOMP_VK_STACK_ARRAYS" : "default for this GPU");
     // Structured shaders (static branch stacks + goto elimination instead of the pc-loop, translate.c) by default where
-    // they were measured: Mali (Arm's driver, Mesa's PanVK) and Adreno (Turnip). LARECOMP_VK_STATIC_STACKS=1
-    // LARECOMP_VK_STRUCTURE=1 turn them on elsewhere, =0 off anywhere.
-    maxwell_glsl_structured = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143;  // (Arm, Qualcomm)
-    const char *se = getenv("LARECOMP_VK_STRUCTURE");
-    LOG("[vk] structured shaders %s (%s)\n", (se ? atoi(se) != 0 : maxwell_glsl_structured) ? "on" : "off",
-        se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU");
+    // they were measured: Mali (Arm's driver, Mesa's PanVK), Adreno (Turnip), NVIDIA, Intel and AMD. The pc-loop keeps
+    // every guest register live across the whole shader: ReTri #210's UHD Graphics (i3-1215U, Windows driver 101.7088)
+    // needed 20-45 ms of GPU time per frame at half resolution with it, and ReTri has had them on NVIDIA since its #197.
+    // AMD: ReTri's testers (#137, #149) ran them without problems (GPU time 1.49 -> 1.42 ms on one card); on develop
+    // first to bake while ReTri ships them in a release.
+    // LARECOMP_VK_STATIC_STACKS=1 LARECOMP_VK_STRUCTURE=1 turn them on elsewhere, =0 off anywhere.
+    maxwell_glsl_structured = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143 ||
+                              g_vk.props.vendorID == 0x10DE || g_vk.props.vendorID == 0x8086 ||
+                              g_vk.props.vendorID == 0x1002;  // (Arm, Qualcomm, NVIDIA, Intel, AMD)
+    // (Structuring needs both: translate.c only structures shaders whose stacks were made static.)
+    const char *se = getenv("LARECOMP_VK_STRUCTURE"), *sse = getenv("LARECOMP_VK_STATIC_STACKS");
+    const bool st_on = se ? atoi(se) != 0 : maxwell_glsl_structured, ss_on = sse ? atoi(sse) != 0 : maxwell_glsl_structured;
+    LOG("[vk] structured shaders %s (structure %s by %s, static stacks %s by %s)\n", st_on && ss_on ? "on" : "off",
+        st_on ? "on" : "off", se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU", ss_on ? "on" : "off",
+        sse ? "LARECOMP_VK_STATIC_STACKS" : "default for this GPU");
     // c1 inlined and the hot constant buffer words as push constants by default on Mali and Adreno. Mesa's PanVK reads
     // constant buffers from memory every time. Turnip loads them into its constant file in a per-draw preamble, which
     // push constants shorten (the field's main lit pass on an Adreno 643: 7.52 -> 6.66 ms, preamble 386 -> 304
@@ -1405,6 +1417,19 @@ void vk_exec_init(void) {
             maxwell_glsl_quad_deriv ? "through derivatives" : "as subgroup shuffles", qe ? "LARECOMP_VK_QUAD_DERIV" :
             frag ? "the driver has them in fragment shaders" : "the driver has no subgroups in fragment shaders",
             sgp.supportedStages, sgp.supportedOperations);
+        // (translate.c quad_lod) the LOD of discarding shaders' samples from the quad's live pixels: needs ballots too.
+        // Off by default on Adreno and Mali until it has run on one (#1022: tested on RADV, NVIDIA and Metal); a ballot
+        // and three shuffles in every shader whose pixels can leave early, and shuffles in fragment shaders already
+        // hung Turnip on the 6xx. LARECOMP_VK_QUAD_LOD=1 / =0 overrides.
+        const char *ql = getenv("LARECOMP_VK_QUAD_LOD");
+        bool ql_gpu = g_vk.props.vendorID != 0x5143 && g_vk.props.vendorID != 0x13B5;  // (Qualcomm, Arm)
+        bool ql_ok = frag && (sgp.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT);
+        maxwell_glsl_quad_lod = ql_ok && (ql ? atoi(ql) != 0 : ql_gpu);
+        LOG("[vk] discarding shaders' sample LOD from the quad's live pixels: %s\n",
+            getenv("LARECOMP_NO_QUAD_LOD") ? "off (LARECOMP_NO_QUAD_LOD)" :
+            !ql_ok || maxwell_glsl_quad_deriv ? "off (no fragment ballots / shuffles)" :
+            ql ? (maxwell_glsl_quad_lod ? "on (LARECOMP_VK_QUAD_LOD)" : "off (LARECOMP_VK_QUAD_LOD)") :
+            maxwell_glsl_quad_lod ? "on" : "off (default for this GPU: not yet tested)");
     }
     {   // the HSV recolour behind a specialization constant (shader.h maxwell_glsl_tint_branch), by default on Adreno and
         // Mali: unused, its code still cost Turnip 40% of the house's lit pass (720p, Adreno 650: 8.3 -> 5.0 ms without
@@ -1433,6 +1458,15 @@ void vk_exec_init(void) {
     maxwell_glsl_fast_minmax = fm && atoi(fm) != 0;
 #endif
     LOG("[vk] fast min / max %s (%s)\n", maxwell_glsl_fast_minmax ? "on" : "off", fm ? "LARECOMP_VK_FAST_MINMAX" : "default here");
+    // A pipeline with no colour target gets no fragment shader when its shader only writes colour (the depth pre-pass
+    // and shadow draws; Vulkan allows it, and the colour it wrote was unused: validation's ShaderOutputNotConsumed).
+    // Default on AMD's own driver: 25.8.1 on Windows, RX 5700 XT, ran smoother with it and hung less often (#1014; the
+    // hangs on skinned models are not fixed by it). RADV is untested and has not had those hangs. Turning it on or off
+    // rebuilds the depth-only pipelines once. LARECOMP_VK_DEPTH_NO_FS=1 / =0 overrides.
+    const char *dn = getenv("LARECOMP_VK_DEPTH_NO_FS");
+    depth_no_fs = dn ? atoi(dn) != 0 : g_vk.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY;
+    LOG("[vk] depth-only draws without a fragment shader %s (%s)\n", depth_no_fs ? "on" : "off",
+        dn ? "LARECOMP_VK_DEPTH_NO_FS" : "default for this GPU");
     // The command buffers of every slot, from the pool, before the recorder thread exists: from then on the pool and
     // the buffers are the recorder's (begun, recorded, ended and submitted in packet order)
     for (int i = 0; i < SUBS; i++) {
@@ -2668,6 +2702,8 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
                                            .pInputAssemblyState = &c->ia, .pViewportState = &c->vs, .pRasterizationState = &c->rs,
                                            .pMultisampleState = &c->ms, .pDepthStencilState = &c->ds, .pColorBlendState = &c->cb,
                                            .pDynamicState = &c->dy, .layout = k->prog->layout};
+    const ShaderInfo *fi = k->prog->fi;
+    if (depth_no_fs && !k->ncolor && !k->a2c && fi && !fi->writes_depth && !fi->uses_discard && !fi->uses_gmem_store) c->pi.stageCount = 1;
 }
 
 static void build_pipeline(void *arg) {
@@ -6348,7 +6384,7 @@ static bool gpl_probe_one(const PipeKey *k, uint32_t nonce, double t[7]) {
         switch (i) {
         case 0: pi.pVertexInputState = c.pi.pVertexInputState; pi.pInputAssemblyState = &c.ia; break;
         case 1: pi.stageCount = 1; pi.pStages = &c.stages[0]; pi.pViewportState = &c.vs; pi.pRasterizationState = &c.rs; break;
-        case 2: pi.stageCount = 1; pi.pStages = &c.stages[1]; pi.pDepthStencilState = &c.ds; pi.pMultisampleState = &c.ms; break;
+        case 2: pi.stageCount = c.pi.stageCount - 1; pi.pStages = &c.stages[1]; pi.pDepthStencilState = &c.ds; pi.pMultisampleState = &c.ms; break;
         case 3: pi.pColorBlendState = &c.cb; pi.pMultisampleState = &c.ms; break;
         }
         t0 = SDL_GetTicksNS();
