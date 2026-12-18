@@ -188,7 +188,7 @@ static bool tint(int cls, float t[8]) {
         // tops to white: the shader's whole-map window. Season: Cycle toward Default fades all three out with `on`)
         float h, ts, tv;
         col_hsv(rgb, &h, &ts, &tv);
-        min_sat = -(0.75f * ts * on + 1e-3f), spread += 0.2f - 0.35f;
+        min_sat = -(0.75f * ts * on + 1e-3f), spread -= 0.15f * on;
     }
     recolour_pack(t, sh + on * g.dh / 360.0f, sf, vf, recolour_deg(g.centre), g.width, min_sat, spread);
     return true;
