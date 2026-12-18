@@ -12,7 +12,7 @@ Vendor IDs: 0x13B5 Arm (Mali), 0x5143 Qualcomm (Adreno), 0x8086 Intel, 0x1002 AM
 
 | Default | Where it's on | Tested on | Added | Switch |
 |---|---|---|---|---|
-| Structured shaders (static branch stacks, no jump loop) | Mali, Adreno | PanVK (RK3588), Turnip | #562 | `LARECOMP_VK_STRUCTURE` |
+| Structured shaders (static branch stacks, no jump loop) | Mali, Adreno, AMD | PanVK (RK3588), Turnip; RADV (RX 9060 XT, Mesa 26.2.7): a box outline around lights at the final boss without them | #562, #1062 | `LARECOMP_VK_STRUCTURE`, `LARECOMP_VK_STATIC_STACKS` |
 | c1 inlined, hot constant buffer words as push constants | Mali, Adreno | PanVK; Turnip (Adreno 643) | #563, #579 | `LARECOMP_VK_PUSH_CB`, `LARECOMP_VK_INLINE_C1` |
 | No constant-buffer push constants (c1 still inlined) | Qualcomm's own driver | Adreno X2-90, Windows driver E17.52.12.00: most of the picture black with them, or with fragment words only (`LARECOMP_VK_PUSH_VS=0`) the file select's text missing | #779 | `LARECOMP_VK_PUSH_CB` |
 | Fragment quad shuffles through derivatives (no subgroup operations in fragment shaders) | drivers that list subgroups for compute only (Turnip on Adreno 6xx) | Turnip 26.0 / 26.2, Adreno 650 (Retroid Pocket 5): a GPU hang in Marin and Tarin's house without it | | `LARECOMP_VK_QUAD_DERIV` |
