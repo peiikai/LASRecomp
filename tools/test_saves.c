@@ -2,7 +2,7 @@
 // sidecars, seeds, damaged saves, unsafe names, a different seed by the same name, many seeds, cut-off imports, loose
 // saves, the Android fork's export).
 //
-// make build/miniz/.fetched && cc -O1 -g -Iruntime -Ibuild/miniz $(pkg-config --cflags sdl3) tools/test_saves.c \
+// make build/miniz/.fetched && clang -O1 -g -Iruntime -Ibuild/miniz $(pkg-config --cflags sdl3) tools/test_saves.c \
 //   runtime/saves.c runtime/zipfile.c build/miniz/miniz.c $(pkg-config --libs sdl3) -o build/test-saves && build/test-saves
 #include <dirent.h>
 #include <stdint.h>
@@ -12,6 +12,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utime.h>
+#ifdef _WIN32
+#include <direct.h>
+#define mkdir(path, mode) _mkdir(path)
+#endif
 
 #include "game_addresses.h"
 #include "saves.h"
@@ -108,6 +112,10 @@ static const SavesGame *game(const SavesInfo *i, const char *seed) {
 int main(void) {
     char root[400];
     const char *tmp = getenv("TMPDIR");
+#ifdef _WIN32
+    if (!tmp || !*tmp) tmp = getenv("TEMP");
+    if (!tmp || !*tmp) tmp = getenv("TMP");
+#endif
     snprintf(root, sizeof root, "%s/lasrecomp-test-saves-XXXXXX", tmp && *tmp ? tmp : "/tmp");
     if (!mkdtemp(root)) return 1;
     char A[300], B[300], bundle[300];
@@ -148,6 +156,11 @@ int main(void) {
         CHECK(zip_find(z, "rando/Zora1/romfs/Game.bin") < 0);
         CHECK(zip_find(z, "rando/Old2/romfs/x.bin") < 0);
         CHECK(zip_find(z, "rando/NoSaves/seed.json") < 0);
+        size_t msz = 0;
+        int mi = zip_find(z, "lasrecomp-saves.txt");
+        char *m = mi >= 0 ? zip_read(z, mi, &msz) : NULL;
+        CHECK(m && msz > 20 && !strncmp(m, "ReAwakening saves 1\n", 20));
+        free(m);
         zip_close(z);
     }
     SavesInfo info = {0};
@@ -201,7 +214,7 @@ int main(void) {
     zip_add_mem(w, "rando/Zora1/../../x/savedata0.bin", sb, sizeof sb);
     zip_add_mem(w, "rando/Zora1/save/save_0/savedata2.bin", sb, sizeof sb);
     zip_add_mem(w, "rando/Zora1/seed_id.txt", "BBBBB-22222\n", 12);
-    const char *man = "LAS Recomp saves 1\napp x\ngame y\nslot - 1 5\nslot Zora1 2 5\n";
+    const char *man = "ReAwakening saves 1\napp x\ngame y\nslot - 1 5\nslot Zora1 2 5\n";
     zip_add_mem(w, "lasrecomp-saves.txt", man, strlen(man));
     CHECK(zip_finish(w));
     CHECK(saves_inspect(bad, &info, err, sizeof err));
@@ -211,7 +224,7 @@ int main(void) {
     CHECK(info.n == 2);
     // a newer format, and not a bundle at all
     w = zip_create(bad, err, sizeof err);
-    zip_add_mem(w, "lasrecomp-saves.txt", "LAS Recomp saves 9\n", 19);
+    zip_add_mem(w, "lasrecomp-saves.txt", "ReAwakening saves 9\n", 20);
     zip_finish(w);
     CHECK(!saves_inspect(bad, &info, err, sizeof err) && strstr(err, "newer"));
     write_bytes(bad, "not a zip", 9, 0);
@@ -248,6 +261,7 @@ int main(void) {
     zip_add_mem(w, "rando/Zora2/save/save_0/savedata0.bin", sb, sizeof sb);
     zip_add_mem(w, "rando/Zora2/seed.json", "{}", 2);
     zip_add_mem(w, "rando/Zora2/seed_id.txt", "CCCCC-33333\n", 12);
+    // (the name before the rename: earlier test builds' files still import)
     man = "LAS Recomp saves 1\napp x\ngame y\nslot - 1 5\nslot Zora2 0 5\n";
     zip_add_mem(w, "lasrecomp-saves.txt", man, strlen(man));
     CHECK(zip_finish(w));
@@ -289,7 +303,7 @@ int main(void) {
     zip_add_mem(w, "rando/Fine/a:b", "s", 1);
     zip_add_mem(w, "rando/Fine/save/save_0/savedata0.bin", sb, sizeof sb);
     zip_add_mem(w, "rando/Fine/seed.json", "{}", 2);
-    man = "LAS Recomp saves 1\napp x\ngame y\n";
+    man = "ReAwakening saves 1\napp x\ngame y\n";
     zip_add_mem(w, "lasrecomp-saves.txt", man, strlen(man));
     CHECK(zip_finish(w));
     CHECK(saves_inspect(bad, &info, err, sizeof err));
