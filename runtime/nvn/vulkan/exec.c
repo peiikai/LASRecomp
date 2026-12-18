@@ -4228,6 +4228,78 @@ static bool guest_heap_dmabuf(void) {
 }
 #endif
 
+#ifdef __linux__
+// (test build, #1071) Watches for the kernel taking the heap's pages away. Panthor (Linux 7.2+) has a shrinker: with
+// swap on, under memory pressure it may evict an idle buffer, the heap included. It unmaps the CPU's view first, then
+// unmaps the buffer for the GPU, which on a non-coherent GPU invalidates the CPU's caches over it without writing them
+// back: CPU writes still in the caches are lost. A thread here keeps a page near the heap's end mapped and a few dirty
+// lines in it. A read of that page that faults means the mapping was taken away (an eviction), and a line that no
+// longer holds what was written means a CPU write was lost. LARECOMP_VK_HEAP_WATCH=0: off.
+#include <sys/resource.h>
+#include <sys/utsname.h>
+#ifndef RUSAGE_THREAD
+#define RUSAGE_THREAD 1
+#endif
+#define HW_LINES 32
+static uint64_t hw_faults(void) {
+    struct rusage ru;
+    return getrusage(RUSAGE_THREAD, &ru) ? 0 : (uint64_t)ru.ru_minflt + (uint64_t)ru.ru_majflt;
+}
+static void *heap_watch(void *arg) {
+    (void)arg;
+    volatile uint64_t *pg = (volatile uint64_t *)(uintptr_t)(HEAP_BASE + HEAP_MAX - 8192);  // (TRACK_PROBE_PAGE is the last)
+    uint64_t seq = 1, evictions = 0, lost_total = 0, t0 = SDL_GetTicksNS();
+    for (int i = 0; i < HW_LINES; i++) pg[i * 8] = seq;
+    for (;;) {
+        SDL_DelayNS(100000000ull);
+        uint64_t f0 = hw_faults();
+        int lost = 0;
+        uint64_t got = 0;
+        for (int i = 0; i < HW_LINES; i++) { uint64_t v = pg[i * 8]; if (v != seq) { if (!lost) got = v; lost++; } }
+        uint64_t f1 = hw_faults();
+        double t = (double)(SDL_GetTicksNS() - t0) / 1e9;
+        if (f1 != f0) {
+            evictions++;
+            if (evictions <= 50 || !(evictions % 100))
+                LOG("[heapwatch] the kernel unmapped the heap (driver reclaim?) %llu times, now at %.1f s after the heap was set up; "
+                    "%d of %d dirty CPU lines lost%s\n", (unsigned long long)evictions, t, lost, HW_LINES, lost ? " - CPU writes were dropped" : "");
+        }
+        if (lost) {
+            lost_total += (uint64_t)lost;
+            static int nlog;
+            if (nlog++ < 50)
+                LOG("[heapwatch] %d of %d CPU lines near the heap's end lost their last write (%s; held %llx, wrote %llx; %llu lost so far)\n", lost,
+                    HW_LINES, f1 != f0 ? "with an unmap" : "no unmap seen", (unsigned long long)got, (unsigned long long)seq, (unsigned long long)lost_total);
+        }
+        seq++;
+        for (int i = 0; i < HW_LINES; i++) pg[i * 8] = seq;  // (left dirty in the CPU's caches on purpose)
+    }
+    return NULL;
+}
+static void heap_watch_start(void) {
+    static bool started;
+    const char *e = getenv("LARECOMP_VK_HEAP_WATCH");
+    if (started || (e && !atoi(e))) return;
+    started = true;
+    struct utsname u;
+    char line[256];
+    long long swap_kb = -1, swap_free_kb = -1;
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (f) {
+        while (fgets(line, sizeof line, f)) {
+            sscanf(line, "SwapTotal: %lld kB", &swap_kb);
+            sscanf(line, "SwapFree: %lld kB", &swap_free_kb);
+        }
+        fclose(f);
+    }
+    LOG("[heapwatch] kernel %s, swap %lld MB (%lld MB free)%s; watching the heap for evictions every 100 ms\n",
+        uname(&u) ? "?" : u.release, swap_kb / 1024, swap_free_kb / 1024,
+        swap_kb > 0 ? ": with swap on, Panthor's shrinker (Linux 7.2+) may evict the heap" : ": no swap, Panthor's shrinker stays off");
+    pthread_t t;
+    if (pthread_create(&t, NULL, heap_watch, NULL) == 0) pthread_detach(t);
+}
+#endif
+
 void backend_guest_heap_prepare(void) {
     gmem_userptr = false;
 #ifdef __linux__
@@ -4269,6 +4341,7 @@ void backend_guest_heap_prepare(void) {
             if (r) { gmem_mprotect_broken = true; return; }
         }
         plat_soft_write_tracking(HEAP_BASE, HEAP_BASE + HEAP_MAX);  // (no userptr: a protection change is the CPU's alone)
+        heap_watch_start();
         return;
     }
     if (!g_vk.host_import || getenv("LARECOMP_VK_NO_GMEM") || g_vk.props.vendorID == 0x10DE) return;
