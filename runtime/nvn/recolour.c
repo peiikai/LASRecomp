@@ -268,6 +268,7 @@ void recolour_tint_toward_none(float tint[RECOLOUR_TINT_FLOATS], float k) {
         tint[w] = sh < 0 ? sh + 1 : sh;
         for (int i = 1; i <= 2; i++) tint[w + i] += (1 - tint[w + i]) * k;
         tint[w + 7] += (1 - tint[w + 7]) * k;
+        if (tint[w + 6] < 0) tint[w + 6] *= 1 - k;  // (a whole-map window's saturation floor)
     }
 }
 
