@@ -183,6 +183,7 @@ typedef struct {
     bool ao;             // (scalable) the game's ambient occlusion: at its own scale (tex_ao)
     float ax, ay;        // allocation scale (the Metal texture's size); sx, sy below: the scale its contents were drawn at
     bool presented;      // has been shown by backend_present (a swapchain image)
+    bool out;            // (scalable) a presented image at the window's size: sharp UI (renderer_set_out_scale)
     uint64_t touched_frame;  // last frame it was written (cleared at the first write of a frame when reshaped)
     uint32_t level_gen;      // g_level_gen when last used as a render target
     uint64_t frame_cleared;  // LARECOMP_FRAME_CLEAR: frame it was last cleared at first use
@@ -246,6 +247,18 @@ static float g_al_x = 1, g_al_y = 1;   // the allocation scale: the size of scal
 void renderer_get_scale(float *sx, float *sy) { *sx = g_rs_x; *sy = g_rs_y; }
 void renderer_set_scale(float sx, float sy) { g_rs_x = sx; g_rs_y = sy; }
 void renderer_set_alloc_scale(float ax, float ay) { g_al_x = ax; g_al_y = ay; }
+// Sharp UI: while the game image is enlarged in the window, the images the game presents (the frame's final image,
+// where the HUD, text and menus are drawn, and the window images it is copied into) are allocated at the window's size
+// instead of the render scale. The scene's composite is still drawn at the render scale, into their top-left part;
+// renderer.m (the cut) then anti-aliases and upscales it into the whole image before the UI is drawn over it at the
+// window's size. 0: off (not enlarged; LARECOMP_SHARP_UI=0).
+static float g_out_x, g_out_y;
+void renderer_set_out_scale(float ox, float oy) { g_out_x = ox; g_out_y = oy; }
+static bool tex_out(const TexBackend *b) { return b->scalable && b->presented && !b->shadow && !b->ao && g_out_x > 0; }
+bool renderer_texture_out(NvnTexture *t) {
+    TexBackend *b = t ? (TexBackend *)t->backend : NULL;
+    return b && b->out;
+}
 
 // The game's ambient occlusion: its R8 targets (480x270 and the 240x135 blur) and the quarter-size depth-stencil its
 // pass tests against (480x270, made from the depth pyramid). They have a scale of their own, output_scale_ao(): the
@@ -278,8 +291,14 @@ static bool tex_scalable(const NvnTexture *t) {
 }
 // The scale a scalable texture is allocated and drawn at: the ambient occlusion's own, else the frame's
 // (the AO: uniform, by the height's)
-static float tex_alloc_x(const TexBackend *b) { if (b->shadow) return output_scale_shadow(); return b->ao ? output_scale_ao(g_al_y) : g_al_x; }
-static float tex_alloc_y(const TexBackend *b) { if (b->shadow) return output_scale_shadow(); return b->ao ? output_scale_ao(g_al_y) : g_al_y; }
+static float tex_alloc_x(const TexBackend *b) {
+    if (b->shadow) return output_scale_shadow();
+    return tex_out(b) ? g_out_x : b->ao ? output_scale_ao(g_al_y) : g_al_x;
+}
+static float tex_alloc_y(const TexBackend *b) {
+    if (b->shadow) return output_scale_shadow();
+    return tex_out(b) ? g_out_y : b->ao ? output_scale_ao(g_al_y) : g_al_y;
+}
 
 // First write this frame to a presented image while the output is reshaped: returns true once per frame.
 bool renderer_texture_first_write(NvnTexture *t) {
@@ -376,7 +395,7 @@ void renderer_texture_gone(void *nvn_tex, void *mtl_tex);  // renderer.m
 static TexBackend *tex_backend(NvnTexture *t) {
     if (t->backend) {
         TexBackend *b = (TexBackend *)t->backend;
-        if (b->scalable && (b->ax != tex_alloc_x(b) || b->ay != tex_alloc_y(b))) {  // output resolution changed: reallocate
+        if (b->scalable && (b->ax != tex_alloc_x(b) || b->ay != tex_alloc_y(b) || b->out != tex_out(b))) {  // output resolution changed: reallocate
             release_backend_texture(t, b);
             create_backend_texture(t, b);
         }
@@ -455,10 +474,11 @@ static void create_backend_texture(NvnTexture *t, TexBackend *b) {
     MTLTextureDescriptor *d = [MTLTextureDescriptor new];
     d.textureType = mtl_tex_type(t->target, t->samples);
     d.pixelFormat = mf.pf;
+    b->out = tex_out(b);
     b->ax = b->scalable ? tex_alloc_x(b) : 1;
     b->ay = b->scalable ? tex_alloc_y(b) : 1;
-    b->sx = b->scalable ? (b->ao || b->shadow ? b->ax : g_rs_x) : 1;
-    b->sy = b->scalable ? (b->ao || b->shadow ? b->ay : g_rs_y) : 1;
+    b->sx = b->scalable ? (b->ao || b->shadow || b->out ? b->ax : g_rs_x) : 1;
+    b->sy = b->scalable ? (b->ao || b->shadow || b->out ? b->ay : g_rs_y) : 1;
     uint32_t tw = t->width ? t->width : 1, th = t->height ? t->height : 1;
     if (b->scalable) {
         tw = (uint32_t)lroundf(tw * b->ax); th = (uint32_t)lroundf(th * b->ay);
@@ -699,7 +719,7 @@ id<MTLTexture> renderer_texture(NvnTexture *t, id<MTLBlitCommandEncoder> blit, b
 void renderer_mark_gpu_owned(NvnTexture *t) {
     TexBackend *b = tex_backend(t);
     b->gpu_owned = true;
-    if (b->scalable && !b->ao && !b->shadow) { b->sx = g_rs_x; b->sy = g_rs_y; }
+    if (b->scalable && !b->ao && !b->shadow && !b->out) { b->sx = g_rs_x; b->sy = g_rs_y; }
 }
 // The tap scale of the ambient occlusion's own blurs (translate.c ao_grid_fix): the AO's scale for a draw into one of
 // its 480x270 targets (the two blurs after the AO pass), 0 for any other target.
@@ -974,18 +994,20 @@ static id<MTLTexture> raw_view(id<MTLTexture> t) {
 static void save_png(id<MTLTexture> tex, const char *path) { renderer_save_texture(tex, path); }
 
 // MetalFX spatial upscaling (Video tab "Upscaler" = MetalFX). metalfx_upscale() decides (and sets up the scaler for
-// this input / output size); metalfx_encode() runs it and returns the upscaled image.
+// this input / output size); metalfx_encode() runs it and returns the upscaled image. k: the user's state, POST_PRESENT
+// (the window step) or POST_CUT (sharp UI: the scene before the HUD, renderer.m), which may run on another thread.
+enum { POST_PRESENT, POST_CUT, POST_SLOTS };
 #ifndef HAVE_METALFX
-static id<MTLTexture> metalfx_upscale(id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy, double ow_d, double oh_d) {
-    (void)cb; (void)in; (void)fx; (void)fy; (void)ow_d; (void)oh_d;
+static id<MTLTexture> metalfx_upscale(int k, id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy, double ow_d, double oh_d) {
+    (void)k; (void)cb; (void)in; (void)fx; (void)fy; (void)ow_d; (void)oh_d;
     return nil;
 }
 #else
-static id<MTLFXSpatialScaler> g_fx;
-static id<MTLTexture> g_fx_out;
-static NSUInteger g_fx_iw, g_fx_ih, g_fx_ow, g_fx_oh;
-static MTLPixelFormat g_fx_fmt;
-static id<MTLTexture> metalfx_upscale(id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy, double ow_d, double oh_d) {
+static id<MTLFXSpatialScaler> g_fx[POST_SLOTS];
+static id<MTLTexture> g_fx_out[POST_SLOTS];
+static NSUInteger g_fx_iw[POST_SLOTS], g_fx_ih[POST_SLOTS], g_fx_ow[POST_SLOTS], g_fx_oh[POST_SLOTS];
+static MTLPixelFormat g_fx_fmt[POST_SLOTS];
+static id<MTLTexture> metalfx_upscale(int k, id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy, double ow_d, double oh_d) {
     (void)cb;
     if (g_settings.upscaler != UPSCALE_METALFX) return nil;
     static int supported = -1;
@@ -998,23 +1020,24 @@ static id<MTLTexture> metalfx_upscale(id<MTLCommandBuffer> cb, id<MTLTexture> in
     if (ow <= in.width * fx + 1 && oh <= in.height * fy + 1) return nil;  // not an upscale: plain sampling is right
     if (ow > 16384) ow = 16384;
     if (oh > 16384) oh = 16384;
-    if (!g_fx || g_fx_iw != in.width || g_fx_ih != in.height || g_fx_ow != ow || g_fx_oh != oh || g_fx_fmt != in.pixelFormat) {
+    if (!g_fx[k] || g_fx_iw[k] != in.width || g_fx_ih[k] != in.height || g_fx_ow[k] != ow || g_fx_oh[k] != oh ||
+        g_fx_fmt[k] != in.pixelFormat) {
         MTLFXSpatialScalerDescriptor *d = [MTLFXSpatialScalerDescriptor new];
         d.inputWidth = in.width; d.inputHeight = in.height;
         d.outputWidth = ow; d.outputHeight = oh;
         d.colorTextureFormat = in.pixelFormat;
         d.outputTextureFormat = in.pixelFormat;
         d.colorProcessingMode = MTLFXSpatialScalerColorProcessingModePerceptual;  // (gamma-encoded 8-bit image)
-        g_fx = [d newSpatialScalerWithDevice:dev];
+        g_fx[k] = [d newSpatialScalerWithDevice:dev];
         MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:in.pixelFormat width:ow height:oh mipmapped:NO];
-        td.usage = g_fx ? g_fx.outputTextureUsage | MTLTextureUsageShaderRead : MTLTextureUsageShaderRead;
+        td.usage = g_fx[k] ? g_fx[k].outputTextureUsage | MTLTextureUsageShaderRead : MTLTextureUsageShaderRead;
         td.storageMode = MTLStorageModePrivate;
-        g_fx_out = [dev newTextureWithDescriptor:td];
-        g_fx_iw = in.width; g_fx_ih = in.height; g_fx_ow = ow; g_fx_oh = oh; g_fx_fmt = in.pixelFormat;
-        LOG("[metalfx] %lux%lu -> %lux%lu (%s)\n", (unsigned long)in.width, (unsigned long)in.height, (unsigned long)ow,
-            (unsigned long)oh, g_fx ? "ok" : "FAILED");
+        g_fx_out[k] = [dev newTextureWithDescriptor:td];
+        g_fx_iw[k] = in.width; g_fx_ih[k] = in.height; g_fx_ow[k] = ow; g_fx_oh[k] = oh; g_fx_fmt[k] = in.pixelFormat;
+        LOG("[metalfx] %lux%lu -> %lux%lu%s (%s)\n", (unsigned long)in.width, (unsigned long)in.height, (unsigned long)ow,
+            (unsigned long)oh, k == POST_CUT ? " before the UI" : "", g_fx[k] ? "ok" : "FAILED");
     }
-    return g_fx && g_fx_out ? g_fx_out : nil;
+    return g_fx[k] && g_fx_out[k] ? g_fx_out[k] : nil;
 }
 #endif
 // SMAA 1x (Video tab "Anti-aliasing"; third_party/smaa, MIT; as runtime/nvn/vulkan/shaders.c / exec.c): luma edges ->
@@ -1100,7 +1123,7 @@ static id<MTLTexture> smaa_target(id<MTLTexture> old, NSUInteger w, NSUInteger h
     return [dev newTextureWithDescriptor:td];
 }
 
-static NSUInteger smaa_area_w, smaa_area_h;  // the part of the image the passes cover (0: all of it)
+static _Thread_local NSUInteger smaa_area_w, smaa_area_h;  // the part of the image the passes cover (0: all of it)
 static void smaa_pass(id<MTLCommandBuffer> cb, id<MTLRenderPipelineState> p, id<MTLTexture> dst, bool clear,
                       id<MTLTexture> t0, id<MTLTexture> t1, id<MTLTexture> t2) {
     MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -1119,13 +1142,20 @@ static void smaa_pass(id<MTLCommandBuffer> cb, id<MTLRenderPipelineState> p, id<
 }
 
 // fx, fy: the part of `in` its contents occupy (Dynamic resolution: the top-left part)
-static id<MTLTexture> smaa_encode(id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy) {
+// k: POST_PRESENT / POST_CUT (metalfx_upscale), each with its own pipelines and images
+static id<MTLTexture> smaa_encode(int k, id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy) {
     static bool failed;  // (shader / pipeline error: logged once, SMAA stays off)
-    static NSUInteger lw, lh;
-    static MTLPixelFormat lf;
-    static id<MTLRenderPipelineState> pe, pw, pb;
-    static id<MTLTexture> area, search, edges, weights, out;
+    static NSUInteger lw_[POST_SLOTS], lh_[POST_SLOTS];
+    static MTLPixelFormat lf_[POST_SLOTS];
+    static id<MTLRenderPipelineState> pe_[POST_SLOTS], pw_[POST_SLOTS], pb_[POST_SLOTS];
+    static id<MTLTexture> area, search, edges_[POST_SLOTS], weights_[POST_SLOTS], out_[POST_SLOTS];
+    static pthread_mutex_t lut_mx = PTHREAD_MUTEX_INITIALIZER;
     if (failed) return in;
+    NSUInteger lw = lw_[k], lh = lh_[k];
+    MTLPixelFormat lf = lf_[k];
+    id<MTLRenderPipelineState> pe = pe_[k], pw = pw_[k], pb = pb_[k];
+    id<MTLTexture> edges = edges_[k], weights = weights_[k], out = out_[k];
+    pthread_mutex_lock(&lut_mx);
     if (!area) {  // the lookup textures (runtime/nvn/smaa_data.c), uploaded once
         extern const unsigned char *smaa_area_tex(void);
         extern const unsigned char *smaa_search_tex(void);
@@ -1136,6 +1166,7 @@ static id<MTLTexture> smaa_encode(id<MTLCommandBuffer> cb, id<MTLTexture> in, fl
         search = [dev newTextureWithDescriptor:sd];
         [search replaceRegion:MTLRegionMake2D(0, 0, 64, 16) mipmapLevel:0 withBytes:smaa_search_tex() bytesPerRow:64];
     }
+    pthread_mutex_unlock(&lut_mx);
     if (!pe || lw != in.width || lh != in.height || lf != in.pixelFormat) {
         NSError *err = nil;
         id<MTLLibrary> lib = [dev newLibraryWithSource:smaa_msl(in.width, in.height) options:nil error:&err];
@@ -1152,11 +1183,12 @@ static id<MTLTexture> smaa_encode(id<MTLCommandBuffer> cb, id<MTLTexture> in, fl
         pb = pw ? [dev newRenderPipelineStateWithDescriptor:pd error:&err] : nil;
         if (!pb) { LOG("[smaa] pipeline: %s\n", err.localizedDescription.UTF8String); failed = true; return in; }
         lw = in.width; lh = in.height; lf = in.pixelFormat;
-        LOG("[smaa] %lux%lu\n", (unsigned long)in.width, (unsigned long)in.height);
+        LOG("[smaa] %lux%lu%s\n", (unsigned long)in.width, (unsigned long)in.height, k == POST_CUT ? " before the UI" : "");
+        pe_[k] = pe, pw_[k] = pw, pb_[k] = pb, lw_[k] = lw, lh_[k] = lh, lf_[k] = lf;
     }
-    edges = smaa_target(edges, in.width, in.height, MTLPixelFormatRGBA8Unorm);
-    weights = smaa_target(weights, in.width, in.height, MTLPixelFormatRGBA8Unorm);
-    out = smaa_target(out, in.width, in.height, in.pixelFormat);
+    edges = edges_[k] = smaa_target(edges, in.width, in.height, MTLPixelFormatRGBA8Unorm);
+    weights = weights_[k] = smaa_target(weights, in.width, in.height, MTLPixelFormatRGBA8Unorm);
+    out = out_[k] = smaa_target(out, in.width, in.height, in.pixelFormat);
     // Dynamic resolution: only the contents' part, and 64 pixels past it (the edge searches reach 2 x 16 pixels, so
     // the contents' pixels never read past it) - the window step's cost then scales with the factor like the game's
     NSUInteger aw = MIN(in.width, (NSUInteger)ceilf(in.width * fx) + 64), ah = MIN(in.height, (NSUInteger)ceilf(in.height * fy) + 64);
@@ -1168,16 +1200,27 @@ static id<MTLTexture> smaa_encode(id<MTLCommandBuffer> cb, id<MTLTexture> in, fl
     return out;
 }
 
-static id<MTLTexture> metalfx_encode(id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy) {
+static id<MTLTexture> metalfx_encode(int k, id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy);
+id<MTLTexture> renderer_raw_view(id<MTLTexture> t) { return t ? raw_view(t) : nil; }
+// Sharp UI, the cut (renderer.m sharp_ui_cut): SMAA and MetalFX on the scene's composite alone (`in`, the render scale's
+// size) for a w x h window-size image. Returns the upscaled image, or nil when the caller scales *aa (the anti-aliased
+// image, else `in`) itself: Bilinear, or no MetalFX.
+id<MTLTexture> renderer_cut_post(id<MTLCommandBuffer> cb, id<MTLTexture> in, NSUInteger w, NSUInteger h, id<MTLTexture> *aa) {
+    if (g_settings.antialias == AA_SMAA) in = smaa_encode(POST_CUT, cb, in, 1, 1);
+    *aa = in;
+    return metalfx_upscale(POST_CUT, cb, in, 1, 1, w, h) ? metalfx_encode(POST_CUT, cb, in, 1, 1) : nil;
+}
+
+static id<MTLTexture> metalfx_encode(int k, id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy) {
 #ifdef HAVE_METALFX
-    g_fx.colorTexture = in;
-    g_fx.inputContentWidth = (NSUInteger)lround(in.width * fx);
-    g_fx.inputContentHeight = (NSUInteger)lround(in.height * fy);
-    g_fx.outputTexture = g_fx_out;
-    [g_fx encodeToCommandBuffer:cb];
-    return g_fx_out;
+    g_fx[k].colorTexture = in;
+    g_fx[k].inputContentWidth = (NSUInteger)lround(in.width * fx);
+    g_fx[k].inputContentHeight = (NSUInteger)lround(in.height * fy);
+    g_fx[k].outputTexture = g_fx_out[k];
+    [g_fx[k] encodeToCommandBuffer:cb];
+    return g_fx_out[k];
 #else
-    (void)cb; (void)fx; (void)fy;
+    (void)k; (void)cb; (void)fx; (void)fy;
     return in;  // (never reached: metalfx_upscale() returned nil)
 #endif
 }
@@ -1414,6 +1457,18 @@ static void compose(id<MTLCommandBuffer> cb, NvnTexture *t, id<MTLTexture> dst, 
         extern void renderer_set_alloc_scale(float ax, float ay);
         renderer_set_alloc_scale((float)os.ax, (float)os.ay);
         renderer_set_scale((float)os.sx, (float)os.sy);
+        // sharp UI (renderer_set_out_scale): the whole image's size in the window, when it is larger than the render
+        // targets (Dynamic: their top) - the size MetalFX upscales to
+        static int sharp_ui = -1;
+        if (sharp_ui < 0) sharp_ui = !getenv("LARECOMP_SHARP_UI") || atoi(getenv("LARECOMP_SHARP_UI"));
+        double ox = t && t->width ? vw / crop[2] / t->width : 0, oy = t && t->height ? vh / crop[3] / t->height : 0;
+        // (Dynamic, its top at the window's size: enlarged whenever it steps down)
+        bool dyn = g_settings.dyn_res && ox > os.ax * 0.99 && oy > os.ay * 0.99;
+        bool enlarged = sharp_ui && (ox > os.ax * 1.01 || oy > os.ay * 1.01 || dyn);
+        renderer_set_out_scale(enlarged ? (float)ox : 0, enlarged ? (float)oy : 0);
+        if (getenv("LARECOMP_LOG_SHARP_UI") && frame % 300 == 0)
+            LOG("[sharp-ui] out %.3f x %.3f, alloc %.3f x %.3f, render %.3f x %.3f -> %s\n", ox, oy, os.ax, os.ay, os.sx, os.sy,
+                enlarged ? "on" : "off");
         pl_vx = vx, pl_vy = vy, pl_vw = vw, pl_vh = vh;
         memcpy(pl_crop, crop, sizeof crop);
     }
@@ -1427,10 +1482,11 @@ static void compose(id<MTLCommandBuffer> cb, NvnTexture *t, id<MTLTexture> dst, 
         float fx, fy;
         renderer_texture_fraction(t, &fx, &fy);
         g_shot_frac[0] = fx; g_shot_frac[1] = fy;
-        // SMAA (Video tab "Anti-aliasing"): first, at the game image's size (MetalFX then upscales its result)
-        if (g_settings.antialias == AA_SMAA) {
+        // SMAA (Video tab "Anti-aliasing"): first, at the game image's size (MetalFX then upscales its result). A
+        // window-size image (sharp UI) had both before its UI was drawn (renderer.m: the cut).
+        if (g_settings.antialias == AA_SMAA && !b->out) {
             [enc endEncoding];
-            src = smaa_encode(cb, src, fx, fy);
+            src = smaa_encode(POST_PRESENT, cb, src, fx, fy);
             MTLRenderPassDescriptor *rp2 = [MTLRenderPassDescriptor renderPassDescriptor];
             rp2.colorAttachments[0].texture = dst;
             rp2.colorAttachments[0].loadAction = MTLLoadActionLoad;
@@ -1441,10 +1497,10 @@ static void compose(id<MTLCommandBuffer> cb, NvnTexture *t, id<MTLTexture> dst, 
         // spatial upscaler brings it to the window's size first (the whole image, so the interior crop below
         // still applies); the present pass then samples it about 1:1. Its own pass: the window image's pass is
         // ended and resumed (load) around it.
-        id<MTLTexture> up = metalfx_upscale(cb, src, fx, fy, vw / crop[2], vh / crop[3]);
+        id<MTLTexture> up = metalfx_upscale(POST_PRESENT, cb, src, fx, fy, vw / crop[2], vh / crop[3]);
         if (up) {
             [enc endEncoding];
-            up = metalfx_encode(cb, src, fx, fy);  // (the scaler maps the content part to its whole output)
+            up = metalfx_encode(POST_PRESENT, cb, src, fx, fy);  // (the scaler maps the content part to its whole output)
             MTLRenderPassDescriptor *rp2 = [MTLRenderPassDescriptor renderPassDescriptor];
             rp2.colorAttachments[0].texture = dst;
             rp2.colorAttachments[0].loadAction = MTLLoadActionLoad;
@@ -2345,6 +2401,8 @@ static bool ip_present(NvnTexture *t, uint64_t frame, bool repeat) {
 // The GPU side of a present (the render thread when it's on, rqueue.c): the present pass, the overlay, shots.
 // frame: the number of this present (the game thread's frame when it was queued).
 void backend_present_now(NvnTexture *t, uint64_t frame) {
+    extern void renderer_sharp_ui_flush(void);
+    renderer_sharp_ui_flush();  // (sharp UI: a composite with nothing drawn over it gets its cut on the frame's tape)
     extern void renderer_tape_close(void);
     renderer_tape_close();  // (frame interpolation: the frame's tape is complete)
     if (rq_stopping()) return;  // quitting: no drawable after the window closed (#40, as Vulkan)

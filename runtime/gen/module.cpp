@@ -894,6 +894,7 @@ static void run(const LasgenOptions &o) {
     int nchunks = 0;
     size_t done = 0;
     std::vector<int64_t> firsts;
+    std::vector<std::pair<long, std::string>> costs;  // (each file's `case`s: compile_order.txt below)
     auto write_chunk = [&](std::vector<Rendered> &fns) {
         std::string text = "#include \"cpu.h\"\n";
         if (m.lifter.simd_c()) text += "#include \"simd.h\"\n";
@@ -916,6 +917,9 @@ static void run(const LasgenOptions &o) {
         char fn[64];
         snprintf(fn, sizeof fn, "%s_%03d.c", name.c_str(), nchunks);
         write_if_changed(outdir / fn, text);
+        long cases = 0;
+        for (size_t at = text.find("case "); at != std::string::npos; at = text.find("case ", at + 5)) cases++;
+        costs.push_back({cases, fn});
         nchunks++;
         // (the start screen's setup reads these for its progress bar: runtime/gamebuild.c)
         r.log("%s: progress %zu/%zu files %d", name.c_str(), done, order.size(), nchunks);
@@ -1025,6 +1029,15 @@ static void run(const LasgenOptions &o) {
                  "{ lasgame_gb = gb; }\n";
         }
         write_if_changed(outdir / (name + "_table.c"), f);
+    }
+    {
+        // The files by expected compile time, slowest first ("<cases> <module>/<file>"): the `case`s of the every-instruction dispatch switches
+        // (functions with a jump table) are most of it. The Makefile compiles in this order so the few slow files
+        // don't end the build alone (the start screen's build orders by the same count: runtime/gamebuild.c).
+        std::stable_sort(costs.begin(), costs.end(), [](auto &a, auto &b) { return a.first > b.first; });
+        std::string f;
+        for (auto &c : costs) f += std::to_string(c.first) + " " + name + "/" + c.second.substr(0, c.second.size() - 2) + "\n";
+        write_if_changed(outdir / "compile_order.txt", f);
     }
     if (name == "main")  // (what this code was generated from: the Makefile's game code library id, GAMELIB_BUILD_ID)
         for (int i = 0; i < GAME_VERSION_COUNT; i++)

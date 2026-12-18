@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as t:
         return out
 
     r = run(['--version'])
-    check('--version prints the version', r.returncode == 0 and r.stdout.startswith('LAS Recomp '), r.stdout + r.stderr)
+    check('--version prints the version', r.returncode == 0 and r.stdout.startswith('ReAwakening '), r.stdout + r.stderr)
     r = run(['--help'])
     check('--help lists the options', r.returncode == 0 and all(o in r.stdout for o in
           ['--data-dir', '--game-files', '--prepare', '--set', '--list-settings', '--no-update-check']))

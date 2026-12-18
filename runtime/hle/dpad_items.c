@@ -2,11 +2,14 @@
 // used with one press like the X / Y buttons.
 //   Assigning: on the pause menu's Items page, a direction puts the highlighted item there (as X / Y do; the same
 //   direction again takes it off; an item sits on one direction at most). The d-pad doesn't move the Items page's
-//   cursor then: the stick does.
+//   cursor then: the stick does. The Ocarina asks for its song first, as on X / Y: a direction presses Y for the page,
+//   which opens the game's song choice, and the song chosen puts it on that direction, Y left as it was (#1038).
 //   Using: the game's own item code. Each Items page item has a "use it now?" check (main+0xd50e60 .. 0xd52fb0: Y
 //   newly pressed with the item on Y, PlayerStatus +0xa2, or X with it on X, +0xa3) that runs only while Link may use
 //   items. runtime/gen/patches.cpp EQUIP_Y_*_SITES make a newly pressed direction count there too, for its own item: one press
 //   uses it, and with Y or X pressed at the same time both items are used (bomb arrows). X / Y keep their items.
+//   A bottle's fairy is let out by another check of the same kind (Link's "bottle N pressed" bytes, #1031): the same
+//   patches cover it.
 //   An item no longer owned (a bottle traded, a seed's take-back) leaves its direction.
 // Saved with each save slot: savedataN.bin -> savedataN.bin.dpad, written with the save and matched to it by the
 // save's body CRC (as the weather cycle, runtime/nvn/weather_cycle.c); a save without one starts empty.
@@ -33,6 +36,7 @@ extern uint64_t renderer_present_count(void);
 #define BODY_CRC 0x5EC4
 #define MAGIC 0x31504444u  // "DDP1"
 #define NONE 0xff
+#define OCARINA 0xc
 enum { BTN_Y = 3, BTN_LEFT = 12 };  // (runtime/hle/input.c; directions LEFT UP RIGHT DOWN from bit 12)
 #define DIRS (0xfull << BTN_LEFT)
 
@@ -47,12 +51,17 @@ static int g_was_in_play;
 static struct { char path[1024]; Dpad d; } g_slots[8];  // (what each slot's file held, as read)
 static int g_nslots;
 
+static int g_song_press = -1;  // a direction's Y press for the Ocarina, until the page takes it
+static uint64_t g_song_press_frame;
+static int g_song_dir = -1;  // the song choice is open for this direction (else for Y / X itself)
+
 static bool g_y_new;     // the item checks: Y newly pressed
 static uint32_t g_dirs;  // the d-pad directions newly pressed (bits Left Up Right Down), as held: not mirrored
 
 RT_ON_RESET(dpad_items_reset) {
     memset(g_d.slot, NONE, sizeof g_d.slot);
     g_live_crc = 0, g_was_in_play = 0, g_nslots = 0, g_y_new = false, g_dirs = 0;
+    g_song_press = g_song_dir = -1;
 }
 
 static uint64_t player_status(void) { return LD64(GA(PLAYER_STATUS_PTR)); }
@@ -76,6 +85,13 @@ static void test_assign(void) {
     for (int i = 0; i < 4 && tok; i++, tok = strtok_r(NULL, ",", &save))
         g_d.slot[order[i]] = *tok == '-' ? NONE : (uint8_t)strtol(tok, NULL, 16);
     LOG("[dpad] test: left %02x up %02x right %02x down %02x\n", g_d.slot[0], g_d.slot[1], g_d.slot[2], g_d.slot[3]);
+}
+
+// item on direction d, off any other direction
+static void put(int d, int item) {
+    for (int o = 0; o < 4; o++) if (g_d.slot[o] == item) g_d.slot[o] = NONE;
+    g_d.slot[d] = (uint8_t)item;
+    menu_sfx_play(MENU_SFX_DECIDE);
 }
 
 // a save came into play: its slot's directions, or none
@@ -112,6 +128,8 @@ uint64_t dpad_items_input(uint64_t b) {
             LOG("[dpad] item %02x not owned: off direction %d\n", g_d.slot[d], d);
             g_d.slot[d] = NONE;
         }
+    if (g_song_press >= 0 && renderer_present_count() - g_song_press_frame > 3) g_song_press = -1;  // (not taken)
+    if (g_song_press >= 0) return (b & ~DIRS) | 1ull << BTN_Y;  // (held until the page takes it: one press for it)
     int cur = inventory_items_cursor();
     if (cur < 0) return b;  // (in play the game sees the d-pad as ever: its item checks take it)
     // the Items page: a direction puts the highlighted item there
@@ -123,15 +141,40 @@ uint64_t dpad_items_input(uint64_t b) {
         if (g_d.slot[d] == item) {
             g_d.slot[d] = NONE;
             menu_sfx_play(MENU_SFX_CANCEL);
+        } else if (item == OCARINA) {
+            g_song_press = d, g_song_press_frame = renderer_present_count();
+            LOG("[dpad] items page cell %d (ocarina): direction %d asks for a song\n", cur, d);
+            return (b & ~DIRS) | 1ull << BTN_Y;
         } else {
-            for (int o = 0; o < 4; o++) if (g_d.slot[o] == item) g_d.slot[o] = NONE;
-            g_d.slot[d] = (uint8_t)item;
-            menu_sfx_play(MENU_SFX_DECIDE);
+            put(d, item);
         }
         LOG("[dpad] items page cell %d (item %02x): direction %d -> %02x\n", cur, item, d, g_d.slot[d]);
         break;
     }
     return b & ~DIRS;  // (the stick moves the cursor)
+}
+
+// ---- the Ocarina's song choice (runtime/gen/patches.cpp SONG_CHOICE_OPEN_SITE, *_ASSIGN_SITE; game thread)
+static int song_press_take(void) {
+    int d = g_song_press;
+    g_song_press = -1;
+    return d;
+}
+
+// the page opens the song choice for Y: for a direction, if that Y was its press
+void rt_song_choice_open(void) {
+    g_song_dir = song_press_take();
+}
+
+// The Ocarina goes on Y (the page's own, before any song is learned) or on the song choice's button. 1: put on a
+// direction here instead
+int rt_song_assign(int from_choice) {
+    int d = from_choice ? g_song_dir : song_press_take();
+    if (from_choice) g_song_dir = -1;
+    if (d < 0 || g_settings.dpad_mode != DPAD_ITEMS) return 0;
+    put(d, OCARINA);
+    LOG("[dpad] ocarina (song %d): direction %d\n", LD8(player_status() + 0xa1), d);
+    return 1;
 }
 
 // ---- the item checks (runtime/gen/patches.cpp EQUIP_Y_TEST_SITES / EQUIP_Y_READ_SITES; game thread)

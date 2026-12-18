@@ -16,6 +16,7 @@
 #include "i18n.h"
 #include "osk.h"
 #include "pad_nav.h"
+#include "../input_bind.h"
 #include "plastic.h"
 extern "C" {
 #include "../platform.h"
@@ -151,6 +152,29 @@ bool ui_input_text(const char *label, char *buf, size_t size, ImGuiInputTextFlag
     return r;
 }
 
+// The controller hint under the keys, at the right: each button as the pad's own glyph, then its word
+static void pad_hints(void) {
+    float gap = ImGui::GetFontSize() * 1.1f;
+    const char *words[3] = {L("type"), L("delete"), L("OK")};
+    static const int acts[3] = {BIND_UI_CONFIRM, BIND_UI_BACK, BIND_UI_OK};
+    float w = 2 * gap;
+    for (int i = 0; i < 3; i++) w += ui_pad_hint(acts[i], words[i], false);
+    float avail = ImGui::GetContentRegionAvail().x;
+    if (w < avail) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - w);
+    for (int i = 0; i < 3; i++) {
+        if (i) ImGui::SameLine(0, gap);
+        ui_pad_hint(acts[i], words[i]);
+    }
+}
+
+float osk_window_width(float scale, bool touch) {
+    ImGuiIO &io = ImGui::GetIO();
+    const ImGuiStyle &st = ImGui::GetStyle();
+    float most = io.DisplaySize.x * 0.9f;
+    if (touch) return fminf(most, 1100 * scale);  // (the keys grow to fill it)
+    return fminf(most, 10 * 70 * scale + 9 * st.ItemSpacing.x + 2 * st.WindowPadding.x);
+}
+
 int osk_keys(char *text, size_t cap, int max_chars, bool appearing, float scale, ImFont *big, bool upper_first, bool touch) {
     static bool upper = true;
     if (appearing) upper = upper_first;
@@ -186,6 +210,10 @@ int osk_keys(char *text, size_t cap, int max_chars, bool appearing, float scale,
     static const char *rows_l[] = {"abcdefghij", "klmnopqrst", "uvwxyz-.'!", "0123456789"};
     const char **rows = upper ? rows_u : rows_l;
     float k = 70 * scale;
+    if (!touch) {  // (a narrow window: the ten keys shrink to fit it)
+        float sp = ImGui::GetStyle().ItemSpacing.x;
+        k = fminf(k, (ImGui::GetContentRegionAvail().x - 9 * sp) / 10);
+    }
     if (touch) {  // (ten keys and their gaps across the window: as big as fits, for fingers; five rows fit the height)
         float sp = ImGui::GetStyle().ItemSpacing.x, avail = ImGui::GetContentRegionAvail().x;
         k = fmaxf(k, (avail - 9 * sp) / 10);
@@ -216,23 +244,25 @@ int osk_keys(char *text, size_t cap, int max_chars, bool appearing, float scale,
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.80f, 0.60f, 0.15f, 0.85f));
         if (ImGui::Button("OK", ImVec2(w2, k))) r = 1;
         ImGui::PopStyleColor();
-        if (s_pad.load())
-            ImGui::TextDisabled(L("%s  type      %s  delete      %s  OK      (%d / %d)"), L(ui_pad_confirm_label()),
-                                L(ui_pad_back_label()), L(ui_pad_start_label()), len, max_chars);
+        if (s_pad.load()) pad_hints();
         else ImGui::TextDisabled("Tap the letters, then OK      (%d / %d)", len, max_chars);
         return r;
     }
-    if (ImGui::Button(upper ? "abc" : "ABC", ImVec2(k * 2, k))) upper = !upper;
+    // (the bottom row as wide as the letters: five keys two wide, so both end at the window's right padding)
+    float w2 = k * 2 + ImGui::GetStyle().ItemSpacing.x;
+    if (ImGui::Button(upper ? "abc" : "ABC", ImVec2(w2, k))) upper = !upper;
     ImGui::SameLine();
-    if (ImGui::Button(L("Space"), ImVec2(k * 3, k)) && len > 0) add(' ');
+    if (ImGui::Button(L("Space"), ImVec2(w2, k)) && len > 0) add(' ');
     ImGui::SameLine();
-    if (ImGui::Button(L("Delete"), ImVec2(k * 2, k))) del();
+    if (ImGui::Button(L("Delete"), ImVec2(w2, k))) del();
     ImGui::SameLine();
-    if (ImGui::Button(L("Cancel"), ImVec2(k * 2, k))) r = -1;
+    if (ImGui::Button(L("Cancel"), ImVec2(w2, k))) r = -1;
     ImGui::SameLine();
-    if (ImGui::Button(L("OK"), ImVec2(k * 2, k))) r = 1;
-    ImGui::TextDisabled(L("%s  type      %s  delete      %s  OK      (%d / %d)"), L(ui_pad_confirm_label()),
-                        L(ui_pad_back_label()), L(ui_pad_start_label()), len, max_chars);
+    if (ImGui::Button(L("OK"), ImVec2(w2, k))) r = 1;
+    // (a controller's glyphs; none connected - it went, or a test - the keys' words)
+    bool pad = PLAT_TOUCH ? s_pad.load() : SDL_HasGamepad() || getenv("LARECOMP_PAD_TYPE");
+    if (pad) pad_hints();
+    else ImGui::TextDisabled(L("Enter  confirm      Esc  cancel      (%d / %d)"), len, max_chars);
     return r;
 }
 
@@ -271,7 +301,7 @@ void osk_draw(ImFont *big, float scale) {
     // (typing stays on: the desktop backends keep text input enabled for a hardware keyboard; a phone's text input
     //  brings the system keyboard up beside the keys - ui_text_busy answers from s.open there)
     if (!PLAT_TOUCH) g.WantTextInputNextFrame = 1;
-    float w = fminf(io.DisplaySize.x * 0.9f, 1100 * scale);
+    float w = osk_window_width(scale, PLAT_TOUCH && !plat_touch_tablet());
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(w, 0), ImGuiCond_Always);
     if (!ImGui::BeginPopupModal("##osk", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |

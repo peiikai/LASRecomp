@@ -34,6 +34,7 @@ bool triforce_counts(int *have, int *needed);  // runtime/hle/triforce.c: false 
 }
 bool triforce_icon_draw(ImDrawList *dl, ImVec2 c, float size, ImU32 tint);  // triforce_icons.mm
 #include "../input_bind.h"
+#include "pad_nav.h"
 
 #define DUNGEON_RECORDS (GA(LIVE_SAVE) + 0xE0)  // live save: 0x10-byte records (+0 keys, +1 item bits)
 
@@ -81,10 +82,12 @@ static void load_trade_flags(void) {
 static bool flag_set(int i) { return i >= 0 && i < 2048 && (LD8(EVENT_FLAGS + (i >> 3)) >> (i & 7)) & 1; }
 
 extern "C" Cpu *kernel_current_cpu(void);
+extern "C" void hud_corners_items_page_tick(void);  // runtime/hle/hud_corners.c
 extern "C" void rt_items_page_tick(void) {
     g_items_frame = renderer_present_count();
     Cpu *c = kernel_current_cpu();
     if (c) g_items_obj = c->x[0];
+    hud_corners_items_page_tick();  // (runtime/hle/hud_corners.c: the rupee count back to its spot, D-pad = Items)
 }
 
 // runtime/gen/patches.cpp PAUSE_MENU_SITE: the pause menu's update ran (any page, and between pages)
@@ -100,8 +103,23 @@ static bool items_page_shown(void) {
     uint64_t f = g_items_frame;
     return f && renderer_present_count() - f <= 2;
 }
-// race_overlay.mm: the pause menu's Items page is up (the run timer hides there)
-extern "C" bool inventory_items_page_shown(void) { return items_page_shown(); }
+// The Ocarina's song choice, over the Items page: the page's own update (ITEMS_PAGE_SITE) runs only in its state 2
+// (Loop); the choice is states 4-7 (pop in, loop, pop out after a song, pop out), the page's state byte at +0xfd (its
+// state machine +0xf0, the current state +0xd). Back in Loop, the page's update runs from the next frame on.
+static std::atomic<uint64_t> g_song_frame{0};
+static bool song_choice_shown(void) {
+    uint64_t o = g_items_obj, f = renderer_present_count();
+    if (!o || !pause_menu_shown()) return false;
+    uint8_t s = LD8(o + 0xfd);
+    if (s >= 4 && s <= 7) {
+        g_song_frame = f;
+        return true;
+    }
+    return s == 2 && g_song_frame && f - g_song_frame <= 2;
+}
+// race_overlay.mm, dpad_overlay.mm: the pause menu's Items page is up, its song choice too (the run timer hides there;
+// the D-pad cross stays, #1038)
+extern "C" bool inventory_items_page_shown(void) { return items_page_shown() || song_choice_shown(); }
 // pets.c (game thread): the grid cursor while the Items page is shown, else -1
 extern "C" int inventory_items_cursor(void) {
     if (!items_page_shown() || !g_items_obj) return -1;
@@ -179,7 +197,7 @@ extern "C" int rt_tunic_upgrades(void);  // runtime/hle/qol.c
 extern "C" bool inventory_overlay_wanted(void) {
     int have, need;
     return (trade_shown() || pets_ghost_state() >= 0 || companion_card() || rt_tunic_upgrades() || triforce_counts(&have, &need)) &&
-           rando_seed_dir() && items_page_shown();
+           rando_seed_dir() && inventory_items_page_shown();
 }
 
 // ---- pets. Drawn glyphs (no game art): the Ghost, and a face per companion for the card.
@@ -296,23 +314,8 @@ static void confirm_glyph(ImDrawList *dl, ImFont *font, ImVec2 c, float r) {
     int h = bind_prompt_host(BIND_A), fam = bind_label_family();
     ImU32 bg = IM_COL32(240, 232, 210, 255), fg = IM_COL32(52, 38, 20, 255);
     dl->AddCircleFilled(c, r, bg, 24);
-    float t = r * 0.16f;
-    if (fam == 2 && h >= 0 && h <= 3) {  // PlayStation: cross / circle / square / triangle (south, east, west, north)
-        float k = r * 0.45f;
-        if (h == 0) {
-            dl->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), fg, t);
-            dl->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), fg, t);
-        } else if (h == 1) {
-            dl->AddCircle(c, k, fg, 20, t);
-        } else if (h == 2) {
-            dl->AddRect(ImVec2(c.x - k * 0.85f, c.y - k * 0.85f), ImVec2(c.x + k * 0.85f, c.y + k * 0.85f), fg, 0, 0, t);
-        } else {
-            dl->AddTriangle(ImVec2(c.x, c.y - k), ImVec2(c.x + k, c.y + k * 0.7f), ImVec2(c.x - k, c.y + k * 0.7f), fg, t);
-        }
-        return;
-    }
-    static const char *const nin[4] = {"B", "A", "Y", "X"}, *const xb[4] = {"A", "B", "X", "Y"};  // south east west north
-    const char *l = h >= 0 && h <= 3 ? (fam == 1 ? xb[h] : nin[h]) : L(bind_pad_label(h, fam));
+    if (ui_pad_face_symbol(dl, font, c, r, h, fam, fg)) return;
+    const char *l = L(bind_pad_label(h, fam));
     float fs = r * 1.45f;
     ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, l);
     dl->AddText(font, fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), fg, l);

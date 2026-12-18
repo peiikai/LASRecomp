@@ -35,6 +35,13 @@ extern "C" {
 void update_boot(void);
 // The start screen is up: an update that got this far is kept (the old files go).
 void update_reached_start_screen(void);
+// update_available's reason when an update that didn't finish waits for the next start to undo it (the dialog says so)
+extern const char *const update_why_undo;
+// ... and when another copy has an update between its first start and the start screen (it's about to keep it)
+extern const char *const update_why_busy;
+// This process is about to start itself again and wait for that (Windows has no exec: rt_paths_restart after a data
+// folder move, runtime/ui/launcher.mm df_restart): lets go of the one-copy update lock, or the new process would find it held by its own parent.
+void update_release_lock(void);
 
 // Whether Update can work here: 1 yes; 0 no (why: a short reason for the log - not this kind of build, the app's
 // folder isn't writable, not run as an AppImage).

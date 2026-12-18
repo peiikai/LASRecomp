@@ -50,6 +50,22 @@ jobs:
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
+  # The app is ReAwakening (#926): a pull request that adds "LAS Recomp" to player-facing text fails here, with the
+  # lines. Only its added lines count; the kept uses (folders, LAS Recomp.app, logs, old-name-ok) are listed at the top
+  # of tools/check_old_name.py. Its own job: a failing `changes` would skip the builds, and skipped passes.
+  old-name:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No new "LAS Recomp" in player-facing text
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/check_old_name.py --self-test && python3 tools/check_old_name.py "$PR_BASE...$PR_HEAD"
+
   linux:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -58,7 +74,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Packages (docs/linux.md)
         run: |
-          sudo apt-get update
+          # (no translation files: a half-synced Translation-en on the Ubuntu ARM mirror failed every job on 2026-12-02; retry the rest)
+          sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends clang lld make pkg-config cmake ninja-build \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libvulkan-dev libshaderc-dev \
             libvulkan-memory-allocator-dev \
@@ -86,6 +103,18 @@ jobs:
           cmake --install sdl-build
       - name: App builds
         run: make -j"$(nproc)" build/lasrecomp DEPS="$HOME/sdl3"
+      # opt-in crash reports (runtime/crashreport.cpp): the CRASH_REPORTS=1 build release / nightly CI makes when the
+      # SENTRY_DSN secret exists, here without a DSN (it never reports)
+      - name: Crash reports cache
+        uses: actions/cache@v4
+        with:
+          path: build/sentry
+          key: sentry-ubuntu-24.04-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: App builds with crash reports (sentry-native)
+        run: |
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev  # (crashpad_handler)
+          make deps-sentry
+          make -j"$(nproc)" build/cr/lasrecomp B=build/cr CRASH_REPORTS=1 DEPS="$HOME/sdl3" && test -x build/cr/crashpad_handler
       - name: Build cache and resume tests
         run: |
           python3 tools/test_build_cache.py
@@ -158,6 +187,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_active_pad.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-active-pad
           build/test-active-pad
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_mouse_bind.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-mouse-bind
+          build/test-mouse-bind
       - name: Vulkan fence sequence regression
         run: python3 tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines
@@ -211,7 +244,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Packages (docs/linux.md)
         run: |
-          sudo apt-get update
+          # (no translation files: a half-synced Translation-en on the Ubuntu ARM mirror failed every job on 2026-12-02; retry the rest)
+          sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends clang lld make pkg-config cmake ninja-build \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libvulkan-dev libshaderc-dev \
             libvulkan-memory-allocator-dev \
@@ -311,6 +345,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_active_pad.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-active-pad
           build/test-active-pad
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_mouse_bind.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-mouse-bind
+          build/test-mouse-bind
       - name: Vulkan fence sequence regression
         run: python3 tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines
@@ -336,6 +374,18 @@ jobs:
         run: brew install sdl3 ffmpeg
       - name: App builds
         run: make -j"$(sysctl -n hw.ncpu)" build/lasrecomp
+      # opt-in crash reports (runtime/crashreport.cpp): the CRASH_REPORTS=1 build release / nightly CI makes when the
+      # SENTRY_DSN secret exists, here without a DSN (it never reports)
+      - name: Crash reports cache
+        uses: actions/cache@v4
+        with:
+          path: build/sentry
+          key: sentry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: App builds with crash reports (sentry-native)
+        run: |
+          command -v ninja >/dev/null || brew install ninja
+          make deps-sentry
+          make -j"$(sysctl -n hw.ncpu)" build/cr/lasrecomp B=build/cr CRASH_REPORTS=1 && test -x build/cr/crashpad_handler
       - name: SIMD rounding and host-state regression
         run: |
           clang -std=gnu11 -O1 -pthread tools/test_simd_rounding.c -o build/test-simd-rounding
@@ -408,6 +458,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 -I"$(brew --prefix sdl3)/include" -L"$(brew --prefix sdl3)/lib" tools/test_active_pad.c -lSDL3 -o build/test-active-pad
           build/test-active-pad
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 -I"$(brew --prefix sdl3)/include" -L"$(brew --prefix sdl3)/lib" tools/test_mouse_bind.c -lSDL3 -o build/test-mouse-bind
+          build/test-mouse-bind
       - name: Game address table tests
         run: python3 tools/test_game_addresses.py
       - name: Vulkan synchronization failure regression
@@ -524,15 +578,29 @@ jobs:
           exit $bad
       # MSYS2 UCRT64 with the packages tools/setup_windows.ps1 installs (minus the debugger / validation layers),
       # binutils for windres (the exe's icon), git for tools/test_translate.sh
+      # MSYS2 on C: (NTFS). The runner's D: is ReFS since 2026-11-30, where clang.exe (a hard link shared with clang++.exe)
+      # sees itself as clang++.exe and builds .c files as C++.
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
+          location: C:\ci-msys2
           update: true
           install: make git python curl tar xz unzip
-          pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
-            vulkan-memory-allocator:p
+          pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p curl:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
+            vulkan-memory-allocator:p cmake:p ninja:p uasm:p
       - name: App builds
         run: make -j"$(nproc)" build/lasrecomp.exe
+      # opt-in crash reports (runtime/crashreport.cpp): the CRASH_REPORTS=1 build release / nightly CI makes when the
+      # SENTRY_DSN secret exists, here without a DSN (it never reports)
+      - name: Crash reports cache
+        uses: actions/cache@v4
+        with:
+          path: build/sentry
+          key: sentry-${{ runner.os }}-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: App builds with crash reports (sentry-native)
+        run: |
+          make deps-sentry
+          make -j"$(nproc)" build/cr/lasrecomp.exe B=build/cr CRASH_REPORTS=1 && test -x build/cr/crashpad_handler.exe && test -f build/cr/crashpad_wer.dll && test -f build/cr/lasrecomp.pdb
       - name: Build cache and resume tests
         run: |
           python3 tools/test_build_cache.py
@@ -573,6 +641,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_active_pad.c $(pkg-config --libs sdl3) -o build/test-active-pad.exe
           build/test-active-pad.exe
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_mouse_bind.c $(pkg-config --libs sdl3) -o build/test-mouse-bind.exe
+          build/test-mouse-bind.exe
       - name: Vulkan fence sequence regression
         run: python tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines
@@ -592,6 +664,10 @@ jobs:
           build/test-lazy-commit.exe
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
+        env:
+          LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
+      - name: Windows session log regression on drive D
+        run: python tools/test_windows_logs.py  # (build/ on D:, ReFS on some runners: the alias has to hold there too)
       - name: SIMD rounding and host-state regression
         run: |
           clang -std=gnu11 -O1 -mfma -pthread tools/test_simd_rounding.c -o build/test-simd-rounding.exe
@@ -638,12 +714,16 @@ jobs:
         shell: pwsh
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
+      # MSYS2 on C: (NTFS). The runner's D: is ReFS since 2026-11-30, where clang.exe (a hard link shared with clang++.exe)
+      # sees itself as clang++.exe and builds .c files as C++.
+      # curl: MSYS2's FFmpeg needs libcurl-4.dll but doesn't depend on curl, so without it nothing that links it starts.
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANGARM64
+          location: C:\ci-msys2
           update: true
           install: make git curl unzip
-          pacboy: clang:p lld:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
+          pacboy: clang:p lld:p python:p sdl3:p ffmpeg:p curl:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
             vulkan-memory-allocator:p
       - name: App builds
         run: make -j"$(nproc)" build/lasrecomp.exe
@@ -687,6 +767,10 @@ jobs:
         run: |
           clang -pthread -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_active_pad.c $(pkg-config --libs sdl3) -o build/test-active-pad.exe
           build/test-active-pad.exe
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -pthread -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_mouse_bind.c $(pkg-config --libs sdl3) -o build/test-mouse-bind.exe
+          build/test-mouse-bind.exe
       - name: Vulkan fence sequence regression
         run: python tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines
@@ -706,6 +790,10 @@ jobs:
           build/test-lazy-commit.exe
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
+        env:
+          LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
+      - name: Windows session log regression on drive D
+        run: python tools/test_windows_logs.py  # (build/ on D:, ReFS on some runners: the alias has to hold there too)
       - name: Vulkan synchronization failure regression
         run: python tools/test_vulkan_sync_errors.py
       - name: iOS game-code build from this desktop

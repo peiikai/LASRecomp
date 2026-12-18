@@ -13,6 +13,7 @@
 #include "../menu_sfx.h"
 #include "../cosmetic_colour.h"
 #include "../settings.h"
+#include "season.h"
 
 extern int game_in_play(void);                 // runtime/hle/warp.c
 extern bool widescreen_frame_boxed(uint64_t frame);  // runtime/hle/widescreen.c (indoors: the interior backdrop)
@@ -35,14 +36,14 @@ void weather_scene_vp(const float *vp, uint64_t frame) {
     g_cam_frame = frame, g_cam_view = false;
 }
 
-// LARECOMP_WEATHER=off|rain|snow|storm|blizzard|random (test): instead of the setting, and of a seed's own (-1: none)
+// LARECOMP_WEATHER=off|rain|snow|storm|blizzard|random|on (test): instead of the setting, and of a seed's own (-1: none)
 static int env_weather(void) {
     static int env = -2;
     if (env == -2) {
         const char *e = getenv("LARECOMP_WEATHER");
-        static const char *const k[] = {"off", "rain", "snow", "storm", "blizzard", "random"};
+        static const char *const k[] = {"off", "rain", "snow", "storm", "blizzard", "random", "on"};
         env = -1;
-        for (int i = 0; e && i < 6; i++) if (!strcmp(e, k[i])) env = i;
+        for (int i = 0; e && i < 7; i++) if (!strcmp(e, k[i])) env = i;
     }
     return env;
 }
@@ -57,8 +58,10 @@ static int g_random = WEATHER_OFF;  // Random: rolled each time the overworld is
 static bool snowy(int kind) { return kind == WEATHER_SNOW || kind == WEATHER_BLIZZARD; }
 static bool g_outdoors;
 
+int weather_setting(void) { return setting(); }
+
 int weather_current(void) {
-    if (weather_cycle_on()) return weather_cycle_kind(NULL);
+    if (weather_cycle_running()) return weather_cycle_kind(NULL);  // (the seed's cycle, or On: weather_cycle.c)
     int s = setting();
     return s == WEATHER_RANDOM ? g_random : s;
 }
@@ -207,6 +210,7 @@ static double host_now(void) {
 }
 
 static bool level_is_field(void);
+static bool winter(void);
 void weather_player_tick(Cpu *c, uint64_t frame) {
     static int tm = -1;  // LARECOMP_SNOW_TIME=1 (test): this tick's CPU time (game thread), mean every 120 frames
     if (tm < 0) tm = getenv("LARECOMP_SNOW_TIME") != NULL;
@@ -222,9 +226,10 @@ void weather_player_tick(Cpu *c, uint64_t frame) {
 }
 static void strike_tick(Cpu *c);
 void weather_player_tick_(Cpu *c, uint64_t frame) {
+    season_tick();  // (runtime/nvn/season_cycle.c: the seasons' clock - first: the weather cycle picks by season)
     weather_cycle_tick();
     int kind = weather_current();
-    if (!g_outdoors || !(snowy(kind) || kind == WEATHER_STORM) || !level_is_field()) return;
+    if (!g_outdoors || !(snowy(kind) || kind == WEATHER_STORM || winter()) || !level_is_field()) return;
     if (kind == WEATHER_STORM) strike_tick(c);
     extern uint64_t doorjump_player(uint64_t frame);  // runtime/hle/doorjump.c (the PlayerCollision component)
     uint64_t pc = doorjump_player(frame);
@@ -235,6 +240,19 @@ void weather_player_tick_(Cpu *c, uint64_t frame) {
     g_link_at = host_now();
     g_link_n++;
     pthread_mutex_unlock(&g_link_lock);
+}
+
+// A tree was bonked: the game's own bonk handler (ObjTree's, runtime/hle/hooks.c TREE_BONK_SITE), game thread. Where
+// Link is then picks the tree (the drawn one nearest him, snow_link). Told by Link's dash stopping dead before, which
+// missed short run-ups - a second bonk of the same tree from close by (user 2026-11-17)
+static float g_bonk[3];
+static double g_bonk_at;  // (host time; 0 none waiting)
+void weather_tree_bonk(void) {
+    pthread_mutex_lock(&g_link_lock);
+    bool near = g_link_n && host_now() - g_link_at < 0.5;  // (Link's position is kept only in snow, storms, Winter)
+    if (near) memcpy(g_bonk, g_link, sizeof g_bonk), g_bonk_at = host_now();
+    pthread_mutex_unlock(&g_link_lock);
+    if (near) LOG("[snow] tree bonked, Link at %.2f %.2f\n", g_bonk[0], g_bonk[2]);
 }
 
 static SnowPrint g_prints[64];  // made, not stamped yet (weather_snow_prints)
@@ -279,6 +297,27 @@ bool weather_snow_animated(uint64_t key, const void *vtx, uint64_t size, uint64_
     return t[k].moved && frame - t[k].moved < 120;
 }
 
+// ---- in Winter a bonked tree shows its summer green a while (issue #831, user 2026-11-17): GREEN_FULL s, then back to
+// the season's colours over GREEN_FADE s - whatever the weather (weather_tree_green: the renderers' snow pass, by the
+// tree's position, as weather_snow_tree)
+#define GREEN_FULL 20.0
+#define GREEN_FADE 5.0
+static struct { float x, z; double at; } g_green[8];  // (at: weather time; 0 none)
+
+static bool winter(void) { return g_outdoors && season_current() == SEASON_WINTER; }
+bool weather_trees_on(void) { return winter(); }
+
+float weather_tree_green(const float pos[3]) {
+    for (int i = 0; i < 8; i++) {
+        if (g_green[i].at <= 0 || fabsf(g_green[i].x - pos[0]) > 0.3f || fabsf(g_green[i].z - pos[2]) > 0.3f) continue;
+        double e = t - g_green[i].at;
+        if (e >= GREEN_FULL + GREEN_FADE) { g_green[i].at = 0; return 0; }
+        float k = e < GREEN_FULL ? 1 : 1 - (float)((e - GREEN_FULL) / GREEN_FADE);
+        return k * k * (3 - 2 * k);
+    }
+    return 0;
+}
+
 static void shake_tree(float x, float z, float within) {  // (the tree nearest x, z: its snow off, a burst falling)
     int best = -1;
     float bd = within * within;
@@ -297,14 +336,24 @@ static void shake_tree(float x, float z, float within) {  // (the tree nearest x
         if (g_shaken[i].at < g_shaken[s].at) s = i;
     }
     g_shaken[s].x = tp[0], g_shaken[s].y = tp[1], g_shaken[s].z = tp[2], g_shaken[s].at = t;
-    float share = g_cover;  // (a burst as big as the snow it held)
+    float share = g_cover;  // (a burst as big as the snow it held; in Winter at least a good one, and its green shows)
+    bool w = season_current() == SEASON_WINTER;
+    if (w) {
+        share = fmaxf(share, 1.0f);
+        int gi = 0;
+        for (int i = 0; i < 8; i++) {  // (the same tree again, else a free slot, else the oldest)
+            if (g_green[i].at > 0 && fabsf(g_green[i].x - tp[0]) < 0.3f && fabsf(g_green[i].z - tp[2]) < 0.3f) { gi = i; break; }
+            if (g_green[i].at < g_green[gi].at) gi = i;
+        }
+        g_green[gi].x = tp[0], g_green[gi].z = tp[2], g_green[gi].at = t;
+    }
     for (int k = 0; k < (int)(70 * share); k++) {  // clumps falling from the canopy to the ground around it
         SnowPuff *q = &g_puffs[g_puff_next++ % SNOW_PUFFS];
         float a = frand() * 6.2832f, r = 0.3f + frand() * 1.3f;
         q->p[0] = tp[0] + cosf(a) * r, q->p[1] = tp[1] + 1.6f + frand() * 1.4f, q->p[2] = tp[2] + sinf(a) * r * 0.8f;
         q->p[3] = (float)t + frand() * 0.25f;
         q->v[0] = cosf(a) * (0.3f + frand() * 0.8f), q->v[1] = frand() * 0.8f, q->v[2] = sinf(a) * (0.3f + frand() * 0.8f);
-        q->v[3] = 7 + frand() * 8;
+        q->v[3] = w ? 14 + frand() * 14 : 7 + frand() * 8;  // (Winter: big clumps - it may be all there is to see)
         q->g[0] = tp[1] + 0.05f, q->g[1] = 1.2f + frand() * 0.5f, q->g[2] = 4.5f;
     }
     LOG("[snow] tree at %.2f %.2f %.2f shaken bare (slot %d)\n", tp[0], tp[1], tp[2], s);
@@ -332,7 +381,11 @@ static void snow_link(void) {
     uint64_t n;
     pthread_mutex_lock(&g_link_lock);
     memcpy(p, g_link, sizeof p), at = g_link_at, n = g_link_n;
+    float bonk[3];
+    double bonk_at = g_bonk_at;
+    memcpy(bonk, g_bonk, sizeof bonk), g_bonk_at = 0;
     pthread_mutex_unlock(&g_link_lock);
+    if (bonk_at > 0 && host_now() - bonk_at < 0.5) shake_tree(bonk[0], bonk[2], 3.0f);  // (not one from long ago)
     if (n == seen) return;
     double dt = at - lat;
     float dx = p[0] - lp[0], dy = p[1] - lp[1], dz = p[2] - lp[2], d = sqrtf(dx * dx + dz * dz);
@@ -341,16 +394,10 @@ static void snow_link(void) {
     memcpy(lp, p, sizeof lp), lat = at;
     if (fresh || dt <= 0 || dt > 0.25 || d > 2) { stride = 0; return; }  // (first sample, a pause, a warp)
     float v = d / (float)dt;
-    {   // a bonk: dashing (the boots), then stopped dead - the tree just ahead is shaken. LARECOMP_SNOW_BONK=<s>
-        // (test): one then, at the tree nearest Link
-        static float last_ux, last_uz;
+    {   // LARECOMP_SNOW_BONK=<s> (test): a bonk then, at the tree nearest Link
         static double test_at = -2;
         if (test_at == -2) test_at = getenv("LARECOMP_SNOW_BONK") ? atof(getenv("LARECOMP_SNOW_BONK")) : -1;
-        static float dash_v0 = -1;
-        if (dash_v0 < 0) dash_v0 = env_f("LARECOMP_SNOW_DASH", 6.5f);
-        if (spd > dash_v0 && v < 1.5f && d < 0.05f) shake_tree(p[0] + last_ux * 1.0f, p[2] + last_uz * 1.0f, 2.5f);
         if (test_at >= 0 && t >= test_at) test_at = -1, shake_tree(p[0], p[2], 12);
-        if (d > 0.01f) last_ux = dx / d, last_uz = dz / d;
     }
     spd += (fminf(v, 14) - spd) * 0.1f;  // (the samples' host times jitter: walking reads 4.5 +- 3)
     bool ground = fabsf(dy) / (float)dt < 0.8f;  // (not jumping / falling)
@@ -719,12 +766,16 @@ bool weather_frame(WeatherFrame *f, uint64_t frame, const float probe[WEATHER_PR
     }
     g_outdoors = field;
     float level = 1;  // (the weather cycle: a change fading the old weather out and the new one in)
-    int kind = weather_cycle_on() ? weather_cycle_kind(&level) : weather_current();
+    int kind = weather_cycle_running() ? weather_cycle_kind(&level) : weather_current();
     if (field && dt > 0 && dt < 0.25) {  // the snow on the ground: builds while it snows, melts otherwise
         if (g_build < 0) g_build = env_f("LARECOMP_SNOW_BUILD", 90), g_cover = env_f("LARECOMP_SNOW_COVER", 0);  // (test)
         g_cover = snowy(kind) ? fminf(1, g_cover + (float)dt / (kind == WEATHER_BLIZZARD ? g_build * 0.45f : g_build))  // (a blizzard: faster)
+                              : season_current() == SEASON_WINTER ? g_cover  // (it lies till spring: user 2026-11-17)
                               : fmaxf(0, g_cover - (float)dt / 30);
     }
+    // (clear in Winter: drawn as snow with no flakes - a bonked tree's burst, the snow Link kicks up)
+    bool calm = kind == WEATHER_OFF && field && season_current() == SEASON_WINTER;
+    if (calm) kind = WEATHER_SNOW;
     if (!field || kind == WEATHER_OFF || g_cam_frame != frame)
         return wx_off(!level_is_field() ? 1 : !field ? 2 : kind == WEATHER_OFF ? 3 : 4, frame);
     if (dt > 0 && dt < 0.25) t += dt;
@@ -818,7 +869,11 @@ bool weather_frame(WeatherFrame *f, uint64_t frame, const float probe[WEATHER_PR
         f->fill[3] = storm ? 0.74f : 0.93f;  // (overcast: a storm's heavier clouds)
         if (storm) {  // (a few leaves blowing about: the Leaves colour if one is set, else the texture's own)
             uint32_t rgb;
-            if (col_target(&g_settings.leaves, COL_SLOT_LEAVES, &rgb))  // (sRGB to the scene's linear)
+            int sf, st;
+            float sk;  // (Season: Cycle, or the seed's seasons - the season's leaves)
+            int season = season_blend(&sf, &st, &sk) && season_row_follows(0) ? (sk < 0.5f ? sf : st) : -1;
+            CosColour lc = season >= 0 ? (CosColour){g_season_preset[season][0], 0} : g_settings.leaves;
+            if (col_target(&lc, COL_SLOT_LEAVES, &rgb))  // (sRGB to the scene's linear)
                 for (int i = 0; i < 3; i++) f->leaf[i] = powf((float)((rgb >> (16 - 8 * i)) & 0xFF) / 255.0f, 2.2f);
             else f->leaf[0] = -1, f->leaf[1] = f->leaf[2] = 1;  // (-1: the game's own green / the texture's colour)
             f->leaf[3] = 40;  // (in the volume, 34 x 34: ~15 on screen)
@@ -830,6 +885,7 @@ bool weather_frame(WeatherFrame *f, uint64_t frame, const float probe[WEATHER_PR
             f->fill[3] += (1 - f->fill[3]) * fl;  // (the flash lifts the overcast too)
         }
     }
+    if (calm) f->count = f->splashes = 0;
     if (level < 1) {  // (fading: fewer drops, less overcast and haze; lightning is left for the full storm)
         f->count = (uint32_t)(f->count * level), f->splashes = (uint32_t)(f->splashes * level);
         f->leaf[3] *= level;

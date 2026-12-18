@@ -12,6 +12,10 @@ bool rt_fault_watch(uint64_t fault_addr, uint64_t host_pc) { (void)fault_addr; (
 void rt_fault_report(const char *what, uint64_t fault_addr, uint64_t host_pc, uint64_t host_lr) {
     (void)what; (void)fault_addr; (void)host_pc; (void)host_lr; abort();
 }
+void rt_fault_describe(const char *what, uint64_t fault_addr, uint64_t host_pc, uint64_t host_lr) {
+    (void)what; (void)fault_addr; (void)host_pc; (void)host_lr; abort();
+}
+bool crashreport_active(void) { return false; }  // (runtime/crashreport.h: windows.c asks it)
 const char *rt_host_fn_name(uint64_t pc, uint64_t *offset) { (void)pc; (void)offset; return NULL; }
 
 #define MAX_THREADS 8

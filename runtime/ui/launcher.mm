@@ -31,6 +31,9 @@
 #include "osk.h"
 #include "pad_nav.h"
 #include "plastic.h"
+#include "notice.h"
+#include "../discord.h"
+#include "../crashreport.h"
 #include "ios_export_ui.h"
 #include "saves_ui.h"
 #include "live_preview.h"
@@ -120,17 +123,17 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 // test build (a pre-release for a few players to try a fix) is test-<name>: the start screen says "Test build <name>",
 // and it previews LARECOMP_TEST_OF - the update check offers that release (or a later one) as soon as it's out, so its
 // players move to it.
-#define LARECOMP_VERSION "v0.6.1"
-#define LARECOMP_TEST_OF "v0.6.1"
+#define LARECOMP_VERSION "v0.6.2"
+#define LARECOMP_TEST_OF "v0.6.2"
 // Experimental builds (the retired experimental.yml set these; Experimental moved to nightly): the build's time (YYYYMMDDHHMM, UTC; 0: not an
 // experimental build). They only look for a newer experimental build of their own platform, never a normal release.
 #define LARECOMP_EXPERIMENTAL_STAMP 0LL
 // Nightly builds (.github/workflows/nightly.yml sets this): the build's time (YYYYMMDDHHMM, UTC; 0: not a nightly).
 // They only look for a newer nightly build of their own platform, never a release or an experimental build.
 #define LARECOMP_NIGHTLY_STAMP 0LL
-// Update in the update dialog (runtime/update.h; macOS: Sparkle): nightlies have it; release builds only once this
-// is 1, after it has worked on nightlies for a while on every platform. Until then they offer Download only.
-#define LARECOMP_UPDATE_RELEASES 0
+// Update in the update dialog (runtime/update.h; macOS: Sparkle): nightlies have it, and release builds while this is
+// 1 (on from Beta 7; 0 = release builds offer Download only). Test builds never have it.
+#define LARECOMP_UPDATE_RELEASES 1
 // An experimental platform that joins the normal releases: from this release on, its experimental builds offer it
 // (and any later one) ahead of a newer experimental build. Android ships in Beta 6.
 #ifdef __ANDROID__
@@ -182,6 +185,28 @@ extern "C" const char *larecomp_version(void) { return LARECOMP_VERSION; }  // (
 static std::string g_update_tag;   // a newer release's tag (g_update_lock)
 static std::string g_update_json;  // the releases list it came from (the dialog's changelog)
 static pthread_mutex_t g_update_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// Interface > Skip ReAwakening Menu (user 2026-12-06): the first start screen of a launch shows only the shader
+// preparation (the egg background and its bar, no menu, no buttons), then the game. Not when the start screen has
+// something to do or ask first: game files not ready or the game code out of date, a first-launch question, a notice.
+// Never for launchers (RECOMPLAUNCHER), --play / --game-files, test runs (runtime/main.c launcher_allow_menu_skip).
+// The way back: the in-game Quit > Return to Launcher, which always shows the whole start screen.
+static bool g_menu_skip_ok;              // main.c: this launch may skip it
+static bool g_prep_only;                 // this start screen: the shader step alone
+static std::atomic<bool> g_menu_skipped{false};  // skipped this launch, the game running: an update found says so
+static bool g_update_noticed;            // (g_update_lock) said once
+extern "C" void launcher_allow_menu_skip(void) { g_menu_skip_ok = true; }
+// an update found with the start screen skipped: a pop-up in game (notice.h) pointing to the start screen, where the
+// update is (user 2026-12-06); called by the check and as the game starts, whichever comes last says it (not on the
+// preparation's screen: a long one would use up the pop-up's time before the game)
+static void update_notice_maybe(void) {
+    if (!g_menu_skipped) return;
+    pthread_mutex_lock(&g_update_lock);
+    bool say = !g_update_tag.empty() && !g_update_noticed;
+    if (say) g_update_noticed = true;
+    pthread_mutex_unlock(&g_update_lock);
+    if (say) notice_message(LN("Update available!"), LN("Quit > Return to Launcher to update."));
+}
 
 static void *update_thread(void *) {
     std::string body;
@@ -267,6 +292,7 @@ static void *update_thread(void *) {
     g_update_tag = best;
     if (!best.empty()) g_update_json.swap(body);
     pthread_mutex_unlock(&g_update_lock);
+    update_notice_maybe();
     return NULL;
 }
 
@@ -1066,7 +1092,6 @@ static bool g_menu_small;  // sub pages: buttons in the small font
 void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, void (*prelaunch)(float),
                     int only = -1000);  // menu.mm
 bool menu_reset_corner(float bx, float scale, ImFont *font, ImFont *font_big, bool seed);  // menu.mm
-void menu_bar_picture(float width, float scale);  // menu.mm
 void menu_style_begin(float scale);  // (menu.mm: the menu's look, until menu_style_end)
 bool menu_preview_frame(float scale, ImFont *font, ImFont *font_big);  // (menu.mm: true while a live preview is up)
 void menu_style_end(void);
@@ -1085,9 +1110,10 @@ extern "C" void launcher_play_seed(const char *seed) {
 }
 static float g_menu_gap = 0.35f;  // space under each item, in line heights
 
-// The first PLAY ever (settings.menu_tip_seen): a note on opening the LAS Recomp menu in game (it isn't obvious),
-// OK starts the game. Returns true once OK is pressed.
-static bool g_tip_test;  // (LARECOMP_LAUNCHER_SHOT=<frame>:tip)
+// (How to open the menu in game: a notice over the game after every PLAY, menu.mm's menu hint - it was a popup here
+// on the first PLAY.)
+static bool g_aspect_test;  // (LARECOMP_LAUNCHER_SHOT=<frame>:aspect)
+extern "C" void menu_hint_arm(void);  // menu.mm
 // Something the player should know before playing (iPhone: the data folder offloaded to iCloud), in the menus' look
 // with an OK - it was a system alert (user 2026-11-11). Main thread.
 static void notice_popup(float s) {
@@ -1112,7 +1138,7 @@ static void notice_popup(float s) {
 // ------------------------------------------------------------------ update dialog
 // The start screen's update link opens it: what's new since this build, then Update (this platform updates itself:
 // runtime/update.h; macOS: Sparkle), Download (the release page: always there, also if Update ever fails) and Back.
-// Phones and tablets: no Update. Release builds: no Update until LARECOMP_UPDATE_RELEASES.
+// Phones and tablets: no Update. Release builds: Update while LARECOMP_UPDATE_RELEASES is on.
 static bool g_update_open;
 static std::string g_update_notes, g_update_title;
 // (the updater's steps, for the translation tables: runtime/update.cpp sets them in English)
@@ -1175,12 +1201,14 @@ static void update_notes_draw(float sc) {
     }
     ImGui::PopTextWrapPos();
 }
+static bool data_move_active(void);
 static void update_dialog(float s) {
     float sc = s * 720.0f / 1080.0f;
     pthread_mutex_lock(&g_update_lock);
     std::string tag = g_update_tag;
     pthread_mutex_unlock(&g_update_lock);
-    if (g_update_open && !ImGui::IsPopupOpen("##update")) ImGui::OpenPopup("##update");
+    // (not while the data folder is being moved: an update's restart would cut the move off)
+    if (g_update_open && !ImGui::IsPopupOpen("##update") && !data_move_active()) ImGui::OpenPopup("##update");
     ImVec2 ds = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.9f, 1300 * sc), 0));
@@ -1208,11 +1236,15 @@ static void update_dialog(float s) {
     ImGui::Spacing();
     bool updater = update_button_shown(tag), sparkle = updater && sparkle_available();
     const char *why = NULL;
-    bool can = updater && (sparkle || update_available(&why));
+    bool can = updater && (sparkle || update_available(&why)) && !data_move_active();
     if (updater && !can && st == UPDATE_IDLE) {
         static std::string logged;
         if (logged != tag) logged = tag, fprintf(stderr, "[launcher] Update off here: %s\n", why ? why : "?");
-        ImGui::TextColored(plastic_col(th.text_dim), "%s", L("Update can't change the app's files here. Use Download."));
+        if (why == update_why_undo)
+            ImGui::TextColored(plastic_col(th.warn), "%s", L("An update didn't finish. Start the game again to undo it."));
+        else if (why == update_why_busy)
+            ImGui::TextColored(plastic_col(th.text_dim), "%s", L("Another copy of the game is finishing an update. Try again soon."));
+        else ImGui::TextColored(plastic_col(th.text_dim), "%s", L("Update can't change the app's files here. Use Download."));
     }
     if (running) {
         ImGui::TextUnformatted(st == UPDATE_DONE ? L("Restarting...") : L(msg));
@@ -1249,6 +1281,8 @@ static void update_dialog(float s) {
     }
 }
 
+extern "C" bool crash_consent_popup(float s, ImFont *title);  // menu.mm
+
 // First PLAY ever, before the menu note: authentic 16:9 or the unlocked (fill the window) aspect ratio.
 static bool aspect_prompt(float s) {
     bool done = false;
@@ -1259,11 +1293,14 @@ static bool aspect_prompt(float s) {
     bool open = ImGui::BeginPopupModal("##aspect", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::PopStyleVar();
+    static bool popups_page = false;  // (page 2: the achievement popups, after the aspect pick)
     if (open) {  // (in the menus' look, as the data folder's question: the caller turns the pieces on)
+        if (ImGui::IsWindowAppearing()) popups_page = g_settings.aspect_asked;  // (only popups left to ask)
         ImGui::PushFont(g_font_small);
         ImGui::PushFont(g_font_menu);
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(plastic_col(plastic_theme().title), "%s", L("How would you like to play?"));
+        ImGui::TextColored(plastic_col(plastic_theme().title), "%s",
+                           L(popups_page ? "Show achievement popups?" : "How would you like to play?"));
         ImGui::PopFont();
         ImGui::Spacing();
         ImGui::TextColored(plastic_col(plastic_theme().text_dim), "%s", L("You can change this any time in Settings."));
@@ -1272,60 +1309,34 @@ static bool aspect_prompt(float s) {
         float bw = 300 * s, gap = 20 * s;
         ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
         int pick = -1;
-        ImGui::SetItemDefaultFocus();
-        if (ImGui::Button(L("Original 16:9"), ImVec2(bw, 44 * s))) pick = ASPECT_ORIGINAL;
-        ImGui::SameLine(0, gap);
-        if (ImGui::Button(L("Unlocked, fill the screen"), ImVec2(bw, 44 * s))) pick = ASPECT_UNLOCKED;
-        if (pick >= 0) {
-            g_settings.aspect = pick;
-            g_settings.aspect_asked = true;
-            settings_save();
-            ImGui::CloseCurrentPopup();
-            done = true;
+        static bool focus_next = false;  // (the new page's first button takes the focus)
+        if (focus_next) ImGui::SetKeyboardFocusHere(), focus_next = false;
+        else ImGui::SetItemDefaultFocus();
+        if (!popups_page) {
+            if (ImGui::Button(L("Original 16:9"), ImVec2(bw, 44 * s))) pick = ASPECT_ORIGINAL;
+            ImGui::SameLine(0, gap);
+            if (ImGui::Button(L("Unlocked, fill the screen"), ImVec2(bw, 44 * s))) pick = ASPECT_UNLOCKED;
+            if (pick >= 0) {
+                g_settings.aspect = pick;
+                popups_page = focus_next = true;
+            }
+        } else {  // (off first: vanilla)
+            if (ImGui::Button(L("No popups"), ImVec2(bw, 44 * s))) pick = 0;
+            ImGui::SameLine(0, gap);
+            if (ImGui::Button(L("Show popups"), ImVec2(bw, 44 * s))) pick = 1;
+            if (pick >= 0) {
+                g_settings.achievement_popups = pick == 1;
+                g_settings.aspect_asked = g_settings.popups_asked = true;
+                settings_save();
+                ImGui::CloseCurrentPopup();
+                popups_page = false;
+                done = true;
+            }
         }
         ImGui::PopFont();
         ImGui::EndPopup();
     }
     return done;
-}
-
-static bool menu_tip(float s) {
-    bool go = false;
-    ImVec2 ds = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.8f, 760 * s), 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * s, 28 * s));
-    bool open = ImGui::BeginPopupModal("##menutip", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
-    ImGui::PopStyleVar();
-    if (open) {  // (in the menus' look: the caller turns the pieces on)
-        ImGui::PushFont(g_font_small);
-        // the controller's home button first (what players reach for: the PS button on a DualSense), the combo second
-        static const char *const home[] = {LN("Home button"), LN("Xbox button"), LN("PlayStation button")};  // (bind_label_family)
-        static const char *const pad[] = {LN("Minus + Plus"), LN("View + Menu"), LN("Create + Options")};
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextUnformatted(L("ReAwakening has its own menu for settings, the randomizer, cosmetics and more."));
-        ImGui::Spacing();
-        int fam = bind_label_family() % 3;
-        ImGui::Text(L("Open it in game with F1 or Esc, or press the %s or %s together on a controller."), L(home[fam]),
-                    L(pad[fam]));
-        ImGui::PopTextWrapPos();
-        ImGui::Dummy(ImVec2(0, 10 * s));
-        menu_bar_picture(ImGui::GetContentRegionAvail().x, s);
-        ImGui::Dummy(ImVec2(0, 14 * s));
-        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 180 * s) * 0.5f);
-        ImGui::SetItemDefaultFocus();
-        if (ImGui::Button(L("OK"), ImVec2(180 * s, 44 * s)) || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown)) {
-            g_settings.menu_tip_seen = true;
-            settings_save();
-            ImGui::CloseCurrentPopup();
-            go = true;
-        }
-        ImGui::PopFont();
-        ImGui::EndPopup();
-    }
-    return go;
 }
 
 #ifdef __ANDROID__
@@ -1860,7 +1871,8 @@ static void draw_busy_overlay(ImVec2 ds, const std::string &job, bool test_busy,
     float sc = ds.y / 1080.0f;
     ImDrawList *fg = ImGui::GetForegroundDrawList();
     ImVec2 o = ImGui::GetMainViewport()->Pos;
-    if (!g_auto_update) fg->AddRectFilled(o, ImVec2(o.x + ds.x, o.y + ds.y), IM_COL32(0, 0, 0, 170));  // (an update: plain)
+    if (!g_auto_update && !g_prep_only)  // (an update, Skip ReAwakening Menu: plain)
+        fg->AddRectFilled(o, ImVec2(o.x + ds.x, o.y + ds.y), IM_COL32(0, 0, 0, 170));
     float f = test_busy && g_prep_frac < 0 ? 0.42f : prep_wait && g_prep_frac < 0 ? 0.99f : extract_progress();
     // (while the game code is built: what's happening, on whose files - runtime/gamebuild.c)
     bool preparing = g_prep_frac >= 0 || prep_wait, recompiling = g_build_frac >= 0 && !preparing;
@@ -1897,7 +1909,7 @@ static void draw_busy_overlay(ImVec2 ds, const std::string &job, bool test_busy,
         if (cut) snprintf(line, sizeof line, "%s...%s", head.c_str(), pct.c_str());
     }
     float ph = bar_y + 24 * sc + 26 * sc + line_h + (nnotes ? 14 * sc + nnotes * line_h : 0) + 40 * sc +
-               (preparing || recompiling ? line_h + 28 * sc : 0);  // (Skip / Cancel)
+               ((preparing && !g_prep_only) || recompiling ? line_h + 28 * sc : 0);  // (Skip / Cancel)
     ImVec2 a(o.x + (ds.x - pw) * 0.5f, o.y + (ds.y - ph) * 0.5f), b(a.x + pw, a.y + ph);
     // (in the menus' look: the panel, a pill bar, pill buttons - user 2026-11-11)
     const PlasticTheme &pt = plastic_theme();
@@ -1938,7 +1950,8 @@ static void draw_busy_overlay(ImVec2 ds, const std::string &job, bool test_busy,
             ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             g_cancel_build = true;
     }
-    if (preparing) {  // Skip: the game then compiles what it needs as it goes (back / Esc too)
+    if (preparing && !g_prep_only) {  // Skip: the game then compiles what it needs as it goes (back / Esc too)
+                                      // (Skip ReAwakening Menu: no buttons, user 2026-12-06)
         const char *sk = g_prep_skip ? L("Skipping...") : L("Skip");
         ImVec2 ks = g_font_small->CalcTextSizeA(sfs, FLT_MAX, 0, sk);
         ImVec2 ka((a.x + b.x - ks.x) * 0.5f - 22 * sc, b.y - 40 * sc - line_h - 10 * sc);
@@ -1979,12 +1992,28 @@ static void draw_busy_overlay(ImVec2 ds, const std::string &job, bool test_busy,
 
 // ------------------------------------------------------------------ the data folder (runtime/paths.h): another one
 // picked (Settings > Prelaunch, the System window), the data moved there or a fresh start, then a restart there
-enum { DF_NONE, DF_ASK, DF_MOVING, DF_FAILED, DF_RESTART };
+enum { DF_NONE, DF_ASK, DF_MOVING, DF_FAILED, DF_RESTART, DF_SPARKLE };  // (DF_SPARKLE: Sparkle restarts the app)
 static int g_df;                  // (main thread)
 static std::string g_df_pick;     // the folder picked (g_lock: the dialog calls back on any thread)
+static bool data_move_active(void) { return g_df != DF_NONE; }  // (asked, moving, or about to restart)
+// A quit during a move (the window closed, Cmd-Q, Sparkle quitting the app to install an update) doesn't cut it off
+// half-way: while it copies or checks, the move is cancelled (the copy removed, the data stays where it was); once the
+// switch is made, its last step (removing the old copy) finishes. Then the app quits. A second quit (a move stuck on a
+// drive that went away) quits at once: the move's notes finish or undo it at the next start (paths.c).
+static bool g_quit_after_move;
+static uint64_t g_quit_after_move_at;  // (when that quit came: SDL_GetTicks)
+static uint64_t g_df_sparkle_at;  // (when Sparkle was asked to restart the app: SDL_GetTicks)
 static RtDataTarget g_df_t;
 static const char *g_df_cloud;    // the folder picked is synced to a cloud drive too (its name; NULL: not)
 static std::atomic<int> g_df_step{0}, g_df_result{0};  // result: 0 running, 1 moved, -1 failed
+// The quit that waited goes on once the move is done or undone. Checked every loop, drawn or not (a minimised window
+// draws no frames)
+static void quit_if_move_ended(void) {
+    if (!g_quit_after_move || g_df_result == 0) return;
+    fprintf(stderr, "[launcher] the data folder move ended: quitting\n");
+    fflush(stderr);
+    exit(0);
+}
 static std::atomic<float> g_df_frac{0};
 static char g_df_err[600];
 static bool g_df_auto_move, g_df_auto_fresh;  // (test: LARECOMP_LAUNCHER_DATA_PICK=<folder>:move / :fresh)
@@ -2030,6 +2059,11 @@ static void df_restart(void) {
 #if PLAT_IOS
     g_df = DF_RESTART;  // (no exec on iOS: the app ends on OK, the player opens it again)
 #else
+    if (sparkle_hold_relaunch(false)) {  // (an update was waiting: its relaunch is the restart)
+        g_df = DF_SPARKLE, g_df_sparkle_at = SDL_GetTicks();
+        return;
+    }
+    update_release_lock();  // (Windows: this process waits for the new one, which must find the update lock free)
     rt_paths_restart();
     snprintf(g_df_err, sizeof g_df_err, "%s", LN("Couldn't restart ReAwakening. Start it again to use the new folder."));
     g_df = DF_FAILED;
@@ -2051,9 +2085,12 @@ static bool android_on_sd(const char *p) {
 // The question / the move's progress, in front of everything (called at the start screen's top level)
 static void data_folder_popup(float s) {
     float sc = s * 720.0f / 1080.0f;
+    if (g_df != DF_SPARKLE) sparkle_hold_relaunch(data_move_active());  // (macOS: Sparkle's relaunch waits for a move)
+    int ust = update_status(NULL, NULL, 0);
+    bool updating = ust == UPDATE_RUNNING || ust == UPDATE_DONE;  // (its restart would cut a move off: the pick waits)
     pthread_mutex_lock(&g_lock);
     std::string pick;
-    pick.swap(g_df_pick);
+    if (!updating) pick.swap(g_df_pick);
     bool busy = g_busy;
     pthread_mutex_unlock(&g_lock);
     if (!pick.empty() && g_df == DF_NONE && !busy) {
@@ -2146,11 +2183,14 @@ static void data_folder_popup(float s) {
             if (ImGui::Button(L("Cancel"), bw) || (esc && !g_df_cancelling)) g_df_cancelling = true, rt_data_move_cancel();
             ImGui::EndDisabled();
         }
+        if (r != 0) quit_if_move_ended();
         if (r == 1) df_restart();
         else if (r == -1 && g_df_cancelling) close = true;  // (cancelled: nothing to report)
         else if (r == -1) g_df = DF_FAILED;
         if (r != 0) g_df_cancelling = false;
-    } else if (g_df == DF_RESTART) {
+    } else if (g_df == DF_SPARKLE && SDL_GetTicks() - g_df_sparkle_at < 15000) {
+        ImGui::TextUnformatted(L("Restarting..."));
+    } else if (g_df == DF_RESTART || g_df == DF_SPARKLE) {  // (DF_SPARKLE: Sparkle didn't quit the app - its error, say)
         ImGui::TextUnformatted(L("ReAwakening needs to restart to use the new folder. It closes now; open it again."));
         ImGui::Spacing();
         if (ImGui::Button(L("OK"), bw)) { fflush(stderr); exit(0); }
@@ -2357,7 +2397,15 @@ static void load_fonts(void) {
     // the title in Hylia Serif (Omni Jacala, free, not for profit: third_party/fonts/HyliaSerif)
     char hylia[1024];
     if (rt_resource("HyliaSerifBeta-Regular.otf", "third_party/fonts/HyliaSerif/HyliaSerifBeta-Regular.otf", hylia, sizeof hylia))
-        if (ImFont *f = io.Fonts->AddFontFromFileTTF(hylia, 150, NULL, title_ranges)) g_font_title = f;
+    {  // big (about Dusklight's title size, user 2026-12-06), so only the title's letters go in the atlas
+        static ImVector<ImWchar> letters;
+        if (letters.empty()) {
+            ImFontGlyphRangesBuilder b;
+            b.AddText("ReAwakening");
+            b.BuildRanges(&letters);
+        }
+        if (ImFont *f = io.Fonts->AddFontFromFileTTF(hylia, 255, NULL, letters.Data)) g_font_title = f;
+    }
 }
 
 // --game-files <folder> (runtime/main.c, LARECOMP_GAME_FILES): the data folder's game files (root) are the same version
@@ -2473,6 +2521,8 @@ extern "C" void launcher_run(const char *root) {
     g_root = root;
     g_start_screen = 1;
     menu_sfx_set_game_dir(root);
+    discord_poke();  // (Discord Rich Presence: starts in the background, never waits)
+    discord_set_scene(DISCORD_START_SCREEN);
 #if LARECOMP_IOSEXPORT
     ios_export_wire();
 #endif
@@ -2566,7 +2616,8 @@ extern "C" void launcher_run(const char *root) {
     Page page = status.empty() ? MAIN : SETUP;
     bool play = false;
     // LARECOMP_LAUNCHER_SHOT=<frame>[:<page>] (test): save build/launcher.png at that frame and exit; page:
-    // settings[:<tab>] / rando / askdelete / setup / extracting / preparing / skipask / recompiling / tip / aspect / notice
+    // settings[:<tab>] / rando / askdelete / setup / extracting / preparing / skipask / recompiling / tip / aspect / notice /
+    // skipmenu (Skip ReAwakening Menu's bar, with skip_menu = 1)
     long shot_at = getenv("LARECOMP_LAUNCHER_SHOT") ? atol(getenv("LARECOMP_LAUNCHER_SHOT")) : 0, frame = 0;
     if (shot_at) {
 #ifdef __APPLE__
@@ -2578,16 +2629,17 @@ extern "C" void launcher_run(const char *root) {
         if (pg && !strcmp(pg + 1, "rando")) page = RANDO, menu_tabs_focus(false);
         if (pg && !strcmp(pg + 1, "ios")) page = IOS;
         if (pg && !strcmp(pg + 1, "preparing")) page = SETUP, prep_progress(666, 1585), set_job(LN("Preparing shaders"));
+        if (pg && !strcmp(pg + 1, "skipmenu")) prep_progress(666, 1585);  // (Skip ReAwakening Menu's bar: skip_menu = 1)
         if (pg && !strcmp(pg + 1, "skipask")) page = SETUP, prep_progress(666, 1585), set_job(LN("Preparing shaders")), g_prep_skip_ask = true;
         if (pg && !strncmp(pg + 1, "fail", 4)) page = SETUP, set_failure(atoi(pg + 5));  // (the failure messages)
         if (pg && !strncmp(pg + 1, "settings", 8) && pg[9] == ':') g_tab_request_ext = atoi(pg + 10);  // settings:<tab>
         if (pg && !strcmp(pg + 1, "delete")) page = SETUP, g_confirm_delete = true;
-        if (pg && !strcmp(pg + 1, "tip")) g_settings.menu_tip_seen = false, g_tip_test = true;
         if (pg && !strcmp(pg + 1, "recompiling")) page = SETUP, g_build_frac = 0.42f, set_job(LN("Recompiling the game"));
         if (pg && !strcmp(pg + 1, "notice"))  // (the iPhone's iCloud notice, anywhere)
             g_notice = std::string(L("Some of ReAwakening's files aren't on this iPhone. They download as the game reads "
                                      "them, so it may be very slow or close.")) + "\n\n" + L(KEEP_DOWNLOADED);
-        if (pg && !strcmp(pg + 1, "aspect")) g_settings.aspect_asked = g_settings.menu_tip_seen = false, g_tip_test = true;
+        if (pg && !strcmp(pg + 1, "aspect")) g_settings.aspect_asked = false, g_aspect_test = true;
+        if (pg && !strcmp(pg + 1, "popups")) g_settings.popups_asked = false, g_aspect_test = true;
     }
 
     static int runs;  // (test: =once - only the first time, so a "Title screen" reboot lands on the start screen)
@@ -2694,8 +2746,25 @@ extern "C" void launcher_run(const char *root) {
     // the shader preparation of every later start: in the background (first setups and updates do theirs above)
     // (test :preparing / :skipask: no background preparation - finishing, it took the test's bar away)
     const char *shot_pg = getenv("LARECOMP_LAUNCHER_SHOT");
-    bool prep_shot = shot_pg && (strstr(shot_pg, ":preparing") || strstr(shot_pg, ":skipask") ||
+    bool prep_shot = shot_pg && (strstr(shot_pg, ":preparing") || strstr(shot_pg, ":skipask") || strstr(shot_pg, ":skipmenu") ||
                                  strstr(shot_pg, ":recompiling"));
+    {   // Skip ReAwakening Menu: the first start screen of this launch only, and only with nothing to do or ask here
+        static bool skip_once;
+        bool first = !skip_once;  // (later ones: Return to Launcher, the whole start screen)
+        bool can = g_menu_skip_ok && first && g_settings.skip_menu && status.empty() && !g_busy && page == MAIN &&
+                   g_settings.aspect_asked && g_old_app_state == 0 && g_notice.empty() && !crashreport_should_ask();
+        skip_once = true;
+        if (g_menu_skip_ok && g_settings.skip_menu && !can && first)
+            fprintf(stderr, "[launcher] Skip ReAwakening Menu: the start screen this time (%s)\n",
+                    !status.empty() || g_busy ? "game files not ready" : g_old_app_state || !g_notice.empty() ? "a notice"
+                    : !g_settings.aspect_asked ? "the aspect ratio question" : "the crash reports question");
+        g_prep_only = can;
+        if (can) {
+            fprintf(stderr, "[launcher] Skip ReAwakening Menu: preparing shaders, then the game\n");
+            if (prep_shot) g_bg_prep = true, g_prep_wait = true;  // (test: the bar stays up for the shot)
+            else play = true;  // (PLAY at once: the preparation's bar until it's done, then the game)
+        }
+    }
     if (status.empty() && !g_busy && !getenv("LARECOMP_LAUNCHER_PREPARE") && !prep_shot) start_background_prep();
     // (test) LARECOMP_LAUNCHER_PLAY_AT=<s>: PLAY that many seconds in; LARECOMP_LAUNCHER_SKIP_AT=<s>: Skip then
     const char *play_at_env = getenv("LARECOMP_LAUNCHER_PLAY_AT"), *skip_at_env = getenv("LARECOMP_LAUNCHER_SKIP_AT");
@@ -2703,10 +2772,12 @@ extern "C" void launcher_run(const char *root) {
     bool bg_logged = false;
     update_reached_start_screen();  // (a new version after an update got this far: it's kept. runtime/update.h)
     {   // macOS: Sparkle, with its one check of this launch (not again after a "Title screen" reboot)
+        // (not while the start screen is skipped: its window would come up over the game. Return to Launcher starts it)
         static bool sparkle_once;
-        if (!sparkle_once && (update_channel_on() || getenv("LARECOMP_SPARKLE_FEED")) && !getenv("LARECOMP_NO_UPDATE_CHECK"))
+        if (!sparkle_once && !g_prep_only && (update_channel_on() || getenv("LARECOMP_SPARKLE_FEED")) &&
+            !getenv("LARECOMP_NO_UPDATE_CHECK"))
             sparkle_start(true);
-        sparkle_once = true;
+        if (!g_prep_only) sparkle_once = true;
     }
     // (test) LARECOMP_UPDATE_OPEN=1: the update dialog opens as soon as the check found one; =update: and Update is
     // pressed
@@ -2741,7 +2812,10 @@ extern "C" void launcher_run(const char *root) {
             g_prep_wait = false, play = true;
             fprintf(stderr, "[launcher] shader preparation %s: playing\n", g_prep_skip ? "skipped" : "done");
         }
-        if (play) break;
+        if (play) {
+            menu_hint_arm();  // (how to open the menu: over the game once it's up)
+            break;
+        }
         menu_apply_window_requests(win);  // (the Video tab's Fullscreen)
         // no seed on the start screen: PLAY is the vanilla game (Settings > Gameplay greys out only what a seed forces)
         g_settings.rando_seed[0] = 0;
@@ -2807,8 +2881,25 @@ extern "C" void launcher_run(const char *root) {
             }
 #endif
             if (!launcher_pad_event(e)) ImGui_ImplSDL3_ProcessEvent(&e);
-            if (e.type == SDL_EVENT_QUIT) exit(0);
+            if (e.type == SDL_EVENT_QUIT) {
+                if (g_df != DF_MOVING) exit(0);
+                if (g_quit_after_move && SDL_GetTicks() - g_quit_after_move_at > 500) {
+                    fprintf(stderr, "[launcher] second quit during the data folder move: quitting now, the next start "
+                                    "finishes or undoes it\n");
+                    fflush(stderr);
+                    exit(0);
+                }
+                if (!g_quit_after_move) {
+                    g_quit_after_move_at = SDL_GetTicks();
+                    bool undo = g_df_step < 2 && g_df_result == 0;
+                    fprintf(stderr, "[launcher] quit during the data folder move: %s first\n",
+                            undo ? "cancelling it" : "finishing it");
+                    if (undo && !g_df_cancelling) g_df_cancelling = true, rt_data_move_cancel();
+                }
+                g_quit_after_move = true;
+            }
         }
+        quit_if_move_ended();
         if (ui_in_background()) { SDL_Delay(50); continue; }  // (iOS: a Metal drawable there is an error)
         // extraction finished: re-check, load the background
         pthread_mutex_lock(&g_lock);
@@ -2928,7 +3019,8 @@ extern "C" void launcher_run(const char *root) {
             ImDrawList *bg = ImGui::GetBackgroundDrawList();
             // an update by itself: only its bar, on the start screen's background (gray without it; a failure or
             // Cancel then shows the System page)
-            const bool update_only = g_auto_update && busy;
+            // (Skip ReAwakening Menu: the same, the shader preparation's bar on it)
+            const bool update_only = (g_auto_update && busy) || g_prep_only;
             if (g_bg && (status.empty() || update_only)) {  // cover the window, keep the aspect
                 float ia = (float)g_bg_w / g_bg_h, wa = ds.x / ds.y;
                 ImVec2 uv0(0, 0), uv1(1, 1);
@@ -2954,6 +3046,8 @@ extern "C" void launcher_run(const char *root) {
                 bg->AddRectFilledMultiColor(ImVec2(x0r, y2), ImVec2(ds.x, y3), c0, c1, c0, c0);  // (feathered bottom)
             }
 
+            static bool typed_before;  // (typing: below)
+            if (!g_prep_only) {  // (Skip ReAwakening Menu: none of the menu, only the bar below)
             ImGui::SetNextWindowPos(ImVec2(0, 0));
             ImGui::SetNextWindowSize(ds);
             ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
@@ -2970,16 +3064,16 @@ extern "C" void launcher_run(const char *root) {
             ImGui::PushFont(g_font_title);
             if (page == MAIN) {  // gold to orange, shadowed (not behind the Settings / System windows)
                 const char *t = "ReAwakening";
-                ImVec2 p = ImGui::GetCursorScreenPos();
-                text_fx(ImGui::GetWindowDrawList(), ImGui::GetFont(), ImGui::GetFontSize(), p, IM_COL32(255, 232, 120, 255),
+                ImVec2 p = ImGui::GetCursorScreenPos(), sz = ImGui::CalcTextSize(t);
+                float fit = (ds.x - p.x - fmaxf(30 * s, safe_r)) / sz.x, k = fit < 1 ? fit : 1;  // (narrow screens)
+                text_fx(ImGui::GetWindowDrawList(), ImGui::GetFont(), ImGui::GetFontSize() * k, p, IM_COL32(255, 232, 120, 255),
                         IM_COL32(255, 138, 48, 255), t, 3 * s);
-                ImGui::Dummy(ImGui::CalcTextSize(t));
+                ImGui::Dummy(ImVec2(sz.x * k, sz.y * k));
             }
             ImGui::PopFont();
             ImGui::SetCursorPos(ImVec2(x0, 285 * s));
             // typing in a text field / the on-screen keyboard (osk.h): B / Esc are for it, not "back" (from the frame
             // before too, so the Esc that ends the typing doesn't also leave the page)
-            static bool typed_before;
             bool typing = typed_before || ui_text_busy();
 
             if (page == MAIN) {
@@ -3092,20 +3186,15 @@ extern "C" void launcher_run(const char *root) {
                 }
                 if (rando_pressed) start_seed = seeds[choice - 1], pressed = true;
 
-                // first start ever: the aspect ratio question, then how to reach our menu, then the game
+                // first start ever: the aspect ratio question, then the game
                 if (g_play_pending && status.empty()) pressed = true, g_play_pending = false;
                 if (pressed) {
-                    if (!g_settings.aspect_asked) ImGui::OpenPopup("##aspect");
-                    else if (!g_settings.menu_tip_seen) ImGui::OpenPopup("##menutip");
+                    if (!g_settings.aspect_asked || !g_settings.popups_asked) ImGui::OpenPopup("##aspect");
                     else play = true;
                 }
-                if (g_tip_test) ImGui::OpenPopup(g_settings.aspect_asked ? "##menutip" : "##aspect"), g_tip_test = false;
+                if (g_aspect_test) ImGui::OpenPopup("##aspect"), g_aspect_test = false;
                 menu_style_begin(ImGui::GetIO().DisplaySize.y / 1080.0f), plastic_widgets(true);
-                if (aspect_prompt(s)) {
-                    if (g_settings.menu_tip_seen) play = true;
-                    else ImGui::OpenPopup("##menutip");
-                }
-                if (menu_tip(s)) play = true;
+                if (aspect_prompt(s)) play = true;
                 plastic_widgets(false), menu_style_end();
                 ImGui::SetCursorPosX(x0);
                 if (g_refocus == SETTINGS) ImGui::SetKeyboardFocusHere(), g_refocus = MAIN;  // (back from Settings: it
@@ -3187,7 +3276,8 @@ extern "C" void launcher_run(const char *root) {
                 } else menu_tabs_draw(sc, g_font_small, g_font_menu, false, prelaunch_tab);
                 int cap_dev;
                 bind_capture_active(&cap_dev, NULL, NULL);
-                if (!popup && !typing && cap_dev < 0 && !controls_ui_took_back() && !rando_tab_took_back() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+                if (!popup && !typing && cap_dev < 0 && !controls_ui_took_back() && !rando_tab_took_back() &&
+                    !interface_took_back() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                     (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
                     back = true;
                 ImGui::PopFont();
@@ -3533,17 +3623,32 @@ extern "C" void launcher_run(const char *root) {
                 if (g_df == DF_NONE) saves_popups(s);  // (runtime/ui/saves_ui.mm)
                 notice_popup(s);
                 update_dialog(s);
+                // the one-time crash reports question (builds with them: runtime/crashreport.h), on whichever page
+                // comes first - before the game files setup too, so a crash there can be reported (user 2026-12-06)
+                if (!play) crash_consent_popup(s, g_font_menu);
                 plastic_widgets(false), menu_style_end();
             }
             ImGui::End();
             ImGui::PopStyleColor();
-            if (waiting) draw_busy_overlay(ds, "", false, true);
+            }  // (!g_prep_only)
+            // (Skip ReAwakening Menu: the bar only once the preparation takes a moment - a quick one shows only the
+            // background, then the game)
+            // (its panel and bar are plastic pieces: on for this frame - the menu block that turns them on is skipped)
+            if (g_prep_only ? g_prep_wait && (prep_shot || now - loop_t0 >= 400) : g_prep_wait)
+                draw_busy_overlay(ds, "", false, true), pieces = true;
             bool osk_up = osk_is_open();  // (a text field activated with the controller: as the menu's keyboard)
             {   // (phones: the in-game menu's size for it - 1 at 1080 lines, the enlargement as panel_layout's)
                 float osc = PLAT_TOUCH ? ds.y / 1080.0f * (plat_touch_tablet() ? 1.0f : 1.35f) : s * 0.7f;
                 if (osk_up) menu_style_begin(osc), plastic_widgets(true), pieces = true;
                 osk_draw(g_font_menu, osc);
                 if (osk_up) plastic_widgets(false), menu_style_end();
+            }
+            // a controller that came or went: its pop-up over the start screen too (user 2026-12-06); not over its windows
+            // (Settings, the Randomizer...): they wait, as under the in-game menu
+            notice_poll();
+            if (notice_wanted(frame_page != MAIN)) {
+                notice_draw(ds, ds.y / 1080.0f * (PLAT_TOUCH && !plat_touch_tablet() ? 1.35f : 1.0f), g_font_menu);
+                pieces = true;
             }
             typed_before = ui_text_busy();
             menu_sfx_frame(frame_page != MAIN);
@@ -3610,4 +3715,6 @@ extern "C" void launcher_run(const char *root) {
     ImGui::SetCurrentContext(prev_ctx);
     g_bg = 0;
     g_start_screen = 0;
+    if (g_prep_only) g_menu_skipped = true, update_notice_maybe();  // (the check finished already: said now)
+    g_prep_only = false;
 }

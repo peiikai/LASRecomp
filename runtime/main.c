@@ -1,5 +1,6 @@
 // LAS Recomp entry: load modules, set up the kernel, run nn::init::Start on the main thread.
 #include <SDL3/SDL.h>
+#include "crashreport.h"
 #include "platform.h"
 #if defined(__ANDROID__) || PLAT_IOS
 #include <SDL3/SDL_main.h>  // (main() becomes SDL_main: SDL's activity runs it on Android, its UIApplication delegate on iOS)
@@ -19,6 +20,7 @@
 #include "hle.h"
 #include "kernel.h"
 #include "rando.h"
+#include "discord.h"
 #include "update.h"
 
 const char *g_romfs_dir;
@@ -181,9 +183,7 @@ static void reboot_idle(void) {  // (main thread, while guest threads stop) keep
 static void teardown(void) {
     uint64_t t0 = plat_now_ns();
     kernel_stop_threads(reboot_idle);
-#ifdef __ANDROID__
     { extern void audio_stop_all(void); audio_stop_all(); }  // (before backend_reset unmaps a placed heap: audio.c)
-#endif
     backend_clear_window();
     backend_reset();
     const ResetFn *start = __start_resets, *stop = __stop_resets;
@@ -224,6 +224,8 @@ static void boot(const char *root) {
     loader_load(exefs);
     rando_boot();  // the chosen seed's data patches go into the freshly loaded module
     { extern void settings_load(void); settings_load(); }
+    discord_poke();  // (Discord Rich Presence: --play skips the start screen)
+    discord_set_scene(rando_seed_dir() ? DISCORD_RANDO : DISCORD_VANILLA);
     kernel_init();
     dispatch_init();
 
@@ -435,7 +437,7 @@ static int cli_options(int argc, char **argv, bool *list, bool *prepare) {
         else if (!strcmp(a, "--version")) {
             extern const char *larecomp_version(void);  // runtime/ui/launcher.mm
             char v[96];
-            snprintf(v, sizeof v, "LAS Recomp %s\n", larecomp_version());
+            snprintf(v, sizeof v, "ReAwakening %s\n", larecomp_version());
             rt_cli_print(v);
             return 0;
         }
@@ -457,7 +459,16 @@ static int cli_options(int argc, char **argv, bool *list, bool *prepare) {
     return -1;
 }
 
+#ifdef main  // (SDL_main.h renamed it - Android, iOS: SDL calls it with argc / argv only)
 int main(int argc, char **argv) {
+    crashreport_move_env(argc, argv, NULL, NULL);
+#elif defined(__APPLE__)
+int main(int argc, char **argv, char **envp, char **apple) {
+    crashreport_move_env(argc, argv, envp, apple);  // (the kernel's environment strings: runtime/crashreport.h)
+#else
+int main(int argc, char **argv, char **envp) {
+    crashreport_move_env(argc, argv, envp, NULL);  // (the kernel's environment strings: runtime/crashreport.h)
+#endif
     bool list_settings = false, prepare = false;
     int code = cli_options(argc, argv, &list_settings, &prepare);
     if (code >= 0) return code;
@@ -555,12 +566,36 @@ int main(int argc, char **argv) {
 #else
     if (build_ios) { fprintf(stderr, "the iOS export isn't in this build of LAS Recomp\n"); return 1; }
 #endif
+    // opt-in crash reports (runtime/crashreport.h): before the game's crash handlers (boot), which run first and hand
+    // the crash on to it. The player's answer is in the settings.
+    settings_load();
+    crashreport_init();
+    if (crashreport_available()) {  // (ours from here on too, not only once the game boots: start screen crashes get
+        plat_crash_handler_install();  //  the log's crash text and the report's log copy)
+    }
     // --play (no start screen): its shader preparation all the same, before the boot. Still running after a moment (the
     // first start, cold shader caches): the start screen with its bar, then the game. (Test runs: as before.)
     if (skip_launcher && !no_launcher && !getenv("LARECOMP_INPUT") && !build_ios) {
         extern bool launcher_play_prepare(const char *root);
         extern void launcher_autoplay(void);
         if (!launcher_play_prepare(root)) skip_launcher = false, launcher_autoplay();
+    }
+    {   // how to open the menu: a notice over the game after PLAY (runtime/ui/menu.mm; the start screen's PLAY arms it
+        // too). --play and --game-files skip that PLAY; test runs don't show it unless LARECOMP_MENU_HINT=1.
+        extern void menu_hint_arm(void);
+        bool cli_play = (pe && *pe && strcmp(pe, "0")) || (gf && *gf);
+        if ((skip_launcher && cli_play && !no_launcher && !getenv("LARECOMP_INPUT")) || getenv("LARECOMP_MENU_HINT"))
+            menu_hint_arm();
+    }
+    // Interface > Skip ReAwakening Menu: a plain launch only (not for launchers, --play / --game-files, tests): the
+    // first start screen then shows only its shader preparation, and plays (runtime/ui/launcher.mm)
+    {
+        const char *rl = getenv("RECOMPLAUNCHER");
+        if (!skip_launcher && !no_launcher && !(rl && *rl && strcmp(rl, "0")) && !(gf && *gf) &&
+            !getenv("LARECOMP_FORCE_LAUNCHER") && !getenv("LARECOMP_INPUT")) {
+            extern void launcher_allow_menu_skip(void);
+            launcher_allow_menu_skip();
+        }
     }
     for (bool title = !skip_launcher;;) {
         if (title && no_launcher) {

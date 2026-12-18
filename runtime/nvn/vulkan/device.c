@@ -643,6 +643,8 @@ static void create_device(void) {
     if (g_vk.custom_border) ext[n_ext++] = VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
     g_vk.divisor = has_ext(ep, ne, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
     if (g_vk.divisor) ext[n_ext++] = VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME;
+    g_vk.stencil_export = has_ext(ep, ne, VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);  // (sharp UI's depth copy, exec.c)
+    if (g_vk.stencil_export) ext[n_ext++] = VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME;
     g_vk.host_import = has_ext(ep, ne, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);  // guest heap as a GPU buffer (exec.c)
     if (getenv("LARECOMP_VK_NO_HOST_IMPORT")) g_vk.host_import = false;  // (tests the copies, exec.c gmir_, on any GPU)
 #ifdef __ANDROID__
@@ -1786,6 +1788,8 @@ static int ip_mids(TexBackend *b, uint64_t frame) {  // (the in-betweens shown)
 // The GPU side of a present (the render thread when it's on, rqueue.c): the present pass, the overlay, shots.
 // frame: the number of this present (the game thread's frame when it was queued).
 void backend_present_now(NvnTexture *t, uint64_t frame) {
+    extern void vk_sharp_ui_flush(void);
+    vk_sharp_ui_flush();  // (sharp UI, exec.c: a composite with nothing drawn over it gets its cut first)
     if (pp_on < 0) pp_on = getenv("LARECOMP_VK_PROF") != NULL;
     if (pp_on) pp_t = SDL_GetTicksNS();
     TexBackend *b = vk_tex(t, true);
@@ -1870,6 +1874,17 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         extern void renderer_set_alloc_scale(float ax, float ay);
         renderer_set_alloc_scale((float)os.ax, (float)os.ay);
         renderer_set_scale((float)sx, (float)sy);
+        {   // sharp UI (textures.c tex_out, metal.m renderer_set_out_scale): presented images at the whole image's size in
+            // the window when that is larger than the render targets (Dynamic: their top) - the size FSR upscales to
+            static int sharp_ui = -1;
+            if (sharp_ui < 0) sharp_ui = !getenv("LARECOMP_SHARP_UI") || atoi(getenv("LARECOMP_SHARP_UI"));
+            double ox = t->width ? vw / crop[2] / t->width : 0, oy = t->height ? vh / crop[3] / t->height : 0;
+            // (Dynamic, its top at the window's size: enlarged whenever it steps down)
+            bool dyn = g_settings.dyn_res && ox > os.ax * 0.99 && oy > os.ay * 0.99;
+            bool enlarged = sharp_ui && (ox > os.ax * 1.01 || oy > os.ay * 1.01 || dyn);
+            extern void renderer_set_out_scale(float ox, float oy);
+            renderer_set_out_scale(enlarged ? (float)ox : 0, enlarged ? (float)oy : 0);
+        }
         pp_mark(PP_SCALE);
         VkCommandBuffer cb = vk_cmd();
         float pv[8] = {renderer_origin_lower_left() ? 1.0f : 0.0f, 0, 0, 0, crop[0], crop[1], crop[2], crop[3]};
@@ -2069,20 +2084,33 @@ static void exit_after_shot(void) {
 // the instance (the Steam overlay on the Steam Deck, #40) tears its swapchain state down there, and a present from
 // the render thread after that crashed in vkQueuePresentKHR. The swapchain, surface and window are never destroyed
 // explicitly: the process ends with them.
+// Each step's time is logged once it took more than a moment (a slow close shows where it waited)
+static void quit_step(const char *what, uint64_t *t) {
+    uint64_t now = plat_now_ns();
+    if (now - *t > 500000000ull) LOG("[vk] quit: %s took %llu ms\n", what, (unsigned long long)((now - *t) / 1000000));
+    *t = now;
+}
 void backend_quit(void) {
     static atomic_flag once = ATOMIC_FLAG_INIT;
     if (atomic_flag_test_and_set(&once)) return;
     static int trace = -1;
     if (trace < 0) trace = getenv("LARECOMP_VK_TRACE") != NULL;
+    uint64_t t = plat_now_ns(), t0 = t;
+    LOG("[vk] quit\n");  // (with "done" below: a close that stalls shows whether it was here)
     if (trace) LOG("[vk] quit: stopping the render thread\n");
     rq_stop();
+    quit_step("stopping the render thread", &t);
     if (trace) LOG("[vk] quit: stopping the recorder\n");
     rec_quit();  // (what it still had is dropped, not run: no submission or present after this; the queue idle for the wait)
-    if (!g_vk.dev) return;
+    quit_step("stopping the recorder", &t);
+    if (!g_vk.dev) { LOG("[vk] quit: done\n"); return; }
     if (trace) LOG("[vk] quit: waiting for the GPU\n");
     vkDeviceWaitIdle(g_vk.dev);
+    quit_step("waiting for the GPU", &t);
     if (trace) LOG("[vk] quit: saving the pipeline cache\n");
     vk_pipeline_cache_save();
+    quit_step("saving the pipeline cache", &t);
+    LOG("[vk] quit: done in %llu ms\n", (unsigned long long)((t - t0) / 1000000));
 }
 
 // exit() from any thread: backend_quit (when the window close didn't already), then end the process without the DLL

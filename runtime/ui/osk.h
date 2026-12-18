@@ -35,6 +35,9 @@ bool ui_text_busy(void);
 // on-screen keyboard or the system prompt)
 bool ui_text_typed_into(void);
 
+// The keyboard window's width: the keys and their padding (touch: as wide as fits, the keys grow to fill it)
+float osk_window_width(float scale, bool touch);
+
 // The typed text (big font) and the key grid, drawn into the current window: d-pad / stick move, A types, B deletes,
 // Start / + OK; typed keys work too (Enter OK, Esc cancel). text: ASCII, at most max_chars. Returns 1 OK, -1 cancel,
 // 0 still typing.

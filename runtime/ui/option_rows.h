@@ -14,6 +14,7 @@
 // split: the page ends with opt_split (a right pane of its own): phones then keep the two panes instead of cards
 void opt_begin(const char *id, float scale, bool split = false);
 void opt_section(const char *title);
+extern unsigned g_opt_changes;  // (values stepped / buttons pressed so far: option_rows.mm)
 bool opt_toggle(const char *label, bool *v, bool def, const char *desc);
 // left / right stop at the ends; A / a click on the row steps on, past the last value back to the first (wrap: false,
 // it stops there too)
@@ -32,7 +33,9 @@ bool opt_int(const char *label, int *v, int lo, int hi, int step, int def, const
 // with Custom, a row under it shows the colour and opens a colour picker. True when the colour changed.
 struct CosColour;
 // slot: the row (COL_SLOT_*): which palette entries it offers (col_offered: grass and walls have no Black).
-bool opt_colour(const char *label, CosColour *c, int slot, const char *desc);
+// follow (if given): a first entry "Follow cycle" (the Season row's Cycle colours it), *follow while it's chosen;
+// any other entry turns it off.
+bool opt_colour(const char *label, CosColour *c, int slot, const char *desc, bool *follow = NULL);
 // an action: true when activated
 bool opt_button(const char *label, const char *desc);
 // one of a set of choices (a ring on the right, filled when selected); true when chosen

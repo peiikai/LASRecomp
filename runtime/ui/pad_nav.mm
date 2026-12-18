@@ -6,6 +6,8 @@
 #include <math.h>
 #include "input_bind.h"
 #include "../settings.h"
+#include "plastic.h"
+#include <float.h>
 
 static std::atomic<SDL_JoystickID> g_last_pad{0};
 
@@ -88,3 +90,68 @@ const char *ui_pad_action_label(int act) {
 const char *ui_pad_confirm_label(void) { return ui_pad_action_label(BIND_UI_CONFIRM); }
 const char *ui_pad_back_label(void) { return ui_pad_action_label(BIND_UI_BACK); }
 const char *ui_pad_start_label(void) { return ui_pad_action_label(BIND_UI_OK); }
+
+bool ui_pad_face_symbol(ImDrawList *dl, ImFont *font, ImVec2 c, float r, int host, int fam, ImU32 fg) {
+    if (host < 0 || host > 3) return false;  // (south, east, west, north)
+    if (fam == 2) {  // PlayStation: cross / circle / square / triangle
+        float k = r * 0.45f, t = r * 0.16f;
+        if (host == 0) {
+            dl->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), fg, t);
+            dl->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), fg, t);
+        } else if (host == 1) {
+            dl->AddCircle(c, k, fg, 20, t);
+        } else if (host == 2) {
+            dl->AddRect(ImVec2(c.x - k * 0.85f, c.y - k * 0.85f), ImVec2(c.x + k * 0.85f, c.y + k * 0.85f), fg, 0, 0, t);
+        } else {
+            dl->AddTriangle(ImVec2(c.x, c.y - k), ImVec2(c.x + k, c.y + k * 0.7f), ImVec2(c.x - k, c.y + k * 0.7f), fg, t);
+        }
+        return true;
+    }
+    static const char *const nin[4] = {"B", "A", "Y", "X"}, *const xb[4] = {"A", "B", "X", "Y"};
+    const char *l = fam == 1 ? xb[host] : nin[host];
+    float fs = r * 1.45f;
+    ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, l);
+    dl->AddText(font, fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), fg, l);
+    return true;
+}
+
+float ui_pad_glyph(ImDrawList *dl, ImFont *font, ImVec2 p, float h, int host, int fam, ImU32 bg, ImU32 fg) {
+    float r = h * 0.5f;
+    if (host >= 0 && host <= 3) {
+        if (dl) {
+            ImVec2 c(p.x + r, p.y + r);
+            dl->AddCircleFilled(c, r, bg, 24);
+            ui_pad_face_symbol(dl, font, c, r, host, fam, fg);
+        }
+        return h;
+    }
+    const char *l = fam == 0 && host == SDL_GAMEPAD_BUTTON_START ? "+" : fam == 0 && host == SDL_GAMEPAD_BUTTON_BACK ? "-"
+                                                                                                                  : L(bind_pad_label(host, fam));
+    bool sign = l[0] && !l[1];  // (+ / -: a bigger sign in a disc-wide pill)
+    float fs = sign ? h * 1.0f : h * 0.68f;
+    ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, l);
+    float w = fmaxf(h * 1.3f, ts.x + h * 0.7f);
+    if (dl) {
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg, r);
+        dl->AddText(font, fs, ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), fg, l);
+    }
+    return w;
+}
+
+float ui_pad_hint(int act, const char *word, bool draw) {
+    ImFont *font = ImGui::GetFont();
+    float h = ImGui::GetFontSize(), gap = h * 0.35f;
+    int host = bind_ui_host(act), fam = ui_pad_family();
+    float gw = ui_pad_glyph(nullptr, font, ImVec2(0, 0), h, host, fam, 0, 0);
+    float ww = ImGui::CalcTextSize(word).x, w = gw + gap + ww;
+    if (!draw) return w;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    const PlasticTheme &t = plastic_theme();
+    ImVec4 ink = t.panel;
+    ink.w = 1;
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ui_pad_glyph(dl, font, p, h, host, fam, t.text_dim, ImGui::ColorConvertFloat4ToU32(ink));
+    dl->AddText(ImVec2(p.x + gw + gap, p.y), ImGui::GetColorU32(ImGuiCol_TextDisabled), word);
+    ImGui::Dummy(ImVec2(w, h));
+    return w;
+}

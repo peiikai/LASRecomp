@@ -21,6 +21,7 @@
 #include "osk.h"
 #include "pad_nav.h"
 #include "plastic.h"
+#include "notice.h"
 #include "mobile/touch_ui.h"
 #ifdef __APPLE__
 #include "imgui_impl_metal.h"
@@ -41,10 +42,16 @@ extern "C" {
 #include "../settings.h"
 #include "../nvn/output_scale.h"
 #include "../nvn/hud_stats.h"
+extern "C" {
+#include "../nvn/season.h"
+#include "../nvn/weather.h"
+}
+#include "../game_addresses.h"
 #include "../menu_sfx.h"
 #include "menu.h"
 void input_reset(void);
 void save_editor_draw(float scale);  // save_editor.mm
+extern "C" void ach_save_tampered(void);  // (runtime/hle/nohit.c: a seed's Randomizer achievements, or Untouchable)
 extern "C" int game_in_play(void);  // hle/warp.c
 void save_editor_on_open(void);
 void rando_tab_draw(float scale);
@@ -63,6 +70,7 @@ bool save_editor_took_back(void);  // save_editor.mm (the same)
 bool warp_tab_took_back(void);  // warp_tab.mm (the same)
 #include "../input_bind.h"
 #include "../livesplit.h"
+#include "../crashreport.h"
 #include "../paths.h"
 #include "../platform.h"
 #if PLAT_TOUCH
@@ -118,7 +126,7 @@ static void set_open(bool open);
 // launcher.mm's.
 // (Cosmetics and Cheats left the Settings tabs for entries of their own: Cosmetics by Settings, Cheats by the Save
 // Editor - user 2026-11-11)
-enum { BAR_SETTINGS, BAR_COSMETICS, BAR_RANDO, BAR_WARP, BAR_EDITOR, BAR_CHEATS, BAR_RESET, BAR_QUIT, BAR_CLOSE, BAR_N };
+enum { BAR_SETTINGS, BAR_COSMETICS, BAR_RANDO, BAR_WARP, BAR_EDITOR, BAR_ACHIEVEMENTS, BAR_CHEATS, BAR_RESET, BAR_QUIT, BAR_CLOSE, BAR_N };
 static std::atomic<int> g_page{-1};  // the entry whose page is open (-1: the bar alone)
 static int g_bar_cur;  // the bar's cursor (render thread)
 static void page_open(int page);
@@ -129,13 +137,13 @@ static int g_shown_tab = -1000;  // the page drawn last (its id)
 extern "C" void menu_test_open(void) {
     set_open(true);
     // (test) LARECOMP_MENU_BAR=<entry>: the bar alone, its cursor on that entry. Otherwise a page, as before the bar:
-    // LARECOMP_MENU_TAB=4 Warp, 2 Save Editor, 3 Randomizer, 5 Cheats, 7 Cosmetics, 9 Quit, 10 Reset, any other a
+    // LARECOMP_MENU_TAB=4 Warp, 2 Save Editor, 3 Randomizer, 5 Cheats, 7 Cosmetics, 9 Quit, 10 Reset, 12 Achievements, any other a
     // Settings tab
     if (getenv("LARECOMP_MENU_NOTICE")) menu_save_failed(getenv("LARECOMP_SAVE_DIR"));  // (test: the failed-save notice)
     if (getenv("LARECOMP_MENU_BAR")) { g_bar_cur = atoi(getenv("LARECOMP_MENU_BAR")) % BAR_N; return; }
     int t = getenv("LARECOMP_MENU_TAB") ? atoi(getenv("LARECOMP_MENU_TAB")) : -1;
     int page = t == 4 ? BAR_WARP : t == 2 ? BAR_EDITOR : t == 3 ? BAR_RANDO : t == 5 ? BAR_CHEATS : t == 7 ? BAR_COSMETICS
-             : t == 9 ? BAR_QUIT : t == 10 ? BAR_RESET : BAR_SETTINGS;
+             : t == 9 ? BAR_QUIT : t == 10 ? BAR_RESET : t == 12 ? BAR_ACHIEVEMENTS : BAR_SETTINGS;
     page_open(page);
     if (t >= 0 && page == BAR_SETTINGS) { extern int g_tab_request_ext; g_tab_request_ext = t; }
     // (test) LARECOMP_PREVIEW=<row label>: that row's live preview opens straight away (its page: LARECOMP_MENU_TAB)
@@ -700,6 +708,17 @@ static void tab_display(void) {
     opt_preview("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
                "Unlocked fills the window and shows more of the island on wide screens, up to ultrawide. Original keeps "
                "the game's 16:9 view with bars.");
+    {   // (issue #817: ultrawide monitors; phones and tablets had it at the edges always, now their default. Under
+        // Aspect ratio as its sub-row since it only acts with Unlocked; user 2026-12-11)
+        static const char *const pos[] = {LN("Centered"), LN("At edges")};
+        bool unl = g_settings.aspect == ASPECT_UNLOCKED;
+        opt_child_begin(unl);
+        if (!unl) opt_disable_next(), opt_needs_next("Aspect ratio", "Unlocked");
+        if (opt_choice("HUD", &g_settings.hud_pos, pos, 2, PLAT_TOUCH ? HUD_EDGES : HUD_CENTERED,
+                       "Where the hearts, items and rupees sit when the screen isn't 16:9."))
+            settings_save();
+        opt_child_end();
+    }
     bool fs = g_settings.fullscreen;
     if (!PLAT_TOUCH && opt_toggle("Fullscreen", &fs, false, "Fills the screen. You can also press F11, Alt+Enter or Cmd+Ctrl+F.")) {
         g_settings.fullscreen = fs;
@@ -777,6 +796,20 @@ static void tab_display(void) {
         if (dyn) opt_disable_next(), opt_needs_next("Dynamic resolution", "Off");
         if (opt_preview("Resolution", &ri, res, NRES, rdef, d, false))
             g_settings.res_mode = res_mode[ri], g_settings.res_auto = false;
+        // the frame rate at this resolution (user 2026-12-15, issue #1017; as ReTri): Auto is the frame pacer, 30 / 60
+        // fix the game's mode - neither the pacer nor the game's own switch changes it (pace.c pace_fixed). Linked
+        // under Resolution as FPS target is under Dynamic, and set aside with it while Dynamic is on.
+        opt_child_begin(!dyn);
+        static const char *fps[] = {LN("Auto"), LN("30"), LN("60")};
+        static const int fps_mode[] = {FPS_TARGET_AUTO, FPS_TARGET_30, FPS_TARGET_60};
+        int fi = 0;
+        for (int i = 0; i < 3; i++) if (fps_mode[i] == g_settings.fps) fi = i;
+        if (dyn) opt_disable_next(), opt_needs_next("Dynamic resolution", "Off");
+        if (opt_choice("FPS", &fi, fps, 3, 0,
+                       "The game's frame rate at this resolution. Auto switches to 30 when 60 doesn't fit. 60 is "
+                       "smoother, 30 is easier on slower machines."))
+            g_settings.fps = fps_mode[fi];
+        opt_child_end();
     }
     {
         char now[160] = "", d[640];  // (in the menus' language already: the row leaves it as it is)
@@ -905,17 +938,24 @@ static void tab_cosmetics(void) {
     CosColour *rows[] = {&g_settings.tunic, &g_settings.hearts, &g_settings.hair, &g_settings.skin, &g_settings.shield,
                          &g_settings.leaves, &g_settings.grass, &g_settings.sand, &g_settings.water,
                          &g_settings.fences, &g_settings.walls, &g_settings.houses};
-    if (opt_button("Randomize all", "Picks a random color for everything below."))
+    if (opt_button("Randomize all", "Picks a random color for everything below.")) {
         for (int i = 0; i < COL_SLOTS; i++)  // (a named colour the row offers: shown as what it is)
             rows[i]->pick = col_random_pick(i, (unsigned)rand());
+        for (bool &f : g_settings.season_follow) f = false;  // (the new leaves / grass / sand show, not Cycle's)
+    }
     if (opt_button("Default all", "Puts everything on this page back to the game's normal look.")) {
         for (CosColour *c : rows) c->pick = COL_DEFAULT;
         g_settings.enemy_colours = 0;
         g_settings.screen_filter = 0;
         g_settings.weather = 0;
+        g_settings.season_cycle = false;
+        for (bool &f : g_settings.season_follow) f = true;
     }
     if (cosmetics_seed_on() && opt_button("Seed's look", "Puts everything on this page back to this seed's look."))
+    {
         cosmetics_seed_apply();
+        for (bool &f : g_settings.season_follow) f = false;
+    }
     opt_section("Colors");
     opt_colour("Tunic color", &g_settings.tunic, COL_SLOT_TUNIC, "Link's tunic color.");
     opt_colour("Heart color", &g_settings.hearts, COL_SLOT_HEARTS, "The color of the hearts on the HUD.");
@@ -923,29 +963,66 @@ static void tab_cosmetics(void) {
     opt_colour("Body color", &g_settings.skin, COL_SLOT_SKIN, "Link's body color.");  // (larecomp.ini: skin)
     opt_colour("Shield color", &g_settings.shield, COL_SLOT_SHIELD, "The color of Link's shield.");
     opt_section("Overworld");
-    {   // Season: fills Leaves, Grass and Sand at once (palette: Orange 2, Gold 3, Pink 9, White 10; Water stays out: it
-        // has no season, and white water would read as ice; nor fences, walls or houses: wood and stone have none);
-        // "Mixed" when they match none
-        static const char *const names[] = {LN("Spring"), LN("Autumn"), LN("Winter"),
-                                             LN("Cherry blossom"), LN("Mixed")};
-        static const int preset[4][3] = {{COL_DEFAULT, COL_DEFAULT, COL_DEFAULT}, {2, 3, 3}, {10, 10, 10},
-                                         {9, COL_DEFAULT, COL_DEFAULT}};
-        int cur = 4;
-        for (int i = 0; i < 4; i++)
-            if (g_settings.leaves.pick == preset[i][0] && g_settings.grass.pick == preset[i][1] &&
-                g_settings.sand.pick == preset[i][2])
-                cur = i;
+    {   // Season: fills Leaves, Grass and Sand at once (g_season_preset, runtime/nvn/season.h; Water stays out: it has
+        // no season, and white water would read as ice; nor fences, walls or houses: wood and stone have none);
+        // Cycle goes round the seasons as you play (season_cycle.c, issue #831): the three rows show "Follow cycle"
+        // (their own colours wait under it); "Mixed" when they match no season
+        static const char *const names[] = {LN("Spring"), LN("Summer"), LN("Autumn"), LN("Winter"), LN("Cycle"),
+                                             LN("Mixed")};
+        int cur = 5;
+        if (g_settings.season_cycle) cur = 4;
+        else
+            for (int i = 0; i < N_SEASONS; i++)
+                if (g_settings.leaves.pick == g_season_preset[i][0] && g_settings.grass.pick == g_season_preset[i][1] &&
+                    g_settings.sand.pick == g_season_preset[i][2])
+                    cur = i;
         int v = cur;
-        // (Mixed is never chosen: it's there only while the colours match no season; Right stops at Cherry blossom)
-        if (opt_choice("Season", &v, names, cur == 4 ? 5 : 4, 0, "Sets the leaves, grass and sand colors below.") && v != cur) {
-            g_settings.leaves.pick = preset[v][0];
-            g_settings.grass.pick = preset[v][1];
-            g_settings.sand.pick = preset[v][2];
+        // (the seed's weather cycle runs the seasons: "Seed" - locked; Mixed is never chosen: it's there only while
+        // the colours match no season; Right stops at Cycle)
+        const char *shown[6];
+        for (int i = 0; i < 6; i++) shown[i] = names[i];
+        bool seed = weather_cycle_on();
+        if (seed) shown[0] = LN("Seed"), v = 0, opt_disable_next();
+        if (opt_choice("Season", &v, shown, cur == 5 ? 6 : 5, 1,
+                       seed ? "This seed changes the seasons as you play."
+                            : "Sets the leaves, grass and sand colors below. Cycle goes through the seasons as you play.") &&
+            !seed && v != cur) {
+            g_settings.season_cycle = v == 4;
+            if (v == 4) for (bool &f : g_settings.season_follow) f = true;  // (each row "Follow cycle" till changed)
+            if (v < N_SEASONS) {
+                g_settings.leaves.pick = g_season_preset[v][0];
+                g_settings.grass.pick = g_season_preset[v][1];
+                g_settings.sand.pick = g_season_preset[v][2];
+            }
         }
     }
-    opt_colour("Leaves color", &g_settings.leaves, COL_SLOT_LEAVES, "The overworld's tree leaves and bushes.");
-    opt_colour("Grass color", &g_settings.grass, COL_SLOT_GRASS, "The overworld's grass.");
-    opt_colour("Sand color", &g_settings.sand, COL_SLOT_SAND, "The beaches, the desert and other sandy ground.");
+    {   // Weather, under Season (user 2026-11-16): Off, On (the season's: weather_cycle.c), Random, then the fixed ones; the
+        // seed's weather cycle: "Seed", the seed's weather - locked. Metal and Vulkan both draw it: weather_vk.c
+        static const int order[N_WEATHERS] = {WEATHER_OFF, WEATHER_ON, WEATHER_RANDOM, WEATHER_RAIN, WEATHER_STORM,
+                                              WEATHER_SNOW, WEATHER_BLIZZARD};
+        const char *names[N_WEATHERS];
+        int v = 0;
+        for (int i = 0; i < N_WEATHERS; i++) {
+            names[i] = g_weathers[order[i]];
+            if (order[i] == g_settings.weather) v = i;
+        }
+        bool cycle = weather_cycle_on();
+        if (cycle) names[0] = LN("Seed"), v = 0, opt_disable_next();
+        if (opt_choice("Weather", &v, names, N_WEATHERS, 0,
+                       cycle ? "This seed picked the weather. Commit to it!"
+                             : "Rain, snow, a storm or a blizzard on the overworld. On follows the season.") &&
+            !cycle)
+            g_settings.weather = order[v];
+    }
+    // (the seasons' colours, row by row: "Follow cycle" while Cycle - or the seed's seasons, unless the seed has its
+    // own cosmetics - is on; another colour on a row overrides it, user 2026-11-17)
+    bool seasons = weather_cycle_on() ? !cosmetics_seed_on() : g_settings.season_cycle;
+    bool *follow = g_settings.season_follow;
+    opt_colour("Leaves color", &g_settings.leaves, COL_SLOT_LEAVES, "The overworld's tree leaves and bushes.",
+               seasons ? &follow[0] : NULL);
+    opt_colour("Grass color", &g_settings.grass, COL_SLOT_GRASS, "The overworld's grass.", seasons ? &follow[1] : NULL);
+    opt_colour("Sand color", &g_settings.sand, COL_SLOT_SAND, "The beaches, the desert and other sandy ground.",
+               seasons ? &follow[2] : NULL);
     opt_colour("Water color", &g_settings.water, COL_SLOT_WATER, "The sea, rivers, ponds, waterfalls and dungeon water.");
     opt_colour("Fence color", &g_settings.fences, COL_SLOT_FENCES, "The wooden fences.");
     opt_colour("Wall color", &g_settings.walls, COL_SLOT_WALLS, "The overworld's cliff walls and ledges.");
@@ -956,15 +1033,6 @@ static void tab_cosmetics(void) {
     opt_section("Screen");
     opt_preview("Screen filter", &g_settings.screen_filter, g_screen_filters, N_SCREEN_FILTERS, 0,
                "Puts a filter over the whole screen, HUD included.");
-    {   // (the seed's weather cycle: "Seed", the seed's weather - locked; Metal and Vulkan both draw it: weather_vk.c)
-        const char *names[N_WEATHERS];
-        for (int i = 0; i < N_WEATHERS; i++) names[i] = g_weathers[i];
-        bool cycle = weather_cycle_on();
-        int shown = 0;
-        if (cycle) names[0] = LN("Seed"), opt_disable_next();
-        opt_choice("Weather", cycle ? &shown : &g_settings.weather, names, N_WEATHERS, 0,
-                   cycle ? "This seed picked the weather. Commit to it!" : "Rain, snow, a storm or a blizzard on the overworld.");
-    }
     if (head) opt_list_end();
     opt_end();
 }
@@ -1096,6 +1164,64 @@ static void notice_take(void) {
     if (!g_open.load()) set_open(true), g_notice_closes = true;
     g_page = -1;  // (over the bar)
 }
+// Crash reports (runtime/crashreport.h): what a report holds - the consent question and the Settings row (difficulty.mm)
+extern "C" const char *crash_report_text(void) {
+    static char t[1200];
+    snprintf(t, sizeof t, "%s\n%s", L("Sends a report to the developers when the game crashes. A report holds:"),
+             L("- Operating system version\n- CPU type\n- GPU and driver version\n- File paths (may include your account "
+               "name)\n- Stack trace\n- The game's log"));
+    return t;
+}
+
+// The one-time question, while the player hasn't answered (crashreport_should_ask): on the start screen when it
+// opens, in game when the menu first opens (it never waits in front of the game). title: the heading's font. True
+// when answered.
+extern "C" bool crash_consent_popup(float s, ImFont *title) {
+    if (crashreport_should_ask() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) ImGui::OpenPopup("##crashreports");
+    ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.8f, 760 * s), 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * s, 28 * s));
+    bool open = ImGui::BeginPopupModal("##crashreports", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PopStyleVar();
+    if (!open) return false;
+    // The cursor on Enable, lit, whenever no button here has it: when it opens (no button had it, and Enter / A did
+    // nothing) and when the first setup's page behind takes it for its first row a few frames later
+    bool refocus = !ImGui::IsWindowFocused() || ImGui::IsWindowAppearing() || !ImGui::GetFocusID();
+    if (refocus) ImGui::SetWindowFocus();
+    ImGui::PushTextWrapPos(0);
+    if (title) ImGui::PushFont(title);
+    ImGui::TextColored(plastic_col(plastic_theme().title), "%s", L("Send crash reports?"));
+    if (title) ImGui::PopFont();
+    ImGui::Spacing();
+    ImGui::TextUnformatted(crash_report_text());
+    ImGui::Spacing();
+    ImGui::TextColored(plastic_col(plastic_theme().text_dim), "%s", L("You can change this any time in Settings."));
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 14 * s));
+    float bw = 300 * s, gap = 20 * s;
+    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
+    int pick = -1;
+    // LARECOMP_CRASH_CONSENT_TEST=enable / disable (test): presses that button a few frames after the window opens
+    static const char *test = getenv("LARECOMP_CRASH_CONSENT_TEST");
+    static int frames;
+    bool auto_press = test && ++frames == 20;
+    if (ImGui::Button(L("Enable"), ImVec2(bw, 44 * s)) || (auto_press && !strcmp(test, "enable"))) pick = 1;
+    // (lit after SetFocusID, which hides the cursor when the last input was the mouse)
+    if (refocus) ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow()), ImGui::SetNavCursorVisible(true);
+    ImGui::SameLine(0, gap);
+    ImGui::SetItemDefaultFocus();
+    if (ImGui::Button(L("Disable"), ImVec2(bw, 44 * s)) || (auto_press && !strcmp(test, "disable"))) pick = 0;
+    if (pick >= 0) {
+        menu_sfx_play(MENU_SFX_DECIDE);
+        crashreport_set(pick == 1);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    return pick >= 0;
+}
+
 static void notice_popup(float scale) {
     if (g_notice.empty()) return;
     if (!ImGui::IsPopupOpen("##notice")) ImGui::OpenPopup("##notice");
@@ -1195,6 +1321,33 @@ static bool vanilla_popup(float scale, bool seed, bool in_game) {
     return reset;
 }
 
+// The Achievements page's reset corner: a yes / no first (as Reset to vanilla)
+extern "C" void achievements_clear_all(void);
+static void achievements_reset_popup(float scale) {
+    if (!ImGui::BeginPopupModal("##achreset", NULL, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar))
+        return;
+    ImGui::PushFont(g_font_big);
+    ImGui::TextColored(plastic_col(plastic_theme().title), "%s", L("Reset achievements?"));
+    ImGui::PopFont();
+    ImGui::Spacing();
+    ImGui::TextUnformatted(L("This clears all achievements.\nThe next save you load counts its progress again."));
+    ImGui::Spacing();
+    ImGui::Spacing();
+    ImVec2 bs(220 * scale, 0);
+    for (const char *s : {L("Reset"), L("Cancel")})
+        bs.x = fmaxf(bs.x, ImGui::CalcTextSize(s).x + 2 * ImGui::GetStyle().FramePadding.x + 16 * scale);
+    if (ImGui::Button(L("Reset"), bs)) {
+        ImGui::CloseCurrentPopup();
+        achievements_clear_all();
+    }
+    ImGui::SameLine();
+    ImGui::SetItemDefaultFocus();
+    if (ImGui::Button(L("Cancel"), bs) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 extern "C" bool inventory_overlay_wanted(void);
 extern "C" bool tracker_overlay_wanted(void);
 extern "C" bool tracker_dungeon_wanted(void);
@@ -1205,6 +1358,9 @@ extern "C" void chaos_overlay_draw(ImVec2 display, ImFont *font);
 extern "C" void inventory_overlay_draw(ImVec2 display, ImFont *font);
 extern "C" bool race_overlay_wanted(void);
 extern "C" void race_overlay_draw(ImVec2 display, ImFont *font, float scale);
+extern "C" bool achievements_overlay_wanted(bool menu_open, bool kbd);
+extern "C" void achievements_menu_draw(void);
+extern "C" void achievements_overlay_draw(ImVec2 display, ImFont *font, float scale);
 extern "C" bool pickup_flyin_wanted(void);  // (silent pickups: pickup_flyin.mm)
 extern "C" void pickup_flyin_draw(ImVec2 display, ImFont *font, float scale);
 extern "C" bool race_overlay_key(char *out, size_t cap);
@@ -1272,7 +1428,7 @@ static void keyboard_draw(ImGuiIO &io, float scale) {
 #endif
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize,
                                                   IM_COL32(0, 0, 0, (int)(plastic_theme().dim * 255)));
-    float w = fminf(io.DisplaySize.x * 0.9f, 1100 * scale);
+    float w = osk_window_width(scale, PLAT_TOUCH && !plat_touch_tablet());
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(w, 0), ImGuiCond_Always);
     ImGui::Begin("##kbd", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
@@ -1479,16 +1635,16 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
     if (prelaunch) tabs[ntabs++] = {LN("System"), -1, true};
     static const char *names[] = {LN("Video"), LN("Audio"), LN("Save Editor"), LN("Randomizer"), LN("Warp"),
                                   LN("Cheats"), LN("Gameplay"), LN("Cosmetics"), PLAT_TOUCH ? LN("Controller") : LN("Controls"), LN("Quit"),
-                                  LN("Touch"), LN("General")};
+                                  LN("Touch"), LN("General"), LN("Interface")};
     // General, Controls, Video, Audio, Gameplay (ids stay: test hooks; General leads, after the start screen's System -
     // user 2026-11-11). Warp, Save Editor and Quit are the in-game menu bar's own entries (only usable in a save - user
     // 2026-11-03); the Randomizer is the bar's entry in game and its own row on the start screen (user 2026-11-09);
     // Cosmetics and Cheats are the bar's entries too, and not on the start screen (user 2026-11-11). Touch screens:
-    // Touch after General
+    // Touch after General. Interface after Gameplay (user 2026-12-06)
 #if PLAT_TOUCH
-    static const int order[] = {11, 10, 8, 0, 1, 6};
+    static const int order[] = {11, 10, 8, 0, 1, 6, 12};
 #else
-    static const int order[] = {11, 8, 0, 1, 6};
+    static const int order[] = {11, 8, 0, 1, 6, 12};
 #endif
     int keep_tab = g_tab;  // (one page alone: the Settings window's tab stays as it was)
     if (only != -1000) tabs[ntabs++] = {names[only], only, true}, g_tab = only;
@@ -1666,14 +1822,33 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
         case 0: tab_display(); break;
         case 1: tab_audio(); break;
         case 2:
-            if (game_in_play()) save_editor_draw(scale);
+            if (game_in_play()) {
+                // (an edit rules out a seed's Randomizer achievements and Untouchable: nohit.c. An edit is a control
+                // changed here AND the save different after: the game keeps running behind the menu, so a byte the game
+                // writes meanwhile is not one on its own)
+                static uint8_t before[0x5ee0];
+                const uint8_t *live = (const uint8_t *)(uintptr_t)GA(LIVE_SAVE);
+                unsigned changes = g_opt_changes;
+                memcpy(before, live, sizeof before);
+                save_editor_draw(scale);
+                if (g_opt_changes != changes && memcmp(before, live, sizeof before)) ach_save_tampered();
+            }
             else ImGui::TextDisabled("%s", L("Load a save to edit it."));
             break;
         case 3: rando_tab_draw(scale); break;
         case 4: if (warp_tab_draw(scale)) set_open(false); break;
-        case 5: cheats_draw(scale); break;
+        case 5: {  // (a one-time cheat changes the save: the same as the Save Editor, nohit.c - and the same rule)
+            static uint8_t before[0x5ee0];
+            const uint8_t *live = game_in_play() ? (const uint8_t *)(uintptr_t)GA(LIVE_SAVE) : nullptr;
+            unsigned changes = g_opt_changes;
+            if (live) memcpy(before, live, sizeof before);
+            cheats_draw(scale);
+            if (live && g_opt_changes != changes && memcmp(before, live, sizeof before)) ach_save_tampered();
+            break;
+        }
         case 6: difficulty_draw(scale); break;
         case 11: general_draw(scale); break;
+        case 12: interface_draw(scale); break;
         case 7: tab_cosmetics(); break;
         case 8: controls_tab_draw(scale); break;
 #if PLAT_TOUCH
@@ -1744,7 +1919,7 @@ bool menu_reset_corner(float bx, float scale, ImFont *font, ImFont *font_big, bo
 // the entry under it, a click opens it (the page is drawn from the next frame: the press that opened it isn't the
 // page's too).
 static const char *g_bar_names[BAR_N] = {LN("Settings"), LN("Cosmetics"), LN("Randomizer"), LN("Warp"), LN("Save Editor"),
-                                         LN("Cheats"), LN("Reset"), LN("Quit"), ""};
+                                         LN("Achievements"), LN("Cheats"), LN("Reset"), LN("Quit"), ""};
 // an entry's tab at x, y (w x ph), its name in the current font at size fs
 static void bar_entry(ImDrawList *dl, float x, float y, float w, float ph, float pad, float fs, bool sel, bool hot,
                       const char *name, float scale) {
@@ -1756,35 +1931,6 @@ static void bar_entry(ImDrawList *dl, float x, float y, float w, float ph, float
                  (sel ? 7 : 4) * scale, sel ? 1.0f : 0.55f, scale, sel);
     dl->AddText(ImGui::GetFont(), fs, ImVec2(x + pad, y + (ph - fs) * 0.5f - (sel ? 2 : 1) * scale),
                 sel ? pt.text_sel : pt.text, name);
-}
-
-// The bar as a picture at the cursor, as wide as width at most, Settings lit: the start screen's note on opening the
-// menu (launcher.mm menu_tip) shows what opens. In the current font, shrunk to fit.
-void menu_bar_picture(float width, float scale) {
-    float fs = ImGui::GetFontSize(), natural = 0;
-    for (int e = 0; e < BAR_CLOSE; e++) natural += ImGui::CalcTextSize(L(g_bar_names[e])).x + (2 * 22 + 10) * scale;
-    natural += 2 * 30 * scale + fs + 20 * scale;  // (the frame's insets and the X)
-    float k = fminf(1.0f, width / natural), s = scale * k, w = natural * k;
-    fs *= k;
-    float in = 30 * s, ph = fs + 20 * s, pad = 22 * s, gap = 10 * s, bh = ph + 2 * in;
-    ImVec2 a = ImGui::GetCursorScreenPos();
-    a.x += (width - w) * 0.5f;
-    ImGui::Dummy(ImVec2(width, bh));
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    plastic_panel(dl, a, ImVec2(a.x + w, a.y + bh), s);
-    float x = a.x + in, y = a.y + in;
-    for (int e = 0; e < BAR_CLOSE; e++) {
-        float ew = ImGui::CalcTextSize(L(g_bar_names[e])).x * k + 2 * pad;
-        bar_entry(dl, x, y, ew, ph, pad, fs, e == BAR_SETTINGS, false, L(g_bar_names[e]), s);
-        x += ew + gap;
-    }
-    // the close X (as plastic_close_button draws it)
-    const PlasticTheme &pt = plastic_theme();
-    float bx = ph, m = bx * 0.32f, th = 2.6f * s * 1.5f, dy = -1 * s;
-    ImVec2 p(a.x + w - in - bx, y);
-    plastic_pill(dl, p, ImVec2(p.x + bx, p.y + bx), bx * 0.5f, pt.row, 6 * s, 1.0f, s, false);
-    dl->AddLine(ImVec2(p.x + m, p.y + m + dy), ImVec2(p.x + bx - m, p.y + bx - m + dy), pt.text, th);
-    dl->AddLine(ImVec2(p.x + bx - m, p.y + m + dy), ImVec2(p.x + m, p.y + bx - m + dy), pt.text, th);
 }
 
 static double g_bar_t0 = -1;  // when the bar began to drop (-1: not shown - the menu is closed or a page is open)
@@ -1806,7 +1952,9 @@ static void bar_draw(ImGuiIO &io, float scale) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
     // the keys
-    if (!ui_text_busy() && g_ask < 0 && g_notice.empty()) {
+    // (not under the crash reports question either: drawn after the bar, it would get the same Enter / A - Enter
+    // opened Settings over the question)
+    if (!ui_text_busy() && g_ask < 0 && g_notice.empty() && !crashreport_should_ask()) {
         auto pressed = [](ImGuiKey a, ImGuiKey b, ImGuiKey c) {
             return ImGui::IsKeyPressed(a) || ImGui::IsKeyPressed(b) || ImGui::IsKeyPressed(c);
         };
@@ -2055,11 +2203,105 @@ static void perf_overlay(float scale) {
     ImGui::PopStyleVar(3);
 }
 
+// ---- the menu hint (user 2026-12-06): every PLAY, once the game is up, a small notice at the top centre - "Press F1
+// or [pad] Home to open menu" - fades in, stays a few seconds and fades out. In the menu's look (a pill in the theme's
+// colours and rim, the menu's font). It replaced the start screen's popup. The controller part only with a controller
+// connected, named after the player's own shortcut and their controller's family. Opening the menu ends it.
+static std::atomic<bool> g_hint_armed{false};
+static double g_hint_t0 = -1;  // (render thread) the first overlay frame after PLAY; -1: none to show
+static const float kHintDelay = 1.5f, kHintIn = 0.35f, kHintHold = 4.0f, kHintOut = 0.6f;
+extern "C" void menu_hint_arm(void) { g_hint_armed.store(true); }  // launcher.mm, at PLAY
+extern "C" bool input_gamepad_connected(void);                      // hle/input.c
+extern "C" char g_window_shot_request[256];  // (hle/hookshot.c, test: the next frame saved there)
+
+// the notice's opacity now (0: not shown); also starts / ends it
+static float hint_alpha(double now, bool open) {
+    static bool shown;
+    if (g_hint_armed.exchange(false)) g_hint_t0 = now, shown = false;
+    if (g_hint_t0 < 0) return 0;
+    float t = (float)(now - g_hint_t0) - kHintDelay;
+    if (open || t >= kHintIn + kHintHold + kHintOut) {  // (open: the player found the menu)
+        if (shown) fprintf(stderr, "[menu] hint %s after %.2f s\n", open ? "closed by the menu" : "gone", t);
+        g_hint_t0 = -1;
+        return 0;
+    }
+    {   // (test: LARECOMP_MENU_HINT_SHOTS=<dir> - the window halfway in, shown, halfway out and gone)
+        static const char *dir = getenv("LARECOMP_MENU_HINT_SHOTS");
+        static const float at[] = {kHintIn * 0.5f, kHintIn + kHintHold * 0.5f, kHintIn + kHintHold + kHintOut * 0.5f,
+                                   kHintIn + kHintHold + kHintOut - 0.02f};
+        static int next;
+        if (dir && next < 4 && t >= at[next] && !g_window_shot_request[0])
+            snprintf(g_window_shot_request, sizeof g_window_shot_request, "%s/hint_%d_%.2fs.png", dir, next, t), next++;
+    }
+    if (t <= 0) return 0;
+    if (!shown) shown = true, fprintf(stderr, "[menu] hint shown (%.2f s after the first frame)\n", kHintDelay + t);
+    return notice_fade(t, kHintIn, kHintHold, kHintOut);  // (notice.h: eased in, held, eased out)
+}
+
+static void hint_draw(ImVec2 ds, float scale, float alpha) {
+    // the controller's shortcut (the first one set), in its family's words
+    const char *pt = getenv("LARECOMP_PAD_TYPE");  // (test: a family, or none)
+    bool pad = pt ? strcmp(pt, "none") != 0 : input_gamepad_connected();
+    char padname[64] = "";
+    if (pad) {
+        int fam = bind_label_family();
+        for (int i = 0; i < BIND_MENU_COUNT && !padname[0]; i++) {
+            int x = g_bind_menu[i][0], y = g_bind_menu[i][1];
+            if (x < 0) continue;
+            if (y < 0) snprintf(padname, sizeof padname, "%s", L(bind_pad_label(x, fam)));
+            else snprintf(padname, sizeof padname, "%s + %s", L(bind_pad_label(x, fam)), L(bind_pad_label(y, fam)));
+        }
+    }
+    if (PLAT_TOUCH && !padname[0]) return;  // (phones and tablets: the screen's own menu button)
+    // the line in pieces: plain text, and the %s parts in bold (the key; the pad icon and its button)
+    const char *fmt = !padname[0] ? L("Press %s to open menu") : PLAT_TOUCH ? L("Press %s to open menu")
+                                                                            : L("Press %s or %s to open menu");
+    const char *args[2] = {PLAT_TOUCH ? padname : "F1", padname};
+    bool icon[2] = {PLAT_TOUCH, true};
+    struct Seg { std::string s; bool bold, icon; };
+    std::vector<Seg> segs;
+    int n = 0;
+    for (const char *p = fmt; *p;) {
+        const char *q = strstr(p, "%s");
+        if (!q) { segs.push_back({p, false, false}); break; }
+        if (q > p) segs.push_back({std::string(p, q - p), false, false});
+        if (n < 2) segs.push_back({args[n], true, icon[n]}), n++;
+        p = q + 2;
+    }
+
+    const PlasticTheme &th = plastic_theme();
+    ImFont *font = g_menu_font ? g_menu_font : ImGui::GetFont();
+    float fs = 36 * scale, bold = fmaxf(1.8f * scale, 0.9f), ih = fs * 0.78f, gap = fs * 0.22f;
+    float tw = 0;
+    for (const Seg &s : segs) {
+        if (s.icon) tw += ih * 1.55f + gap;
+        tw += font->CalcTextSizeA(fs, FLT_MAX, 0, s.s.c_str()).x + (s.bold ? bold : 0);
+    }
+    float padx = fs * 0.85f, h = fs * 1.75f, y = 28 * scale;
+    ImVec2 a((ds.x - tw) * 0.5f - padx, y), b((ds.x + tw) * 0.5f + padx, y + h);
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImVec4 fill = th.panel;
+    fill.w = 0.94f * alpha;
+    plastic_pill(dl, a, b, h * 0.5f, fill, 6 * scale, 0.6f, scale, false);
+    int ai = (int)(alpha * 255);
+    ImU32 text = (th.text & ~IM_COL32_A_MASK) | (ImU32)ai << IM_COL32_A_SHIFT;
+    ImVec4 hv = th.panel;  // (the icon's d-pad and buttons: holes in the pill's colour)
+    hv.w = alpha;
+    ImU32 hole = ImGui::ColorConvertFloat4ToU32(hv);
+    float x = a.x + padx, ty = a.y + (h - fs) * 0.5f - 1 * scale;
+    for (const Seg &s : segs) {
+        if (s.icon) x += notice_pad_icon(dl, ImVec2(x, a.y + h * 0.5f + 1 * scale), ih, text, hole) + gap;
+        dl->AddText(font, fs, ImVec2(x, ty), text, s.s.c_str());
+        if (s.bold) dl->AddText(font, fs, ImVec2(x + bold, ty), text, s.s.c_str());  // (the menu font has no bold)
+        x += font->CalcTextSizeA(fs, FLT_MAX, 0, s.s.c_str()).x + (s.bold ? bold : 0);
+    }
+}
+
 // Whether menu_render draws anything: the menu, the keyboard, an overlay (FPS, inventory, tracker, chaos, race, a
-// pickup card, the d-pad cross, the touch controls).
+// pickup card, the d-pad cross, the touch controls, the menu hint, a device pop-up).
 static bool render_needed(bool open, bool kbd, bool inv, bool trk, bool trkd, bool chaos, bool race, bool flyin, bool dpad,
-                          bool touch) {
-    return open || kbd || g_settings.show_fps || inv || trk || trkd || chaos || race || flyin || dpad || touch;
+                          bool touch, bool hint, bool pops) {
+    return open || kbd || g_settings.show_fps || inv || trk || trkd || chaos || race || flyin || dpad || touch || hint || pops;
 }
 
 #ifdef __APPLE__
@@ -2078,7 +2320,12 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool kbd = g_kbd.load() == 1;
     bool race = race_overlay_wanted();  // (run timer, race seed hash: race_overlay.mm)
     bool flyin = pickup_flyin_wanted() && !open;  // (a silent pickup's card)
+    bool achievement = achievements_overlay_wanted(open, kbd);
     bool dpad = !open && dpad_overlay_wanted();
+    float hint_a = hint_alpha(SDL_GetTicksNS() / 1e9, open);  // (the menu hint after PLAY)
+    bool hint = hint_a > 0;
+    notice_poll();  // (controllers that came or went: notice.mm)
+    bool pops = notice_wanted(open || kbd);  // (they wait under the menu)
 #ifdef __APPLE__
     plastic_perf_note(cb, open);  // (LARECOMP_UI_PERF test only)
 #else
@@ -2089,7 +2336,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     // (the stick / D-pad takes the thumb on the Movement row's preview only: on the others the panel may sit over it)
     touch_preview_play(PLAT_TOUCH && open && preview_active() && g_tab == 10 && g_settings.touch_mode != 2 &&
                        !strcmp(preview_label(), "Movement"));
-    if (!render_needed(open, kbd, inv, trk, trkd, chaos, race, flyin, dpad, touch)) {
+    if (!render_needed(open, kbd, inv, trk, trkd, chaos, race, flyin || achievement, dpad, touch, hint, pops)) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         g_ov_same = 0;  // (shown again: built afresh first)
         return;
@@ -2118,7 +2365,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         // (only the FPS counter, the run timer and the d-pad cross; input only reaches ImGui while the menu or the name
         // entry is up)
         // (not the advanced overlay: it changes every frame)
-        if (!open && !kbd && !inv && !trk && !trkd && !chaos && !flyin && !touch && !(g_settings.show_fps && g_settings.fps_advanced) &&
+        if (!open && !kbd && !inv && !trk && !trkd && !chaos && !flyin && !achievement && !touch && !hint && !pops && !(g_settings.show_fps && g_settings.fps_advanced) &&
             race_overlay_key(rk, sizeof rk)) {
             pthread_mutex_lock(&q_lock);
             bool events = !q_events.empty();
@@ -2208,6 +2455,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         else fps_box(scale);
     }
 
+    if (achievement) achievements_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont(), scale);
     if (race) race_overlay_draw(io.DisplaySize, g_menu_font_big, scale);
     if (dpad) dpad_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont(), scale);
     if (flyin) pickup_flyin_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont(), scale);
@@ -2217,6 +2465,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     if (inv) {
         inventory_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont());
     }
+    if (hint) hint_draw(io.DisplaySize, scale, hint_a);
+    if (pops) notice_draw(io.DisplaySize, scale, g_menu_font ? g_menu_font : ImGui::GetFont());
     if (touch) touch_draw(ImGui::GetBackgroundDrawList(), io.DisplaySize.x, io.DisplaySize.y, g_font_big ? g_font_big : ImGui::GetFont(),
                           g_menu_font_big ? g_menu_font_big : ImGui::GetFont());
 
@@ -2232,7 +2482,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     } else if (open) {
         // A page open: the bar goes up and the page has the whole screen (user 2026-11-03); B brings the bar down again
         int page = g_page.load();
-        if (page < 0) bar_draw(io, scale), ask_popup(scale), notice_popup(scale);
+        if (page < 0) bar_draw(io, scale), ask_popup(scale), notice_popup(scale), crash_consent_popup(scale, g_menu_font_big);
         else g_bar_t0 = -1;
         static int shown = -1;  // (a page just opened takes ImGui's focus)
         if (page < 0) shown = -1;
@@ -2273,16 +2523,19 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             // back to the bar). ("Title screen" - rt_request_reboot(RT_REBOOT_TITLE) - is to find a new home; user
             // 2026-10-11.)
             static const char *titles[] = {LN("Settings"), LN("Cosmetics"), LN("Randomizer"), LN("Warp"), LN("Save Editor"),
-                                           LN("Cheats")};
-            static const int only[] = {-1000, 7, 3, 4, 2, 5};  // (the pages' tab ids)
+                                           LN("Achievements"), LN("Cheats")};
+            static const int only[] = {-1000, 7, 3, 4, 2, -1000, 5};  // (Achievements: no tab id)  // (the pages' tab ids)
             bool pane_x = page == BAR_RANDO || page == BAR_WARP || page == BAR_EDITOR || page == BAR_COSMETICS ||
                           page == BAR_CHEATS;  // (touch: their X is in a pane, or on the page's first line: menu_page_head)
 #if PLAT_TOUCH
             // (an icon for the title; Settings': tabs_body)
-            float page_indent = page != BAR_SETTINGS ? menu_page_corner(only[page], scale) : 0;
+            float page_indent = page != BAR_SETTINGS && page != BAR_ACHIEVEMENTS ? menu_page_corner(only[page], scale) : 0;
+            if (page == BAR_ACHIEVEMENTS)
+                ImGui::TextColored(plastic_col(plastic_theme().title), "%s", L("Achievements"));
 #else
             ImGui::PushFont(g_font_big);
-            ImGui::TextColored(plastic_col(plastic_theme().title), "%s", L(titles[page]));
+            ImGui::TextColored(plastic_col(plastic_theme().title), "%s",
+                               page == BAR_ACHIEVEMENTS ? L("Achievements") : L(titles[page]));
             ImGui::PopFont();
 #endif
             bool back = false;
@@ -2293,11 +2546,16 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
                     if (plastic_reset_corner(bx, scale)) ImGui::OpenPopup("##vanilla");
                     vanilla_popup(scale, rando_seed_dir() != NULL, true);
                 }
+                if (page == BAR_ACHIEVEMENTS) {
+                    if (plastic_reset_corner(bx, scale, LN("Reset achievements"))) ImGui::OpenPopup("##achreset");
+                    achievements_reset_popup(scale);
+                }
             }
 
             bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();  // (before
             g_page_x = PLAT_TOUCH && (page == BAR_COSMETICS || page == BAR_CHEATS), g_page_x_scale = scale;
-            tabs_body(scale, true, NULL, only[page]);                                             //  the pages run)
+            if (page == BAR_ACHIEVEMENTS) achievements_menu_draw();
+            else tabs_body(scale, true, NULL, only[page]);
             g_page_x = false;
 #if PLAT_TOUCH
             if (page_indent > 0) ImGui::Unindent(page_indent);
@@ -2309,7 +2567,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             // B with nothing focused-deeper goes back to the bar (not the Esc / B that ends typing: typing is from the
             // frame before, so it's still true the frame a field lets go)
             if (!any_popup && !typing && !ui_text_busy() && !controls_ui_took_back() && !rando_tab_took_back() &&
-                !save_editor_took_back() && !warp_tab_took_back() &&
+                !save_editor_took_back() && !warp_tab_took_back() && !interface_took_back() &&
                 ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                 (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
                 back = true;
@@ -2336,9 +2594,9 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             g_ime_send = true;
         }
     }
-    // the pieces (and, the menu open over the game, the small copy of the game image they read): only with the menu or
-    // the name entry up
-    bool pieces = open || kbd || touch_title_box();
+    // the pieces (and, the menu open over the game, the small copy of the game image they read): only with the menu, the
+    // name entry, the menu hint or a device pop-up up
+    bool pieces = open || kbd || touch_title_box() || hint || pops;
 #ifdef __APPLE__
     id<MTLTexture> scene = g_scene;
     g_scene = nil;

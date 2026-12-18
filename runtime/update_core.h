@@ -81,6 +81,9 @@ static inline std::string upd_lower(std::string s) {
 
 // The update work folder, in the app's folder (removed once the new version reached the start screen)
 #define UPD_WORK ".lasrecomp-update"
+// The one-copy lock beside it (runtime/update.cpp): made only once an update starts, then kept (a lock file that is
+// deleted while another copy opens it stops being a lock), so it's reserved like the work folder
+#define UPD_LOCK ".lasrecomp-update.lock"
 
 // A path the updater may write in the app's folder: relative, plain components, never one of the player's data
 // entries. On Windows the data folder is the app's folder by default (runtime/paths.h), so a manifest that named a
@@ -103,7 +106,7 @@ static inline bool upd_safe_path(const std::string &p) {
     }
     // runtime/paths.c DATA_ENTRIES and the pointer file, the logs, our own work folder
     static const char *const data[] = {"save", "rando", "larecomp.ini", "fonts", "gamecontrollerdb.txt", "cache",
-                                       "extracted", "data_root.txt", UPD_WORK};
+                                       "extracted", "data_root.txt", UPD_WORK, UPD_LOCK};
     for (const char *d : data)
         if (first == d) return false;
     if (!first.compare(0, 9, "lasrecomp") && first.size() > 4 && !first.compare(first.size() - 4, 4, ".log")) return false;
@@ -273,7 +276,7 @@ static inline bool upd_check_staged(const std::string &staged, const std::vector
 }
 
 // ---- the swap and its journal (<app>/.lasrecomp-update/state)
-// Lines: "state <swapping|installed|started>", "version <new>", "from <old>", then one line per file before it is
+// Lines: "state <swapping|installed|started|committed>", "version <new>", "from <old>", then one line per file before it is
 // touched: "moved <path>" (an old file moved to old/<path>) or "added <path>" (none there before). The state line is
 // rewritten in place (it's first, and the word is padded to 9 letters) after the journal is synced.
 struct UpdPaths {
@@ -380,20 +383,6 @@ static inline bool upd_restore(const UpdPaths &p, const UpdJournal &j) {
     return ok;
 }
 
-// At start, before anything else of the app's is loaded. this_version: LARECOMP_VERSION.
-enum { UPD_BOOT_NOTHING, UPD_BOOT_RESTORED, UPD_BOOT_STARTED };
-static inline int upd_boot(const UpdPaths &p, const std::string &this_version) {
-    UpdJournal j;
-    if (!upd_read_journal(p, &j)) {
-        if (upd_exists(p.work())) upd_remove_tree(p.work());  // (a download that never got to the swap)
-        return UPD_BOOT_NOTHING;
-    }
-    if (j.state == "swapping" || j.state == "started") return upd_restore(p, j) ? UPD_BOOT_RESTORED : UPD_BOOT_NOTHING;
-    if (j.state == "installed" && j.version == this_version) return upd_set_state(p, "started") ? UPD_BOOT_STARTED : UPD_BOOT_NOTHING;
-    // installed, but another version runs (put back by hand?): the old files aren't needed by anyone
-    upd_remove_tree(p.work());
-    return UPD_BOOT_NOTHING;
-}
 // What older versions shipped that no version has now. An update replaces the files the new version has and keeps every
 // other one, so these stayed behind: lasgen/, the Python game code generator (with Python and Unicorn), until the
 // generator moved into the app (runtime/gen/). Only the helper's own parts go; its folder too once nothing else is left
@@ -418,10 +407,34 @@ static inline void upd_remove_retired(const UpdPaths &p) {
     }
 }
 
-// The new version reached the start screen: the old files go, and what older versions left that no version has now.
-static inline void upd_commit(const UpdPaths &p) {
+// At start, before anything else of the app's is loaded. this_version: LARECOMP_VERSION.
+enum { UPD_BOOT_NOTHING, UPD_BOOT_RESTORED, UPD_BOOT_STARTED };
+static inline int upd_boot(const UpdPaths &p, const std::string &this_version) {
     UpdJournal j;
-    if (upd_read_journal(p, &j) && j.state != "started") return;
+    if (!upd_read_journal(p, &j)) {
+        if (upd_exists(p.work())) upd_remove_tree(p.work());  // (a download that never got to the swap)
+        return UPD_BOOT_NOTHING;
+    }
+    if (j.state == "swapping" || j.state == "started") return upd_restore(p, j) ? UPD_BOOT_RESTORED : UPD_BOOT_NOTHING;
+    if (j.state == "installed" && j.version == this_version) return upd_set_state(p, "started") ? UPD_BOOT_STARTED : UPD_BOOT_NOTHING;
+    // committed (a commit killed while it deleted: finish it, retired files included - the start screen's commit
+    // won't run, the work folder being gone), or installed while another version runs (put back by hand?): the old
+    // files aren't needed by anyone
+    upd_remove_tree(p.work());
+    if (j.state == "committed") upd_remove_retired(p);
+    return UPD_BOOT_NOTHING;
+}
+// The new version reached the start screen: the old files go, and what older versions left that no version has now.
+// The journal says "committed" first, so a commit that is killed while it deletes (old/ half gone) is still a commit:
+// the next start removes the rest (upd_boot) instead of putting back the part of old/ that was left. Test hook:
+// stop_after_mark stops (as if killed) right after that.
+static inline void upd_commit(const UpdPaths &p, bool stop_after_mark = false) {
+    UpdJournal j;
+    if (upd_read_journal(p, &j)) {
+        if (j.state != "started" && j.state != "committed") return;
+        if (j.state == "started" && !upd_set_state(p, "committed")) return;  // (can't mark it: keep the old files)
+    }
+    if (stop_after_mark) return;
     upd_remove_tree(p.work());
     upd_remove_retired(p);
 }

@@ -10,6 +10,7 @@
 
 #include "../hle.h"
 #include "../settings.h"
+#include "../menu_sfx.h"
 #include "../ipc.h"
 
 // ------------------------------------------------------------------ audren: a CPU mixer modelled on
@@ -645,8 +646,9 @@ static int queue_target(Renderer *r, uint32_t N) {
     if (r->stream && SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(r->stream), &dev, &dev_frames) && dev_frames > 0) {
         int t = (2 * dev_frames * (int)r->sample_rate / (dev.freq ? dev.freq : 48000) + (int)N) * r->out_ch * (int)sizeof(float);
         if (t > target) target = t;
-        LOG("[audren] device %d Hz, %d ch, %d frames/period; %d ch out, queue target %d samples\n", dev.freq,
-            dev.channels, dev_frames, r->out_ch, target / (r->out_ch * (int)sizeof(float)));
+        LOG("[audren] device %d Hz, %d ch, %d frames/period (%s); %d ch out, queue target %d samples\n", dev.freq,
+            dev.channels, dev_frames, SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?", r->out_ch,
+            target / (r->out_ch * (int)sizeof(float)));
     }
     return target;
 }
@@ -957,11 +959,13 @@ static void request_update(Renderer *r, IpcReq *req, IpcResp *resp) {
 }
 
 // 5.1: the stream takes the sink's six channels and SDL fits them to the device (a stereo device gets SDL's own
-// downmix). Stereo: our downmix above, as before.
+// downmix). Stereo: our downmix above, as before. The device takes the channel count of the first stream opened on
+// it, so the menu sounds' stream (runtime/menu_sfx.c) asks for the same count and is closed here when it doesn't.
 static void renderer_open_stream(Renderer *r) {
     r->out_ch = g_settings.audio_out == AUDIO_OUT_51 ? 6 : 2;
     if (getenv("LARECOMP_NO_AUDIO") && strcmp(getenv("LARECOMP_NO_AUDIO"), "0")) return;
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) { LOG("[audren] SDL audio init failed: %s\n", SDL_GetError()); return; }
+    menu_sfx_match_output();  // (its stream would keep the device at the other channel count)
     SDL_AudioSpec spec = {SDL_AUDIO_F32, r->out_ch, (int)r->sample_rate};
     r->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     if (!r->stream) { LOG("[audren] SDL audio open failed: %s\n", SDL_GetError()); return; }
@@ -1154,13 +1158,12 @@ RT_ON_RESET(audio_reset) {
     LOG("[audio] reboot: %d outputs closed\n", n);
 }
 
-#ifdef __ANDROID__
 // A reboot, before the renderer lets the guest heap go (runtime/main.c teardown): with it placed as GPU memory
-// (VK_EXT_map_memory_placed, Turnip) it's unmapped there, and a renderer thread still mixing the game's voices read it
-// after, a crash on "back to the start screen" with sound playing. Safe to run again with the other resets. (From
-// mamcjr's LASRecompAndroid, MIT.)
+// (VK_EXT_map_memory_placed: Turnip on Android, RADV on Linux) it's unmapped there, and a renderer thread still mixing
+// the game's voices read it after, a crash on "back to the start screen" with sound playing (on Linux a SEGV_ACCERR
+// in adpcm_next: the unmapped range is left reserved). Safe to run again with the other resets. (From mamcjr's
+// LASRecompAndroid, MIT.)
 void audio_stop_all(void) { audio_reset(); }
-#endif
 
 // Buffers are copied into an SDL stream and released once the stream has drained below its target, so the
 // stream plays the role of the hardware queue. Without a device, buffers are released in real time.

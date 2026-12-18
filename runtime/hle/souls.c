@@ -111,6 +111,8 @@ static const char *level_name(void) {
 }
 
 uint64_t rt_actor_create_fn(uint64_t fn, uint32_t type, uint64_t info) {
+    extern void ach_events_spawn(uint32_t type);  // (Bomb Arrows: ach_events.c)
+    ach_events_spawn(type);
     extern bool rt_digs_skip_plant(uint32_t type, uint64_t info);  // digsanity: no grass / bush on a dug tile
     if (rt_digs_skip_plant(type, info)) return 0;
     extern bool rt_bush_item_skip(uint32_t type, uint64_t info);  // bushsanity: no item until its bush is cut

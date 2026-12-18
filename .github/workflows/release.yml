@@ -18,7 +18,13 @@
 # name); its draft is a prerelease, as for test-<name> builds.
 # Also on a release published on GitHub (its tag = LARECOMP_VERSION at the tagged commit): the files are built and
 # attached to it, with a "being built" line on top of its notes meanwhile and the sha256 table under them after. A
-# release that already has files (a draft this workflow made, then published) is left alone.
+# release that already has files (a draft this workflow made, then published) is left alone. Releases use the draft
+# flow above: a published release with no files yet is offered to every player (Update and Download fail until the
+# files are up), so this path is only a fallback.
+# macOS finds releases through GitHub's "latest" release (Sparkle's feed: releases/latest/download/appcast-macOS.xml,
+# tools/bundle_macos.sh), Windows and Linux through the highest tag (tag_rank). So the newest version must be the one
+# marked latest: when publishing a hotfix for an older line (a 0.6.x after 0.7.0), untick "Set as latest release", or
+# Macs on the newer line are told they are up to date with the older one.
 # Linux aarch64 lives on the nightly page (nightly.yml). A release's linux-aarch64 file is not built here: it is the
 # newest Linux arm64 nightly, copied under the release's file name, so players on older release builds that still look
 # for it (Beta 5.3 / 5.4) move onto the nightlies (that build only offers newer nightlies). A test build builds it.
@@ -117,6 +123,13 @@ jobs:
     if: needs.check.outputs.skip != 'true'
     # (a fresh Tart VM per job on the maintainer's Mac, deleted after; macOS 15. Forks have none: GitHub's macOS 15)
     runs-on: ${{ github.repository == 'peiikai/LASRecomp' && fromJSON('["self-hosted", "macos-vm"]') || 'macos-15' }}
+    # opt-in crash reports (runtime/crashreport.cpp): built in only when the SENTRY_DSN secret exists; reports
+    # need the player's yes. Debug symbols go up when SENTRY_AUTH_TOKEN (and the SENTRY_ORG / SENTRY_PROJECT
+    # variables) exist too.
+    env:
+      CRASH_REPORTS: ${{ secrets.SENTRY_DSN != '' && '1' || '' }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      SENTRY_ENV: release
     steps:
       - uses: actions/checkout@v4
         with:
@@ -142,10 +155,30 @@ jobs:
             build/deps
             !build/deps/src
           key: ${{ steps.deps.outputs.cache-primary-key }}
+      - name: Crash reports cache
+        id: sentry
+        if: env.CRASH_REPORTS == '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/sentry
+          key: sentry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: Crash reports (sentry-native)
+        if: env.CRASH_REPORTS == '1'
+        run: make deps-sentry
+      - uses: actions/cache/save@v4
+        if: env.CRASH_REPORTS == '1' && steps.sentry.outputs.cache-hit != 'true'
+        with:
+          path: build/sentry
+          key: ${{ steps.sentry.outputs.cache-primary-key }}
       - name: Compiler for the player's machine
         run: tools/fetch_zig.sh
       - name: App and disk image
         run: make -j"$(sysctl -n hw.ncpu)" dmg
+      - name: Debug symbols to Sentry
+        if: env.CRASH_REPORTS == '1'
+        continue-on-error: true  # (Sentry being down never stops a build)
+        env: { SENTRY_AUTH_TOKEN: '${{ secrets.SENTRY_AUTH_TOKEN }}', SENTRY_ORG: '${{ vars.SENTRY_ORG }}', SENTRY_PROJECT: '${{ vars.SENTRY_PROJECT }}' }
+        run: tools/sentry_symbols.sh build/mac15/lasrecomp build/mac15/crashpad_handler
       - name: Third-party notices in the disk image and the app (#868)
         run: python3 tools/notices.py package build/dist/*.dmg
       # bundle_macos.sh checked the executable; here everything inside the app: no game code in any Mach-O, no
@@ -183,6 +216,13 @@ jobs:
     defaults:
       run:
         shell: msys2 {0}
+    # opt-in crash reports (runtime/crashreport.cpp): built in only when the SENTRY_DSN secret exists; reports
+    # need the player's yes. Debug symbols go up when SENTRY_AUTH_TOKEN (and the SENTRY_ORG / SENTRY_PROJECT
+    # variables) exist too.
+    env:
+      CRASH_REPORTS: ${{ secrets.SENTRY_DSN != '' && '1' || '' }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      SENTRY_ENV: release
     steps:
       - name: LF line endings, as tools/setup_windows.ps1 sets for clones
         shell: pwsh
@@ -193,13 +233,15 @@ jobs:
       # MSYS2 UCRT64 as tools/setup_windows.ps1 sets it up (minus the debugger / validation layers; no FFmpeg:
       # the release links make deps-windows' LGPL one), nasm for FFmpeg's VP9 assembly, zip / unzip for the
       # release zip and the compiler download
+      # MSYS2 on C: (NTFS): on the runner's ReFS D: clang.exe (a hard link of clang++.exe) builds .c files as C++
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
+          location: C:\ci-msys2
           update: true
           install: make git curl tar xz diffutils zip unzip
           pacboy: clang:p lld:p binutils:p sdl3:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
-            vulkan-memory-allocator:p nasm:p
+            vulkan-memory-allocator:p nasm:p cmake:p ninja:p uasm:p
       - name: Deps cache
         id: deps
         uses: actions/cache/restore@v4
@@ -217,6 +259,21 @@ jobs:
             build/deps-win
             !build/deps-win/src
           key: ${{ steps.deps.outputs.cache-primary-key }}
+      - name: Crash reports cache
+        id: sentry
+        if: env.CRASH_REPORTS == '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/sentry
+          key: sentry-${{ runner.os }}-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: Crash reports (sentry-native)
+        if: env.CRASH_REPORTS == '1'
+        run: make deps-sentry
+      - uses: actions/cache/save@v4
+        if: env.CRASH_REPORTS == '1' && steps.sentry.outputs.cache-hit != 'true'
+        with:
+          path: build/sentry
+          key: ${{ steps.sentry.outputs.cache-primary-key }}
       - name: Compiler for the player's machine
         run: tools/fetch_zig.sh
       # (make dist: the exe holds no game code, no GPL codec libraries)
@@ -224,6 +281,11 @@ jobs:
       #  manifest, update-windows.txt, which keeps its name)
       - name: Release zip
         run: make -j"$(nproc)" dist
+      - name: Debug symbols to Sentry
+        if: env.CRASH_REPORTS == '1'
+        continue-on-error: true  # (Sentry being down never stops a build)
+        env: { SENTRY_AUTH_TOKEN: '${{ secrets.SENTRY_AUTH_TOKEN }}', SENTRY_ORG: '${{ vars.SENTRY_ORG }}', SENTRY_PROJECT: '${{ vars.SENTRY_PROJECT }}' }
+        run: tools/sentry_symbols.sh build/win-release/lasrecomp.exe build/win-release/lasrecomp.pdb build/win-release/crashpad_handler.exe
       # (the runner's own Python: MSYS2 here has none)
       - name: Third-party notices in the zip (#868)
         shell: pwsh
@@ -264,9 +326,11 @@ jobs:
         with:
           ref: ${{ needs.check.outputs.sha }}
       # MSYS2 CLANGARM64, as nightly.yml's Windows on ARM build
+      # MSYS2 on C: (NTFS): on the runner's ReFS D: clang.exe (a hard link of clang++.exe) builds .c files as C++
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANGARM64
+          location: C:\ci-msys2
           update: true
           install: make git curl tar xz diffutils zip unzip
           pacboy: clang:p lld:p sdl3:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p vulkan-memory-allocator:p
@@ -394,6 +458,13 @@ jobs:
       matrix:
         # (aarch64 only for a test build: check's linux output)
         include: ${{ fromJSON(needs.check.outputs.linux || '[{"arch":"x86_64","runner":"ubuntu-24.04"}]') }}
+    # opt-in crash reports (runtime/crashreport.cpp): built in only when the SENTRY_DSN secret exists; reports
+    # need the player's yes. Debug symbols go up when SENTRY_AUTH_TOKEN (and the SENTRY_ORG / SENTRY_PROJECT
+    # variables) exist too.
+    env:
+      CRASH_REPORTS: ${{ secrets.SENTRY_DSN != '' && matrix.arch == 'x86_64' && '1' || '' }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      SENTRY_ENV: release
     steps:
       - uses: actions/checkout@v4
         with:
@@ -405,8 +476,25 @@ jobs:
         with:
           path: build/linux/${{ matrix.arch }}/deps
           key: deps-linux-${{ matrix.arch }}-${{ hashFiles('tools/linux/build_deps.sh', 'tools/linux/Containerfile') }}
+      - name: Crash reports cache
+        id: sentry
+        if: env.CRASH_REPORTS == '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/linux/x86_64/sentry
+          key: sentry-linux-x86_64-${{ hashFiles('tools/build_sentry.sh', 'tools/linux/Containerfile') }}
       - name: AppImage
         run: make appimage ARCH=${{ matrix.arch }}
+      - name: Debug symbols to Sentry
+        if: env.CRASH_REPORTS == '1'
+        continue-on-error: true  # (Sentry being down never stops a build)
+        env: { SENTRY_AUTH_TOKEN: '${{ secrets.SENTRY_AUTH_TOKEN }}', SENTRY_ORG: '${{ vars.SENTRY_ORG }}', SENTRY_PROJECT: '${{ vars.SENTRY_PROJECT }}' }
+        run: tools/sentry_symbols.sh build/linux/x86_64/game/lasrecomp build/linux/x86_64/game/crashpad_handler
+      - uses: actions/cache/save@v4  # (tools/linux/package.sh built it in the container)
+        if: env.CRASH_REPORTS == '1' && steps.sentry.outputs.cache-hit != 'true'
+        with:
+          path: build/linux/x86_64/sentry
+          key: ${{ steps.sentry.outputs.cache-primary-key }}
       - name: Third-party notices in the AppImage (#868)
         run: python3 tools/notices.py package build/dist/*.AppImage
       # saved once complete (shaderc: build_deps.sh's last part), even when a
@@ -641,7 +729,11 @@ jobs:
             if [ -f ../manifests/appcast-macOS.xml ] && ! ../tools/sparkle_notes.sh ../manifests/appcast-macOS.xml release ../body.md; then
               echo "::warning::release notes not added to appcast-macOS.xml: it keeps the release page link"
             fi
-            gh release upload "$TAG" --clobber * "${MANIFESTS[@]}"
+            # (the files first, then the manifests and feed: a manifest never names a file that isn't up yet. Until
+            #  both are up, the release's Update fails and its Download page has no files: a release published on
+            #  GitHub has that window for the whole build; the draft flow (workflow_dispatch) has none)
+            gh release upload "$TAG" --clobber *
+            [ ${#MANIFESTS[@]} = 0 ] || gh release upload "$TAG" --clobber "${MANIFESTS[@]}"
             gh release edit "$TAG" --notes-file ../notes.md
             gh release view "$TAG" --json url,assets -q '.url, (.assets[] | "\(.name) \(.size)")'
             exit 0

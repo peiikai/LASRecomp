@@ -162,6 +162,8 @@ int plat_proc_wait(PlatProc p, bool block);  // exit code, or -1 while still run
 #define PLAT_PROC_FAST_FAIL 512              // Windows: ended by a security check (0xC0000409, e.g. Control Flow Guard)
 void plat_proc_kill(PlatProc p);             // end it and what it started (then it's gone: no wait)
 bool plat_remove_tree(const char *dir);      // rm -rf
+// rename() that replaces an existing `to` in one step (Windows' rename refuses one). On failure `to` is untouched.
+bool plat_replace_file(const char *from, const char *to);
 // dir is synced to a cloud drive: the service's name ("OneDrive" on Windows: under a OneDrive folder, or a cloud
 // file; "iCloud Drive" on iOS), NULL when not (always on macOS / Linux)
 const char *plat_cloud_synced(const char *dir);
@@ -183,6 +185,15 @@ void plat_crash_handler_install(void);  // per thread where the OS needs it (alt
 // Called by the crash handler (runtime/dispatch.c): true = fault handled (watchpoint), resume.
 bool rt_fault_watch(uint64_t fault_addr, uint64_t host_pc);
 void rt_fault_report(const char *what, uint64_t fault_addr, uint64_t host_pc, uint64_t host_lr) __attribute__((noreturn));
+// The same report without the abort: the platform's handler then hands the crash on (crash reports: crashpad) with
+// the fault's own state, so the report shows the crash itself rather than abort()
+void rt_fault_describe(const char *what, uint64_t fault_addr, uint64_t host_pc, uint64_t host_lr);
+// A fatal error (rt_fatal_trace) about to abort, SIGABRT already back at its default: hands it to crashpad when crash
+// reports are on - Linux: crashpad's SIGABRT handler back; Windows: an exception crashpad sees (it doesn't catch
+// abort()); macOS: nothing (crashpad sees the process end)
+void plat_fatal_handoff(void);
+// lasrecomp.log ("" when the output isn't going to one: runs from a terminal)
+const char *plat_log_path(void);
 
 // ---- phones and tablets (PLAT_TOUCH): what the touch layer asks of the port's platform code
 #if PLAT_TOUCH

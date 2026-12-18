@@ -175,6 +175,18 @@ bool rando_seed_dir_bool(const char *dir, const char *key) {
 
 bool rando_seed_has(const RandoSeed *s, const char *key) { return s && yyjson_obj_get(s->settings, key); }
 
+bool rando_seed_list_has(const RandoSeed *s, const char *key, const char *item) {
+    yyjson_val *a = s ? yyjson_obj_get(s->settings, key) : NULL, *v;
+    size_t i, n;
+    if (yyjson_is_arr(a)) yyjson_arr_foreach(a, i, n, v) if (yyjson_equals_str(v, item)) return true;
+    return false;
+}
+
+int rando_seed_list_len(const RandoSeed *s, const char *key) {
+    yyjson_val *a = s ? yyjson_obj_get(s->settings, key) : NULL;
+    return yyjson_is_arr(a) ? (int)yyjson_arr_size(a) : -1;
+}
+
 bool rando_seed_bool(const RandoSeed *s, const char *key) {
     return s && yyjson_is_true(yyjson_obj_get(s->settings, key));
 }

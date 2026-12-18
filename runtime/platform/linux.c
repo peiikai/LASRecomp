@@ -14,6 +14,7 @@
 #include <execinfo.h>
 #endif
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/userfaultfd.h>
 #include <pthread.h>
 #include <sched.h>
@@ -34,6 +35,7 @@
 #include <unistd.h>
 
 #include "../paths.h"
+#include "../crashreport.h"
 #include "../platform.h"
 #include "posix_log.h"
 
@@ -274,18 +276,24 @@ static void pcore_init(void) {
     int ncpu = CPU_COUNT(&allowed);
     char how[96];
 #if defined(__aarch64__) || defined(__arm__)
-    // arm64: each core's capacity from the device tree; big = every class above the lowest
-    long cap[CPU_SETSIZE], lo = -1, hi = -1;
-    for (int c = 0; c < CPU_SETSIZE; c++) {
-        cap[c] = CPU_ISSET(c, &allowed) ? cpu_sysfs_long(c, "cpu_capacity") : -1;
+    // arm64: each core's capacity from the device tree; big = every class above the lowest, the lowest found among all
+    // the CPU's cores, then the big ones the affinity allows. (Lowest within the affinity alone: Android keeps an app in
+    // front on the "top-app" cpuset, which on a Retroid Pocket Duo is cores 3-7, without its three little cores - its
+    // four mid cores became "little" and every game thread ran on core 7 alone, 30 fps at 960x540 with each frame's
+    // work ~9 ms; cores 3-7: 60.)
+    long cap[CPU_SETSIZE], lo = -1, hi = -1, nconf = sysconf(_SC_NPROCESSORS_CONF);
+    int ncap = nconf > 0 && nconf < CPU_SETSIZE ? (int)nconf : CPU_SETSIZE;
+    for (int c = 0; c < ncap; c++) {
+        cap[c] = cpu_sysfs_long(c, "cpu_capacity");
         if (cap[c] <= 0) continue;
         if (lo < 0 || cap[c] < lo) lo = cap[c];
         if (cap[c] > hi) hi = cap[c];
     }
     if (lo > 0 && hi > lo) {
         CPU_ZERO(&pcore_set);
-        for (int c = 0; c < CPU_SETSIZE; c++)
-            if (cap[c] > lo) { CPU_SET(c, &pcore_set); pcore_n++; }
+        for (int c = 0; c < ncap; c++)
+            if (CPU_ISSET(c, &allowed) && cap[c] > lo) { CPU_SET(c, &pcore_set); pcore_n++; }
+        if (!pcore_n) { fprintf(stderr, "[pcore] the affinity allows only little cores: default scheduling\n"); return; }
         snprintf(how, sizeof how, "cpu_capacity %ld..%ld", lo, hi);
         pcore_log_set(how, ncpu);
         return;
@@ -438,6 +446,7 @@ static void log_to_file_without_terminal(void) {
 
 void plat_cli_begin(void) { cli_keep_stderr(); }
 bool plat_cli_write(const char *s, size_t n) { return cli_write(s, n, g_log_path[0] != 0); }
+const char *plat_log_path(void) { return g_log_path; }
 bool plat_cli_tty(void) { return g_cli_isatty && g_log_path[0]; }
 
 #if defined(__x86_64__)
@@ -529,7 +538,15 @@ void plat_system_info(PlatSysInfo *si) {
     }
     struct sysinfo s;
     if (sysinfo(&s) == 0) si->ram = (uint64_t)s.totalram * s.mem_unit;
-    si->package = getenv("APPIMAGE") ? "AppImage" : NULL;  // (set by the AppImage runtime; its value is a path: not logged)
+    // APPIMAGE / APPDIR are set by the AppImage runtime (their values are paths: not logged), and inherited by what it
+    // starts: a tarball build started from inside one is no AppImage, so the binary must be in APPDIR's mount
+    si->package = NULL;
+    const char *appdir = getenv("APPDIR");
+    char mount[PATH_MAX], exe[PATH_MAX];
+    if (getenv("APPIMAGE") && appdir && realpath(appdir, mount) && realpath("/proc/self/exe", exe)) {
+        size_t n = strlen(mount);
+        if (!strncmp(exe, mount, n) && exe[n] == '/') si->package = "AppImage";
+    }
 }
 
 void plat_init(void) {
@@ -661,6 +678,10 @@ void plat_print_backtrace(void) {
     }
 }
 
+enum { N_CRASH_SIGS = 5 };
+static const int g_crash_sigs[N_CRASH_SIGS] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+static struct sigaction g_prev_action[N_CRASH_SIGS];  // (what was there before ours: crashpad's, or the default)
+
 static void crash_handler(int sig, siginfo_t *si, void *ctx) {
     ucontext_t *uc = ctx;
     static volatile int depth;
@@ -677,7 +698,31 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx) {
     if (rt_fault_watch(fa, pc)) return;
     char what[32];
     snprintf(what, sizeof what, "signal %d", sig);
-    rt_fault_report(what, fa, pc, lr);
+    if (!crashreport_active()) rt_fault_report(what, fa, pc, lr);
+    rt_fault_describe(what, fa, pc, lr);
+    // Then the handler that was installed before ours - crashpad's, when crash reports are on (it writes the report
+    // and ends the process) - with the fault's own state. Otherwise (or if it returns): die of the same signal, back
+    // at the faulting instruction with the default action; a signal something sent (abort(), kill) is raised again.
+    for (int i = 0; i < N_CRASH_SIGS; i++) {
+        if (g_crash_sigs[i] != sig) continue;
+        struct sigaction *o = &g_prev_action[i];
+        if ((o->sa_flags & SA_SIGINFO) && o->sa_sigaction) o->sa_sigaction(sig, si, ctx);
+        else if (!(o->sa_flags & SA_SIGINFO) && o->sa_handler != SIG_DFL && o->sa_handler != SIG_IGN) o->sa_handler(sig);
+    }
+    signal(sig, SIG_DFL);
+    if (si->si_code <= 0 || sig == SIGABRT) raise(sig);
+}
+
+// A fatal error (rt_fatal_trace) about to abort(): the SIGABRT handler from before ours back (crashpad's, when crash
+// reports are on), so the abort reaches it
+void plat_fatal_handoff(void) {
+    if (!crashreport_active()) return;
+    for (int i = 0; i < N_CRASH_SIGS; i++)
+        if (g_crash_sigs[i] == SIGABRT) {
+            struct sigaction *o = &g_prev_action[i];
+            if ((o->sa_flags & SA_SIGINFO) ? o->sa_sigaction != NULL : (o->sa_handler != SIG_DFL && o->sa_handler != SIG_IGN))
+                sigaction(SIGABRT, o, NULL);
+        }
 }
 
 void plat_crash_handler_install(void) {
@@ -686,11 +731,11 @@ void plat_crash_handler_install(void) {
     struct sigaction sa = {0};
     sa.sa_sigaction = crash_handler;
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    sigaction(SIGSEGV, &sa, NULL);
-    sigaction(SIGBUS, &sa, NULL);
-    sigaction(SIGILL, &sa, NULL);
-    sigaction(SIGFPE, &sa, NULL);
-    sigaction(SIGABRT, &sa, NULL);
+    for (int i = 0; i < N_CRASH_SIGS; i++) {
+        struct sigaction old;
+        sigaction(g_crash_sigs[i], &sa, &old);
+        if (old.sa_sigaction != crash_handler) g_prev_action[i] = old;  // (installed again on a reboot: keep the first)
+    }
 }
 
 // ---- child processes
@@ -734,6 +779,7 @@ static int rm_entry(const char *path, const struct stat *sb, int flag, struct FT
     return remove(path) == 0 || errno == ENOENT ? 0 : -1;  // (gone already: e.g. a ._ file macOS removed with its folder on exFAT)
 }
 bool plat_remove_tree(const char *dir) { return nftw(dir, rm_entry, 16, FTW_DEPTH | FTW_PHYS) == 0; }
+bool plat_replace_file(const char *from, const char *to) { return rename(from, to) == 0; }
 const char *plat_cloud_synced(const char *dir) { (void)dir; return NULL; }
 
 // End the process at once, skipping the library teardown: as on Windows, the GPU driver's threads crashed in exit()

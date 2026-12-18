@@ -90,6 +90,7 @@ lasrecomp --play --data-dir ~/Games/LAS --no-update-check --set resolution=2
 | `LARECOMP_WINDOW_POS` | `x,y` | Window position. |
 | `LARECOMP_HIDDEN` | 1 | Never show the window: renders off screen without taking focus. The game also keeps running when unfocused. |
 | `LARECOMP_SCALE` | number | Force the render height in units of 1080 lines (`0.5` = 540 lines, `1` = 1080, `2` = 2160). Overrides the resolution setting. |
+| `LARECOMP_SHARP_UI` | 0 / 1 | `0`: draw the HUD, text and menus at the render resolution, as before. By default they are drawn at the window's size whenever the game image is enlarged. |
 | `LARECOMP_PRESENT_AREA` | 0 | Downscale with one bilinear tap again (as before the area average) when the game renders larger than the window. For A/B shots. |
 | `LARECOMP_WINDOW_SHOT` | frame | Save the final window image (game and menus) at that frame. |
 | `LARECOMP_SHOT_PATH` | file path | Where `LARECOMP_WINDOW_SHOT` (and the start screen shot) is saved. Default `build/window.png`. |
@@ -149,6 +150,8 @@ Comma-separated entries, each starting with a frame:
 | `LARECOMP_PLACE_Y` | number | With `LARECOMP_PLACE`: also set the height. |
 | `LARECOMP_DOORJUMP_TEST` | `frame:cell:side[:centre[:floor]]` | Put Link inside a dungeon doorway to test a door jump; 300 frames later log which cell he is in. See `tools/doorjump_test.sh`. |
 | `LARECOMP_GIVE_ITEM` | `frame:id:count:index[:equip],...` | Give items through the game's own add-item function at that frame. |
+| `LARECOMP_POKE_SAVE` | `off=val[@frame],...` (hex offset and value) | Write live-save bytes once each, after that frame (default 2600). |
+| `LARECOMP_POKE_SAVE_AT` | frame | With `LARECOMP_POKE_SAVE`: the default frame instead of 2600. |
 | `LARECOMP_SET_FLAGS` | `i,j,...` or `i@frame` | Force those event flags (0-2047) on in the loaded save, optionally from a frame on. |
 | `LARECOMP_CHEATS` | any of `hearts,ammo,rupees` | Turn those cheats on for this run (not saved). |
 | `LARECOMP_RANDO_SEED` | seed folder name | Play this randomizer seed (`rando/<name>/`) instead of the one in the settings. Saves go to the seed's own folder unless `LARECOMP_SAVE_DIR` is set. |
@@ -200,7 +203,7 @@ Use it with `LARECOMP_INPUT` (to get into a save) and `LARECOMP_SAVE_DIR` (so th
 
 | Variable | Values | What it does |
 |---|---|---|
-| `LARECOMP_SETTING_AT` | `frame:key=value,...` | Change an in-game menu setting at that frame. Keys: `move_360`, `blur_removal`, `frame_interp`, `powerup_music` (0 / 1), `dpad_mode` (0-2), `text_speed` (0-2), `shadows` (0-5: Off, 0.5x, Default, 2x, 3x, 4x), `enemy_colours` (0-2), `screen_filter` (0-3), and the colour rows `tunic`, `hearts`, `hair`, `shield`, `skin`, `leaves`, `grass`, `sand` (palette name or `#RRGGBB`). |
+| `LARECOMP_SETTING_AT` | `frame:key=value,...` | Change an in-game menu setting at that frame. Keys: `move_360`, `blur_removal`, `frame_interp`, `powerup_music` (0 / 1), `dpad_mode` (0-2), `text_speed` (0-2), `shadows` (0-5: Off, 0.5x, Default, 2x, 3x, 4x), `enemy_colours` (0-2), `screen_filter` (0-3), `audio_out` (0 Stereo, 1 5.1), and the colour rows `tunic`, `hearts`, `hair`, `shield`, `skin`, `leaves`, `grass`, `sand` (palette name or `#RRGGBB`). |
 | `LARECOMP_COSMETICS` | `frame:tunic:hearts,...` | Set the tunic and heart colours (palette name or `#RRGGBB`) at that frame. |
 | `LARECOMP_DAMAGE` | multiplier, or `ohko` | Override the damage taken setting. |
 | `LARECOMP_WALK_SPEED` | multiplier | Override the walk speed setting. |
@@ -214,15 +217,19 @@ Use it with `LARECOMP_INPUT` (to get into a save) and `LARECOMP_SAVE_DIR` (so th
 | `LARECOMP_HINT_SHEET` | 0 / 1 | Force the Hint Sheet on or off. |
 | `LARECOMP_ENEMY_RANDOM` | 0 | Turn a seed's enemy randomizer off. |
 | `LARECOMP_NICE_BOMBS` | 0 | Keep the game's one bomb at a time in a randomizer seed. |
-| `LARECOMP_WEATHER` | `off`, `rain`, `snow`, `storm`, `blizzard`, `random` | Override the weather setting. |
-| `LARECOMP_WEATHER_CYCLE` | 0 / 1 | Turn the weather cycle on. |
+| `LARECOMP_WEATHER` | `off`, `rain`, `snow`, `storm`, `blizzard`, `random`, `on` | Override the weather setting (`on`: the season's weather). |
+| `LARECOMP_WEATHER_CYCLE` | 0 / 1 | Turn the seed's weather cycle on. |
 | `LARECOMP_WEATHER_CYCLE_START` | `rain`, `snow`, `storm`, `blizzard` | A new weather cycle starts with this weather, 20 seconds before the next change. |
 | `LARECOMP_WEATHER_CYCLE_SPEED` | multiplier | Run the weather cycle's clock this many times faster. |
+| `LARECOMP_SEASON` | `cycle` | Turn Season: Cycle on (the seasons go round as you play). |
+| `LARECOMP_SEASON_START` | `spring`, `summer`, `autumn`, `winter` | A save without a season file starts in this season, 20 seconds before the next change. |
+| `LARECOMP_SEASON_SPEED` | multiplier | Run the season clock this many times faster. |
+| `LARECOMP_SEASON_LENGTH` | seconds | Each season lasts this long instead of 15 minutes (the 20-second fade stays). |
 | `LARECOMP_WEATHER_HARM` | 1 | Lightning shocks Link outside a Weather Cycle seed too. |
 | `LARECOMP_WEATHER_PUSH` | 1 | Blizzard wind pushes Link outside a Weather Cycle seed too. |
 | `LARECOMP_MENU_AT` | frame | Open the overlay menu at that frame. |
 | `LARECOMP_MENU_TAB` | page number | The page the overlay menu opens on: `2` Save Editor, `3` Randomizer, `4` Warp, `5` Cheats, `7` Cosmetics, `9` Quit, `10` Reset. Other numbers open Settings on that tab (`0` Video, `1` Audio, `6` Gameplay, `8` Controls, `11` General). |
-| `LARECOMP_MENU_BAR` | entry number | Open the menu bar alone, its cursor on that entry: `0` Settings, `1` Cosmetics, `2` Randomizer, `3` Warp, `4` Save Editor, `5` Cheats, `6` Reset, `7` Quit, `8` the close button. |
+| `LARECOMP_MENU_BAR` | entry number | Open the menu bar alone, its cursor on that entry: `0` Settings, `1` Cosmetics, `2` Randomizer, `3` Warp, `4` Save Editor, `5` Achievements, `6` Cheats, `7` Reset, `8` Quit, `9` the close button. |
 | `LARECOMP_TOUCH_SHOW_INPUT` | 0 / 1 | iPhone, iPad and Android: show scripted input (`LARECOMP_INPUT`) on the touch controls, the buttons lit and the stick moved. |
 | `LARECOMP_UPDATE_TAGS` | `tag,tag,...` | The update check sees these release tags instead of asking GitHub (no network). |
 | `LARECOMP_UPDATE_JSON` | file | The update check reads this saved releases list instead of asking GitHub (the update dialog's changelog too). |
@@ -249,8 +256,12 @@ All of these write to the log (`lasrecomp.log` in the data folder, or the run's 
 | `LARECOMP_LOG_LEVELREQ` | 1 | Log each level change request (level and spawn point). |
 | `LARECOMP_LOG_LINK` | frames | Log Link's position every N frames. |
 | `LARECOMP_LOG_FLAGS` | 1 | Log event flag changes in the loaded save. |
+| `LARECOMP_ACH_LIVE_LOG` | 1 | Log the live achievement tracker: each room Link enters (level, cell, health), each hit, the file's death count, and why a rule whose flag came on was not earned. Also the event challenges: each watched enemy defeated, the swamp attempt and what spoiled it, Bomb Arrows in Master Stalfos's room. |
+| `LARECOMP_ACH_PROBE` | 1 | Log the level's placed enemies: first seen (key, class, hit points, state machine), hit point and state changes, and when each leaves the actor list. |
+| `LARECOMP_ACH_KILL` | `frame:key,...` (key in hex) | Remove those placed actors through the game's own kill at that frame (tests the event challenges). |
 | `LARECOMP_LOG_INTERVAL` | 1 | Log each change of the game's present interval (its 60 / 30 fps mode). |
 | `LARECOMP_LOG_DYNRES` | 1 | Log every dynamic resolution decision, not only the steps. |
+| `LARECOMP_LOG_SHARP_UI` | 1 | Log every frame's sharp UI step (the scene upscaled before the HUD) and the sizes it goes by. |
 | `LARECOMP_LOG_WEATHER` | 1 | Log the weather cycle's clock stopping and going on. |
 | `LARECOMP_LOG_TRACKER` | 1 | Log the Tracker's state for each check, and what the ones out of reach still need, once after each update. |
 | `LARECOMP_METAL_HUD` | 1 | Mac, iPhone and iPad. Set by the app itself when it starts with the Metal HUD setting on; not needed by hand. |
@@ -262,6 +273,20 @@ All of these write to the log (`lasrecomp.log` in the data folder, or the run's 
 | `LARECOMP_DUMP_SHADERS` | 1 | Write each program's game shader code to `build/shaders/` (Metal). |
 | `LARECOMP_SAVE_MSL` | 1 | Write translated shaders to `build/msl/` (Metal) or `build/glsl/` (Vulkan), with the source pc as comments. |
 | `LARECOMP_HLE_SKIP` | text | Turn off the host replacement of game functions whose name contains this text. |
+
+### Crash reports
+
+Only in builds made with `CRASH_REPORTS=1` (release and nightly CI with the `SENTRY_DSN` secret; locally `make
+deps-sentry` first). See `runtime/crashreport.cpp`.
+
+| Variable | Values | What it does |
+|---|---|---|
+| `LARECOMP_SENTRY_DSN` | DSN | Report to this project instead of the build's (a `CRASH_REPORTS=1` build without a DSN reports only with this). |
+| `LARECOMP_SENTRY_ENABLED` | 0 | No crash reporting this run. |
+| `LARECOMP_SENTRY_DEBUG` | 1 | sentry-native's own log lines in the log. |
+| `LARECOMP_SENTRY_ENVIRONMENT` | name | The reports' environment instead of the build's (`release`, `nightly`, `development`). |
+| `LARECOMP_CRASH_TEST` | `segv`, `abort` or `fatal`, then `:<seconds>` | Crash on purpose after that many seconds (default 5), to test the whole path. |
+| `LARECOMP_CRASH_CONSENT_TEST` | `enable` / `disable` | Press that button in the consent window a moment after it opens. |
 
 ## Rendering (shared)
 
@@ -289,8 +314,8 @@ These work on both Metal and Vulkan unless noted.
 | `LARECOMP_NO_FRAME_CLEAR` | 1 (Vulkan: 0 / 1) | Don't clear scene render targets at their first use each frame. On Vulkan the default is no clears on integrated GPUs. |
 | `LARECOMP_TEX_FULLHASH` | 1 | Hash every texture in full each time instead of the faster partial checks. |
 | `LARECOMP_NO_WIDESCREEN` | 1 | Turn the widescreen view off (16:9 framing everywhere). |
-| `LARECOMP_HUD_EDGES` | 1 | The game's HUD at the window's edges, as General > HUD = At edges. |
-| `LARECOMP_NO_HUD_CORNERS` | 1 | Keep the game's HUD in the centred 16:9 box, whatever General > HUD says. |
+| `LARECOMP_HUD_EDGES` | 1 | The game's HUD at the window's edges, as Video > HUD = At edges. |
+| `LARECOMP_NO_HUD_CORNERS` | 1 | Keep the game's HUD in the centred 16:9 box, whatever Video > HUD says. |
 | `LARECOMP_NO_PAUSE_FILL` | 1 | Keep the pause screen's backdrop in the 16:9 box on other window shapes (the game shows around it). |
 | `LARECOMP_WIDE_TEST` | ratio | Pretend the window has this shape, relative to 16:9 (e.g. `1.3125` for 21:9). |
 

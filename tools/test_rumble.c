@@ -10,6 +10,7 @@ static int input_pad_family(void);
 static void input_handle_event(const SDL_Event *e);
 static void input_frame(uint64_t frame);
 static uint64_t input_buttons_now(void);
+static void input_cursor_event(const SDL_Event *e);
 #include "../runtime/hle.h"
 #include "../runtime/ipc.h"
 #undef HLE_FUNC

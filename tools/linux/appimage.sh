@@ -17,7 +17,9 @@ image() {  # arch -> tag (built once, then cached by podman)
 }
 run() {  # image, command...: the checkout mounted at /src
     local img=$1; shift
-    podman run --rm --arch "${img##*:}" -v "$PWD:/src" -w /src -e SYSROOT=/src/build/linux/aarch64/sysroot "$img" "$@"
+    # (crash reports: CI passes CRASH_REPORTS / SENTRY_DSN / SENTRY_ENV through, tools/linux/package.sh)
+    podman run --rm --arch "${img##*:}" -v "$PWD:/src" -w /src -e SYSROOT=/src/build/linux/aarch64/sysroot \
+        -e CRASH_REPORTS -e SENTRY_DSN -e SENTRY_ENV -e GITHUB_REF_NAME "$img" "$@"
 }
 
 if [ "$ARCH" = "$(uname -m)" ]; then  # native: one container of this arch does it all

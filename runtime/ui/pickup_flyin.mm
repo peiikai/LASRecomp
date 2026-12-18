@@ -1,9 +1,9 @@
 // Silent pickups' fly-in (prototype; runtime/hle/silent_pickups.c): a heart piece, Heart Container or Secret Seashell
 // picked up from the ground comes in without the item-get cutscene, and a small card slides in from the left edge for ~2 s instead, below the HUD's
 // hearts (the HUD sits in a 16:9 box centred in the window: the card lines up with its left edge, so ultrawide
-// windows show it beside the hearts too). Drawn by menu.mm under the menu, in the tracker / timer's parchment style
-// with the game's own icons (texpatch_ui_rgba_list, from the player's game files; nothing of the game ships):
-//   Piece of Heart     the heart filling in quarters, "2 / 4"   (4 / 4: "+1 Heart")
+// windows show it beside the hearts too). Drawn by menu.mm under the menu, in the achievement popup's pill and the
+// menu's theme, with the game's own icons (texpatch_ui_rgba_list, from the player's game files; nothing of the game ships):
+//   Piece of Heart     the heart filling in quarters, "2 / 4"   (4 / 4: and "+1 Heart")
 //   Heart Container    a full heart, "+1 Heart"
 //   Secret Seashell    the seashell, "23 / 50" (the seed's own total)
 // (rupees and recovery hearts: no card - the HUD shows them)
@@ -17,6 +17,7 @@
 
 #include "imgui.h"
 #include "i18n.h"
+#include "plastic.h"
 #ifdef __APPLE__
 #import <Metal/Metal.h>
 #endif
@@ -131,18 +132,9 @@ extern "C" bool pickup_flyin_wanted(void) {
     return g_card.on && game_in_play();
 }
 
-// the parchment panel (tracker_overlay.mm / race_overlay.mm style)
-static void panel(ImDrawList *dl, ImVec2 a, ImVec2 z, float u) {
-    float r = 10 * u;
-    dl->AddRectFilled(ImVec2(a.x + 2 * u, a.y + 3 * u), ImVec2(z.x + 2 * u, z.y + 3 * u), IM_COL32(0, 0, 0, 45), r);
-    dl->AddRectFilled(ImVec2(a.x - 2 * u, a.y - 2 * u), ImVec2(z.x + 2 * u, z.y + 2 * u), IM_COL32(0x4A, 0x30, 0x20, 170), r + 2 * u);
-    dl->AddRectFilled(a, z, IM_COL32(0xF3, 0xE6, 0xC6, 200), r);
-    dl->AddRect(a, z, IM_COL32(0xC8, 0x9B, 0x3C, 220), r, 0, 2.0f * u);
-}
-
 // a heart (the HUD's own full / empty heart icons; drawn circles without them): `quarters` 0-4 filled, the rest the
 // HUD's empty heart; quarters fill top left, top right, bottom right, bottom left
-static void heart(ImDrawList *dl, ImVec2 p, float s, int quarters) {
+static void heart(ImDrawList *dl, ImVec2 p, float s, int quarters, ImU32 tint) {
     const Icon &full = g_icon[IC_HEART], &empty = g_icon[IC_HEART_EMPTY];
     ImVec2 c(p.x + s * 0.5f, p.y + s * 0.5f);
     ImVec2 q0[4] = {p, ImVec2(c.x, p.y), c, ImVec2(p.x, c.y)};
@@ -151,9 +143,9 @@ static void heart(ImDrawList *dl, ImVec2 p, float s, int quarters) {
         dl->PushClipRect(q0[i], ImVec2(q0[i].x + s * 0.5f, q0[i].y + s * 0.5f), true);
         const Icon &ic = on ? full : empty;
         if (ic.id) {
-            dl->AddImage(ic.id, p, ImVec2(p.x + s, p.y + s), ic.uv0, ic.uv1);
+            dl->AddImage(ic.id, p, ImVec2(p.x + s, p.y + s), ic.uv0, ic.uv1, tint);
         } else {  // (two circles and a point)
-            ImU32 fill = on ? IM_COL32(0xF0, 0x3A, 0x32, 255) : IM_COL32(0x5A, 0x14, 0x10, 255);
+            ImU32 fill = on ? IM_COL32(0xF0, 0x3A, 0x32, tint >> IM_COL32_A_SHIFT) : IM_COL32(0x5A, 0x14, 0x10, tint >> IM_COL32_A_SHIFT);
             float r = s * 0.26f;
             dl->AddCircleFilled(ImVec2(p.x + s * 0.29f, p.y + s * 0.36f), r, fill);
             dl->AddCircleFilled(ImVec2(p.x + s * 0.71f, p.y + s * 0.36f), r, fill);
@@ -175,60 +167,68 @@ static void image(ImDrawList *dl, int which, ImVec2 p, float s, ImU32 tint) {
 
 extern "C" float hud_corners_left(void);  // (phones: the HUD at the screen corners, runtime/hle/hud_corners.c)
 
+// The card: the achievement popup's pill (achievements_overlay.mm) in the menu's theme, sliding in from the left edge
 extern "C" void pickup_flyin_draw(ImVec2 display, ImFont *font, float scale) {
     if (!g_card.on || inventory_items_page_shown()) return;
     load_icons();
-    double t = now_s() - g_card.t0;
+    float t = (float)(now_s() - g_card.t0);
+    const float end = (float)(kIn + kHold);
     // slide: in from the left edge (ease out), hold, back out (ease in)
-    float k = t < kIn ? (float)(t / kIn) : t < kIn + kHold ? 1.0f : 1.0f - (float)((t - kIn - kHold) / kOut);
+    float k = t < kIn ? t / (float)kIn : t < end ? 1.0f : 1.0f - (t - end) / (float)kOut;
     k = fmaxf(0, fminf(1, k));
     float e = t < kIn ? 1 - (1 - k) * (1 - k) * (1 - k) : k * k * (3 - 2 * k);
 
-    char title[64], value[48];
+    char name[64], title[48], detail[48] = "";
     int it = g_card.item;
     int quarters = 4;
     if (it == IT_HEART_PIECE) {
         int n = g_card.held % 4;
         quarters = n ? n : 4;
-        snprintf(title, sizeof title, "%s", L("Piece of Heart"));
-        if (n) snprintf(value, sizeof value, "%d / 4", n);
-        else snprintf(value, sizeof value, "%s", L("4 / 4   +1 Heart"));
+        snprintf(name, sizeof name, "%s", L("Piece of Heart"));
+        snprintf(title, sizeof title, "%d / 4", n ? n : 4);
+        if (!n) snprintf(detail, sizeof detail, "%s", L("+1 Heart"));
     } else if (it == IT_HEART_CONTAINER) {
-        snprintf(title, sizeof title, "%s", g_card.amount > 1 ? L("Heart Containers") : L("Heart Container"));
-        if (g_card.amount > 1) snprintf(value, sizeof value, L("+%d Hearts"), g_card.amount);
-        else snprintf(value, sizeof value, "%s", L("+1 Heart"));
+        snprintf(name, sizeof name, "%s", g_card.amount > 1 ? L("Heart Containers") : L("Heart Container"));
+        if (g_card.amount > 1) snprintf(title, sizeof title, L("+%d Hearts"), g_card.amount);
+        else snprintf(title, sizeof title, "%s", L("+1 Heart"));
     } else if (it == IT_SEASHELL) {
-        snprintf(title, sizeof title, "%s", L("Secret Seashells"));
-        snprintf(value, sizeof value, "%d / %d", g_card.held, silent_seashell_total());
+        snprintf(name, sizeof name, "%s", L("Secret Seashells"));
+        snprintf(title, sizeof title, "%d / %d", g_card.held, silent_seashell_total());
     } else {
         return;
     }
+    // the heading in small capitals (letters A-Z only: other scripts as they are)
+    for (char *p = name; *p; p++)
+        if (*p >= 'a' && *p <= 'z') *p -= 'a' - 'A';
 
-    float icon = 64 * scale, pad = 14 * scale, gap = 14 * scale;
-    float ts = 28 * scale, vs = 42 * scale;
-    // Baloo's line box is tall: lines placed by their cap height (~0.5 of the size, from ~0.25 down)
-    float tw = title[0] ? font->CalcTextSizeA(ts, FLT_MAX, 0, title).x : 0, vw = font->CalcTextSizeA(vs, FLT_MAX, 0, value).x;
-    float textw = fmaxf(tw, vw);
-    float texth = (title[0] ? ts * 0.62f + 6 * scale : 0) + vs * 0.62f;
-    float h = fmaxf(icon, texth) + 2 * pad, w = pad + icon + gap + textw + pad * 1.4f;
+    float u = scale * 1.25f;
+    float ts = 24 * u, ds = 17 * u, ls = 13 * u;
+    auto width = [&](float s, const char *text) { return text[0] ? font->CalcTextSizeA(s, FLT_MAX, 0, text).x : 0; };
+    float text_width = fmaxf(width(ls, name), fmaxf(width(ts, title), width(ds, detail)));
+    float diameter = 80 * u, w = 94 * u + text_width + 24 * u;
     // the HUD's 16:9 box: the card's resting place is its left edge, below the hearts (3 rows at 20 hearts)
     float bw = fminf(display.x, display.y * 16 / 9), bx = (display.x - bw) * 0.5f;
-    float rest = bx - hud_corners_left() * bw / 1280 + 28 * scale, x = -w - 8 * scale + (rest + w + 8 * scale) * e;
-    float y = display.y * 0.215f;
+    float rest = bx - hud_corners_left() * bw / 1280 + 28 * scale;
+    float x = roundf(-w - 8 * u + (rest + w + 8 * u) * e), y = roundf(display.y * 0.215f);
+
+    const PlasticTheme &th = plastic_theme();
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
-    ImVec2 a(roundf(x), roundf(y)), z(roundf(x + w), roundf(y + h));
-    panel(dl, a, z, scale);
-    ImVec2 ip(a.x + pad, a.y + (h - icon) * 0.5f);
-    if (it == IT_HEART_PIECE) heart(dl, ip, icon, quarters);
-    else if (it == IT_HEART_CONTAINER && g_icon[IC_CONTAINER].id) image(dl, IC_CONTAINER, ip, icon, IM_COL32_WHITE);
-    else if (it == IT_HEART_CONTAINER) heart(dl, ip, icon, 4);
-    else image(dl, IC_SHELL, ip, icon, IM_COL32_WHITE);
-    ImU32 ink = IM_COL32(0x3B, 0x2A, 0x14, 255), sub = IM_COL32(0x6A, 0x4E, 0x2C, 255);
-    float tx = a.x + pad + icon + gap, ty = a.y + (h - texth) * 0.5f;
-    if (title[0]) {
-        dl->AddText(font, ts, ImVec2(roundf(tx), roundf(ty - ts * 0.22f)), sub, title);
-        ty += ts * 0.62f + 6 * scale;
-    }
-    dl->AddText(font, vs, ImVec2(roundf(tx), roundf(ty - vs * 0.22f + 1.2f * scale)), IM_COL32(255, 248, 228, 150), value);
-    dl->AddText(font, vs, ImVec2(roundf(tx), roundf(ty - vs * 0.22f)), ink, value);
+    float r = diameter * 0.5f;
+    dl->AddRectFilled(ImVec2(x + 2 * u, y + 3 * u), ImVec2(x + w + 2 * u, y + diameter + 3 * u), IM_COL32(0, 0, 0, 60), r);
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + diameter), ImGui::ColorConvertFloat4ToU32(th.panel), r);
+    dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + diameter), ImGui::ColorConvertFloat4ToU32(th.ring_sel), r, 0, 2.5f * u);
+    ImVec2 center(x + 40 * u, y + 40 * u);
+    dl->AddCircleFilled(center, 31 * u, ImGui::ColorConvertFloat4ToU32(th.inset));
+    float icon = 42 * u;
+    ImVec2 ip(center.x - icon * 0.5f, center.y - icon * 0.5f);
+    ImU32 tint = IM_COL32_WHITE;
+    if (it == IT_HEART_PIECE) heart(dl, ip, icon, quarters, tint);
+    else if (it == IT_HEART_CONTAINER && g_icon[IC_CONTAINER].id) image(dl, IC_CONTAINER, ip, icon, tint);
+    else if (it == IT_HEART_CONTAINER) heart(dl, ip, icon, 4, tint);
+    else image(dl, IC_SHELL, ip, icon, tint);
+
+    float tx = x + 94 * u, ty = detail[0] ? 0 : 13 * u;  // (no detail line: the two lines centred)
+    dl->AddText(font, ls, ImVec2(tx, y + 9 * u + ty), th.section, name);
+    dl->AddText(font, ts, ImVec2(tx, y + 25 * u + ty), th.title, title);
+    if (detail[0]) dl->AddText(font, ds, ImVec2(tx, y + 52 * u), th.text_dim, detail);
 }

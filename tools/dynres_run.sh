@@ -10,7 +10,7 @@ BIN=$1 TAG=$2 WIN=${3:-1920x1080}; shift 3 2>/dev/null
 O=build/dyn_$TAG; rm -rf "$O"; mkdir -p "$O/save/save_0"
 SAVE_FROM=${SAVE_FROM:-save_backup_20261007/save_0}
 cp "$SAVE_FROM"/savedata0.bin "$SAVE_FROM"/screenshot0.bin "$O/save/save_0/"
-{ printf 'aspect = unlocked\nfullscreen = 0\nshow_fps = 0\nresolution = dynamic\naspect_asked = 1\nmenu_tip_seen = 1\n'
+{ printf 'aspect = unlocked\nfullscreen = 0\nshow_fps = 0\nresolution = dynamic\naspect_asked = 1\n'
   for l in "$@"; do echo "$l"; done; } > "$O/settings.ini"
 ROOMS=(Field_11C Field_03E Field_07M Field_01O Field_06C Field_11C Field_07M Field_03E Field_06C)
 START=2400 STEP=1800  # (keep in step with tools/dynres_log.py)

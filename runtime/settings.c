@@ -34,8 +34,8 @@ const char *const g_screen_filters[N_SCREEN_FILTERS] = {LN("Off"), LN("Game Boy"
 static const char *const k_screen_filter_keys[N_SCREEN_FILTERS] = {"off", "gameboy", "gameboy_color", "grayscale"};  // (else: off)
 const char *const g_audio_outs[N_AUDIO_OUTS] = {LN("Stereo"), LN("5.1")};
 static const char *const k_audio_out_keys[N_AUDIO_OUTS] = {"stereo", "5.1"};  // (else: stereo)
-const char *const g_weathers[N_WEATHERS] = {LN("Off"), LN("Rain"), LN("Snow"), LN("Storm"), LN("Blizzard"), LN("Random")};
-static const char *const k_weather_keys[N_WEATHERS] = {"off", "rain", "snow", "storm", "blizzard", "random"};  // (else: off)
+const char *const g_weathers[N_WEATHERS] = {LN("Off"), LN("Rain"), LN("Snow"), LN("Storm"), LN("Blizzard"), LN("Random"), LN("On")};
+static const char *const k_weather_keys[N_WEATHERS] = {"off", "rain", "snow", "storm", "blizzard", "random", "on"};  // (else: off)
 const char *const g_text_speeds[N_TEXT_SPEEDS] = {LN("Normal"), LN("Fast"), LN("Instant")};
 static const char *const k_text_speed_keys[N_TEXT_SPEEDS] = {"normal", "fast", "instant"};  // (else: normal)
 
@@ -46,6 +46,7 @@ const char *touch_control_name(int i) {
 }
 
 Settings g_settings = {
+    .crash_reports = -1,
     .aspect = ASPECT_UNLOCKED,
     .hud_pos = PLAT_TOUCH ? HUD_EDGES : HUD_CENTERED,  // (phones and tablets: as before the setting, clear of the thumbs)
     .dyn_min = 540,
@@ -59,6 +60,9 @@ Settings g_settings = {
     .rumble_strength = 100,
     .controller_light = true,
     .show_fps = FPS_OFF,
+    .fps = FPS_TARGET_AUTO,
+    .notify_devices = true,
+    .discord_presence = true,
     .fps_corner = FPS_TOP_LEFT,
     .touch_opacity = 0.6f,
     .touch_edit_button = true,
@@ -70,6 +74,7 @@ Settings g_settings = {
     .chaos_letters = CHAOS_LETTERS_MAP,
     .diff_damage = 1.0f,
     .walk_speed = 1.0f,
+    .season_follow = {true, true, true},
     .walk_speed_dungeons = false,
     .upscaler = UPSCALE_SHARP,  // (MetalFX on macOS, AMD FSR 1 on Windows)
     .upscaler_auto = true,
@@ -85,15 +90,19 @@ Settings g_settings = {
 // regionJP/JPja, regionKR/KRkr, regionTW/TWch, regionCN/CNch), and the game picks one from the system language it
 // reads back (runtime/services/am.c), exactly as it does on the console. Codes as the Switch reports them, except for
 // the Chinese ones: the game only recognizes zh-Hans / zh-Hant and falls back to Japanese when told zh-CN / zh-TW.
+// English, Spanish and French are two each, as the console's own setting has them: en-US (USen) / en-GB (EUen), es
+// (EUes) / es-419 (USes), fr (EUfr) / fr-CA (USfr) (issues #916, #1015).
 // Then the menus' own (N_GAME_LANGUAGES on): the game has no text in them, its text stays English.
-const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "es", "fr", "de", "it", "nl", "ru", "ko",
-                                                   "zh-Hans", "zh-Hant", "pt-BR"};
-const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English", "Spanish", "French", "German",
+const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "en-GB", "es", "es-419", "fr", "fr-CA",
+                                                   "de", "it", "nl", "ru", "ko", "zh-Hans", "zh-Hant", "pt-BR"};
+const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English (US)", "English (UK)", "Spanish",
+                                                   "Spanish (Latin America)", "French", "French (Canada)", "German",
                                                    "Italian", "Dutch", "Russian", "Korean", "Chinese (Simplified)",
                                                    "Chinese (Traditional)", "Portuguese (Brazil)"};
-const char *const g_language_endonyms[N_LANGUAGES] = {"Auto", "日本語", "English", "Español", "Français", "Deutsch",
-                                                      "Italiano", "Nederlands", "Русский", "한국어", "简体中文", "繁體中文",
-                                                      "Português (Brasil)"};
+const char *const g_language_endonyms[N_LANGUAGES] = {"Auto", "日本語", "English (US)", "English (UK)", "Español",
+                                                      "Español (Latinoamérica)", "Français", "Français (Canada)",
+                                                      "Deutsch", "Italiano", "Nederlands", "Русский", "한국어", "简体中文",
+                                                      "繁體中文", "Português (Brasil)"};
 
 // A locale name ("es_ES.UTF-8", "zh-Hans-CN", "ja-JP", "zh_TW") -> one of the game's codes, NULL for none of its
 // languages.
@@ -120,6 +129,15 @@ static const char *match_locale(const char *e) {
     static const struct { const char *loc, *code; } map[] = {{"ja", "ja"}, {"ko", "ko"}, {"ru", "ru"}, {"nl", "nl"},
                                                              {"de", "de"}, {"it", "it"}, {"fr", "fr"}, {"es", "es"},
                                                              {"en", "en-US"}, {"pt", "pt-BR"}};
+    // the regional ones, as the console's own setting has them: Spanish with a region other than Spain's (es-MX,
+    // es_AR.UTF-8, es-419) is Latin America's; English from Britain, Ireland, Australia or New Zealand is British;
+    // French from Canada is Canadian
+    char r[4] = {0};
+    if (e[n] == '_' || e[n] == '-')
+        for (size_t k = 0; k < 3 && isalnum((unsigned char)e[n + 1 + k]); k++) r[k] = (char)tolower((unsigned char)e[n + 1 + k]);
+    if (!strcmp(l, "es") && *r && strcmp(r, "es")) return "es-419";
+    if (!strcmp(l, "en") && (!strcmp(r, "gb") || !strcmp(r, "ie") || !strcmp(r, "au") || !strcmp(r, "nz"))) return "en-GB";
+    if (!strcmp(l, "fr") && !strcmp(r, "ca")) return "fr-CA";
     for (size_t i = 0; i < sizeof map / sizeof *map; i++)
         if (!strcmp(l, map[i].loc)) return map[i].code;
     return NULL;
@@ -205,7 +223,8 @@ void settings_resolve_defaults(bool integrated) {
 
 // Keys whose value may be empty (the rest: a line without one is skipped)
 static bool value_optional(const char *key) {
-    return !strcmp(key, "rando_seed") || !strcmp(key, "rando_last") || !strcmp(key, "cosmetics_seed");
+    return !strcmp(key, "rando_seed") || !strcmp(key, "rando_last") || !strcmp(key, "cosmetics_seed") ||
+           !strcmp(key, "season_follow");  // (empty: no row follows the Cycle)
 }
 
 // One setting from a larecomp.ini line (or --set / LARECOMP_SET). false: not a key this version knows.
@@ -239,6 +258,9 @@ static bool settings_apply(const char *key, const char *val) {
         for (int i = 0; i < N_FPS_CORNERS; i++)
             if (!strcmp(val, corners[i])) g_settings.show_fps = i;
     }
+    else if (!strcmp(key, "skip_menu")) g_settings.skip_menu = atoi(val) != 0;
+    else if (!strcmp(key, "notify_devices")) g_settings.notify_devices = atoi(val) != 0;
+    else if (!strcmp(key, "discord_presence")) g_settings.discord_presence = atoi(val) != 0;
     else if (!strcmp(key, "fps_advanced")) g_settings.fps_advanced = atoi(val) != 0;
     else if (!strcmp(key, "fps_corner")) {
         static const char *const corners[] = {"off", "top_left", "top_right", "bottom_left", "bottom_right"};
@@ -246,6 +268,7 @@ static bool settings_apply(const char *key, const char *val) {
             if (!strcmp(val, corners[i])) g_settings.fps_corner = i;
     }
     else if (!strcmp(key, "frame_interp")) g_settings.frame_interp = atoi(val) != 0;
+    else if (!strcmp(key, "achievement_popups")) g_settings.achievement_popups = atoi(val) != 0;
     else if (!strcmp(key, "metal_hud")) g_settings.metal_hud = atoi(val) != 0;
     else if (!strcmp(key, "resolution")) {  // (auto: never chosen, the GPU's default)
         int n = atoi(val);
@@ -272,6 +295,7 @@ static bool settings_apply(const char *key, const char *val) {
         int m = atoi(val);  // (anything else, the old 25 / 50 / 75%: 540)
         g_settings.dyn_min = m == 360 || m == 720 ? m : 540;
     }
+    else if (!strcmp(key, "fps")) g_settings.fps = !strcmp(val, "30") ? FPS_TARGET_30 : !strcmp(val, "60") ? FPS_TARGET_60 : FPS_TARGET_AUTO;
     else if (!strcmp(key, "fps_target")) g_settings.fps_target = !strcmp(val, "30") ? FPS_TARGET_30 : !strcmp(val, "mixed") ? FPS_TARGET_MIXED : FPS_TARGET_60;
     else if (!strcmp(key, "ambient_occlusion")) g_settings.ao_quality = !strcmp(val, "high") ? AO_HIGH : !strcmp(val, "off") ? AO_OFF : AO_SWITCH;
     else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
@@ -321,9 +345,10 @@ static bool settings_apply(const char *key, const char *val) {
     }
     else if (!strcmp(key, "tracker")) g_settings.tracker = atoi(val) != 0;
     else if (!strcmp(key, "tracker_filters")) g_settings.tracker_filters = atoi(val);
-    else if (!strcmp(key, "menu_tip_seen")) g_settings.menu_tip_seen = atoi(val) != 0;
     else if (!strcmp(key, "aspect_asked")) g_settings.aspect_asked = atoi(val) != 0;
+    else if (!strcmp(key, "popups_asked")) g_settings.popups_asked = atoi(val) != 0;
     else if (!strcmp(key, "onedrive_kept")) g_settings.onedrive_kept = atoi(val) != 0;
+    else if (!strcmp(key, "crash_reports")) g_settings.crash_reports = atoi(val) > 0 ? 1 : atoi(val) == 0 ? 0 : -1;
     else if (!strcmp(key, "old_app_asked")) g_settings.old_app_asked = atoi(val) != 0;
     else if (!strcmp(key, "chaos_letters"))
         g_settings.chaos_letters = !strcmp(val, "off") ? CHAOS_LETTERS_OFF : !strcmp(val, "explored") ? CHAOS_LETTERS_EXPLORED : CHAOS_LETTERS_MAP;
@@ -358,6 +383,9 @@ static bool settings_apply(const char *key, const char *val) {
     else if (!strcmp(key, "leaves")) col_parse(&g_settings.leaves, val);
     else if (!strcmp(key, "grass")) col_parse(&g_settings.grass, val), col_fix(&g_settings.grass, COL_SLOT_GRASS);
     else if (!strcmp(key, "sand")) col_parse(&g_settings.sand, val);
+    else if (!strcmp(key, "season")) g_settings.season_cycle = !strcmp(val, "cycle") || !strcmp(val, "random");  // (random: a test build's name)
+    else if (!strcmp(key, "season_follow"))  // (the rows that follow the Cycle: "leaves,grass,sand", "" none)
+        for (int i = 0; i < 3; i++) g_settings.season_follow[i] = strstr(val, (const char *[]){"leaves", "grass", "sand"}[i]) != NULL;
     else if (!strcmp(key, "water")) col_parse(&g_settings.water, val);
     else if (!strcmp(key, "fences")) col_parse(&g_settings.fences, val);
     else if (!strcmp(key, "walls")) col_parse(&g_settings.walls, val), col_fix(&g_settings.walls, COL_SLOT_WALLS);
@@ -533,7 +561,7 @@ void settings_load(void) {
     FILE *f = fopen(SETTINGS_FILE, "r");
     if (f) {
         char line[256];
-        bool tip_key = false, aspect_key = false;
+        bool aspect_key = false, popups_key = false;
         while (fgets(line, sizeof line, f)) {
             line[strcspn(line, "\r\n")] = 0;
             char key[64];
@@ -543,13 +571,14 @@ void settings_load(void) {
             int o = find_override(key);
             if (o >= 0) str_add(&g_ovr[o].file_lines, line);  // (kept for settings_save)
             if (fields != 2 && !value_optional(key)) continue;
-            if (!strcmp(key, "menu_tip_seen")) tip_key = true;
             if (!strcmp(key, "aspect_asked")) aspect_key = true;
+            if (!strcmp(key, "popups_asked")) popups_key = true;
             settings_apply(key, val);
         }
         fclose(f);
-        if (!tip_key) g_settings.menu_tip_seen = true;  // (a settings file from before the note: not a first launch)
         if (!aspect_key) g_settings.aspect_asked = true;  // (likewise: the aspect ratio was chosen already)
+        // (a file from before the question: asked on the next PLAY, unless popups were turned on already)
+        if (!popups_key && g_settings.achievement_popups) g_settings.popups_asked = true;
         LOG("[settings] loaded %s\n", SETTINGS_FILE);
     }
     apply_overrides();
@@ -563,7 +592,7 @@ void settings_load(void) {
 
 // The settings file's text (settings_save writes it)
 static void write_settings(FILE *f) {
-    fprintf(f, "# LAS Recomp settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
+    fprintf(f, "# ReAwakening settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
     fprintf(f, "aspect = %s\n", g_settings.aspect == ASPECT_ORIGINAL ? "original" : "unlocked");
     fprintf(f, "hud = %s\n", g_settings.hud_pos == HUD_EDGES ? "edges" : "centered");
     fprintf(f, "fullscreen = %d\n", g_settings.fullscreen);
@@ -581,9 +610,13 @@ static void write_settings(FILE *f) {
         fprintf(f, "fps_corner = %s\n", corners[c > 0 && c < N_FPS_CORNERS ? c : FPS_TOP_LEFT]);
         fprintf(f, "fps_advanced = %d\n", g_settings.fps_advanced);
     }
+    fprintf(f, "skip_menu = %d\n", g_settings.skip_menu);
+    fprintf(f, "notify_devices = %d\n", g_settings.notify_devices);
+    fprintf(f, "discord_presence = %d\n", g_settings.discord_presence);
     fprintf(f, "frame_interp = %d\n", g_settings.frame_interp);
 #ifdef __APPLE__
     fprintf(f, "metal_hud = %d\n", g_settings.metal_hud);
+    fprintf(f, "achievement_popups = %d\n", g_settings.achievement_popups);
 #endif
     fprintf(f, "upscaler = %s\n", g_settings.upscaler_auto ? "auto" : g_settings.upscaler == UPSCALE_METALFX ? "metalfx" :
                                    g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" : "bilinear");
@@ -597,6 +630,7 @@ static void write_settings(FILE *f) {
     fprintf(f, "resolution = %s\n", g_settings.res_auto ? "auto" : res_name(g_settings.res_mode));
     fprintf(f, "dynamic_resolution = %d\n", g_settings.dyn_res);
     fprintf(f, "dynamic_min = %d\n", g_settings.dyn_min);
+    fprintf(f, "fps = %s\n", g_settings.fps == FPS_TARGET_30 ? "30" : g_settings.fps == FPS_TARGET_60 ? "60" : "auto");
     fprintf(f, "fps_target = %s\n", g_settings.fps_target == FPS_TARGET_30 ? "30" : g_settings.fps_target == FPS_TARGET_MIXED ? "mixed" : "60");
     fprintf(f, "inv_keys = %d\n", g_settings.inv_keys);
     fprintf(f, "dpad_mode = %s\n", g_settings.dpad_mode == DPAD_ITEMS ? "items" : g_settings.dpad_mode == DPAD_MOVE ? "move" : "nothing");
@@ -632,9 +666,10 @@ static void write_settings(FILE *f) {
     fprintf(f, "tracker = %d\n", g_settings.tracker);
     if (g_settings.tracker_filters >= 0) fprintf(f, "tracker_filters = %d\n", g_settings.tracker_filters);
     fprintf(f, "aspect_asked = %d\n", g_settings.aspect_asked);
-    fprintf(f, "menu_tip_seen = %d\n", g_settings.menu_tip_seen);
+    fprintf(f, "popups_asked = %d\n", g_settings.popups_asked);
     fprintf(f, "onedrive_kept = %d\n", g_settings.onedrive_kept);
     fprintf(f, "old_app_asked = %d\n", g_settings.old_app_asked);
+    fprintf(f, "crash_reports = %d\n", g_settings.crash_reports);
     static const char *const letters[] = {"off", "explored", "map"};
     fprintf(f, "chaos_letters = %s\n", letters[g_settings.chaos_letters]);
     fprintf(f, "cheat_hearts = %d\ncheat_ammo = %d\ncheat_rupees = %d\n", g_settings.cheat_hearts, g_settings.cheat_ammo,
@@ -660,6 +695,9 @@ static void write_settings(FILE *f) {
         col_format(cols[i].c, v, sizeof v);
         fprintf(f, "%s = %s\n", cols[i].key, v);
     }
+    fprintf(f, "season = %s\n", g_settings.season_cycle ? "cycle" : "colors");
+    fprintf(f, "season_follow = %s%s%s\n", g_settings.season_follow[0] ? "leaves," : "", g_settings.season_follow[1] ? "grass," : "",
+            g_settings.season_follow[2] ? "sand" : "");
     fprintf(f, "enemy_colours = %s\n", k_enemy_colour_keys[g_settings.enemy_colours]);
     fprintf(f, "screen_filter = %s\n", k_screen_filter_keys[g_settings.screen_filter]);
     fprintf(f, "weather = %s\n", k_weather_keys[g_settings.weather]);

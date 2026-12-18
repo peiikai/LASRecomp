@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "../paths.h"
+#include "../crashreport.h"
 #include "../platform.h"
 #include "darwin_common.h"
 #include "ios_internal.h"
@@ -27,6 +28,7 @@
 void rt_crash_explain(char *out, size_t n, const char *log_path);  // runtime/crash_explain.c
 
 static char g_log_path[1024];
+const char *plat_log_path(void) { return g_log_path; }
 
 // plat_reserve_guest runs from a constructor, before plat_init has opened the log file: what it says is kept here
 // and written into the log once there is one (launched from the home screen, stderr goes nowhere).

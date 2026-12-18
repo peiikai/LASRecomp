@@ -7,6 +7,7 @@ void pace_frame(void);  // once per presented frame, on the presenting thread
 // a pair's end counter (the 16 bytes after its start) is at least 20 ms after it while frames don't fit 60
 uint64_t pace_end_counter(const uint64_t *start_entry, const uint64_t *entry, uint64_t value);
 bool pace_is_slow(void);
+bool pace_held_30(void);  // the game held in its 30 fps mode: the pacer's hold, an FPS target or setting of 30
 uint64_t pace_frames_over(void);  // (stats) frames over 60 fps's budget since the last call
 // any thread: a one-off stall (a load, a save commit, ...; why: for the log): the next second's frames don't count
 // toward holding 30 (pace.c)

@@ -1,4 +1,5 @@
 // Guest address -> recompiled function lookup, and host (HLE) function registry.
+#include "crashreport.h"
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -245,7 +246,8 @@ static const char *host_sym(uint64_t pc, uint64_t *offset) {
     return s ? s : plat_symbol(pc, offset);
 }
 
-void rt_fatal_trace(void) {
+// The crash's text in the log (backtrace, guest registers), the report's log copy, the player's dialog
+static void fatal_text(void) {
     fprintf(stderr, "host backtrace (guest functions are f_<addr>):\n");
     plat_print_backtrace();
     Cpu *c = kernel_current_cpu();
@@ -255,9 +257,16 @@ void rt_fatal_trace(void) {
             fprintf(stderr, "  x%-2d %016llx  x%-2d %016llx  x%-2d %016llx  x%-2d %016llx\n", i, c->x[i], i + 1,
                     c->x[i + 1], i + 2, c->x[i + 2], i + 3, c->x[i + 3]);
     }
+    crashreport_on_crash();  // (before the dialog: the report's copy of the log)
     plat_fatal_notice();
+}
+
+void rt_fatal_trace(void) {
+    fatal_text();
     // our crash handler also catches SIGABRT: without this abort() re-entered it forever (a 5 GB log)
     signal(SIGABRT, SIG_DFL);
+    plat_fatal_handoff();  // (crash reports: abort() goes to crashpad - Linux: its SIGABRT handler back; Windows: an
+                           //  exception, it never sees abort(); macOS: it sees the process end anyway)
     abort();
 }
 
@@ -339,14 +348,23 @@ bool rt_fault_watch(uint64_t fa, uint64_t pc) {
     return true;
 }
 
-void rt_fault_report(const char *what, uint64_t fa, uint64_t pc, uint64_t lr) {
+void rt_fault_describe(const char *what, uint64_t fa, uint64_t pc, uint64_t lr) {
     rt_crash_fault(what, fa, pc);
     uint64_t po = 0, lo = 0;
     const char *ps = host_sym(pc, &po), *ls = host_sym(lr, &lo);
     fprintf(stderr, "\n*** %s accessing %#llx\n    host pc %llx (%s+%llx)\n    host lr %llx (%s)\n", what,
             (unsigned long long)fa, (unsigned long long)pc, ps ? ps : "?", (unsigned long long)po,
             (unsigned long long)lr, ls ? ls : "?");
-    rt_fatal_trace();
+    fatal_text();
 }
 
-void crash_handler_install(void) { plat_crash_handler_install(); }
+void rt_fault_report(const char *what, uint64_t fa, uint64_t pc, uint64_t lr) {
+    rt_fault_describe(what, fa, pc, lr);
+    signal(SIGABRT, SIG_DFL);
+    abort();
+}
+
+void crash_handler_install(void) {
+    crashreport_game_started();
+    plat_crash_handler_install();
+}

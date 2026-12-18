@@ -380,6 +380,7 @@ typedef struct { int id; double pos, step, end, fade; uint64_t start; float gain
 static Voice g_voice[VOICES];
 static int g_nvoice;
 static SDL_AudioStream *g_stream;
+static int g_stream_ch;  // (the channel count its device was opened with)
 static bool g_stream_failed;
 static uint64_t g_idle_since;
 // (the device's pause / resume: never taken by the callback, so SDL's own stream lock and g_lock can't cross)
@@ -446,11 +447,16 @@ void menu_sfx_play_ex(int id, float vgain, float rate, float lowpass, float from
     if (!ensure_loaded() || !g_sfx[id].pcm) { pthread_mutex_unlock(&g_lock); return; }
     if (!g_stream && !g_stream_failed) {
         g_stream_failed = true;
-        SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, RATE};
+        // SDL opens a device at the channel count of its first stream, and every later stream on it shares that
+        // format: asked for at the game's own count (Audio > Output), or the game's 5.1 would get a stereo device
+        // wherever the server takes the count it is asked for (PulseAudio / PipeWire, #1018). The sounds stay
+        // stereo (front left and right on a 5.1 device).
+        int ch = g_settings.audio_out == AUDIO_OUT_51 ? 6 : 2;
+        SDL_AudioSpec spec = {SDL_AUDIO_F32, ch, RATE}, src = {SDL_AUDIO_F32, 2, RATE};
         if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) LOG("[menu_sfx] SDL audio init failed: %s\n", SDL_GetError());
         else if (!(g_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, NULL)))
             LOG("[menu_sfx] SDL audio open failed: %s\n", SDL_GetError());
-        else g_stream_failed = false;
+        else SDL_SetAudioStreamFormat(g_stream, &src, NULL), g_stream_ch = ch, g_stream_failed = false;
     }
     if (!g_stream) { pthread_mutex_unlock(&g_lock); return; }
     // one press, one sound: a more important sound just before drops this one; this drops less important ones
@@ -481,7 +487,17 @@ void menu_sfx_play_ex(int id, float vgain, float rate, float lowpass, float from
     pthread_mutex_unlock(&g_lock);
     if (drop) return;
     pthread_mutex_lock(&g_dev_lock);
-    if (g_paused) g_paused = false, SDL_ResumeAudioStreamDevice(g_stream);
+    if (g_stream && g_paused) g_paused = false, SDL_ResumeAudioStreamDevice(g_stream);
+    pthread_mutex_unlock(&g_dev_lock);
+}
+
+void menu_sfx_match_output(void) {
+    pthread_mutex_lock(&g_dev_lock);
+    pthread_mutex_lock(&g_lock);
+    SDL_AudioStream *st = g_stream && g_stream_ch != (g_settings.audio_out == AUDIO_OUT_51 ? 6 : 2) ? g_stream : NULL;
+    if (st) g_stream = NULL, g_nvoice = 0, g_paused = true;
+    pthread_mutex_unlock(&g_lock);
+    if (st) SDL_DestroyAudioStream(st);  // (g_lock not held: the callback takes it)
     pthread_mutex_unlock(&g_dev_lock);
 }
 

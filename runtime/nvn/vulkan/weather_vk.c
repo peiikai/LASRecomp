@@ -123,9 +123,16 @@ static const char *wx_common =
     "struct PF { vec4 p; vec4 v; vec4 g; };\n"
     "layout(std140, set = 0, binding = 4) uniform PFS { PF pf[161]; };\n"
     "vec3 sk_ground() {\n"
-    "  vec3 s = vec3(0.0);\n"
-    "  if (wx_surface(k.at.xyz, s) && abs(s.y - k.at.y) < 3.0) return vec3(k.at.x, s.y, k.at.z);\n"
-    "  return k.at.xyz;\n"
+    "  float ys[5]; int n = 0;\n"
+    "  for (int i = 0; i < 5; i++) {\n"
+    "    float a = float(i) * 1.5708 + 0.7854, r = i == 4 ? 0.0 : 1.2;\n"
+    "    vec3 s = vec3(0.0), p = k.at.xyz + vec3(cos(a) * r, 0.0, sin(a) * r);\n"
+    "    if (!wx_surface(p, s) || abs(s.y - k.at.y) >= 3.0) continue;\n"
+    "    int j = n++;\n"
+    "    for (; j > 0 && ys[j - 1] > s.y; j--) ys[j] = ys[j - 1];\n"
+    "    ys[j] = s.y;\n"
+    "  }\n"
+    "  return n > 0 ? vec3(k.at.x, ys[(n - 1) / 2], k.at.z) : k.at.xyz;\n"
     "}\n";
 
 // vertex shaders (each: main), then fragment shaders. VO: uv, a; the mark adds the ground point g

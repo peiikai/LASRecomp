@@ -33,6 +33,9 @@ void menu_sfx_tab_item(void);
 void menu_sfx_click_silent(void);
 // Nothing played for a while: the stream pauses (menu_sfx_frame calls it).
 void menu_sfx_idle_check(void);
+// Before the game's stream opens (runtime/services/audio.c): a stream opened for the other Audio > Output closes, so
+// the device opens again at the game's channel count. The next sound opens a new one.
+void menu_sfx_match_output(void);
 // The test hook (LARECOMP_MENU_SFX_TEST=1, main.c): load the sounds now (LARECOMP_NO_AUDIO too) and log each one.
 void menu_sfx_load_now(void);
 

@@ -20,6 +20,7 @@ int rt_gohma_free(void);
 uint32_t rt_gohma_heading(uint64_t gohma, uint32_t track);
 int rt_crashout_skip(uint64_t o);
 void rt_dig_hole(Cpu *c);  // digs.c
+void weather_tree_bonk(void);  // runtime/nvn/weather.c
 uint64_t rt_hole_cap(void);
 void rt_frame_job_kickoff(uint64_t owner);  // delegate_null.c
 void rt_frame_job_finish(uint64_t job);
@@ -49,6 +50,7 @@ int rt_text_snap(void);
     X(DIG_HOLE_SITE) \
     X(HOLE_CAP_SITES_0) \
     X(HOLE_CAP_SITES_1) \
+    X(TREE_BONK_SITE) \
     X(EMPTY_HANDLER_SITE) \
     X(CHOICE_COUNT_SITE) \
     X(FRAME_JOB_KICKOFF_SITES_0) \
@@ -61,7 +63,10 @@ int rt_text_snap(void);
     X(SHAPE_SIM_SITES_1) \
     X(EFFECT_BONE_SITE) \
     X(TEXT_RATE_SITE) \
-    X(TEXT_SNAP_SITE)
+    X(TEXT_SNAP_SITE) \
+    X(MSG_LABEL_SITE) \
+    X(BGM_PLAY_SITE) \
+    X(CUCCO_ATTACK_SITE)
 enum {
 #define X(name) H_##name,
     HOOK_SITES(X)
@@ -133,6 +138,9 @@ int rt_hook(Cpu *c, uint64_t site) {
     case H_DIG_HOLE_SITE:  // DIG_HOLE_SITE - ldr x22, [sp, #8]: a hole was dug
         rt_dig_hole(c);
         return 0;
+    case H_TREE_BONK_SITE:  // TREE_BONK_SITE - mov x19, x0: ObjTree's bonk handler (a dash into it) - its snow
+        weather_tree_bonk();
+        return 0;
     case H_HOLE_CAP_SITES_0:  // HOLE_CAP_SITES - cmp x8, #0x51 / cmp x8, #0x50: dug-hole limit
         (void)subs64(c, c->x[8], rt_hole_cap());
         return 1;
@@ -146,6 +154,21 @@ int rt_hook(Cpu *c, uint64_t site) {
     case H_TEXT_RATE_SITE:  // TEXT_RATE_SITE - str w8, [x0, #0x284]: a message pane's text step (Text speed, #681)
         ST32(c->x[0] + 0x284, rt_text_rate((uint32_t)c->x[8]));
         return 1;
+    case H_MSG_LABEL_SITE: {  // MSG_LABEL_SITE - mov x8, x3: a message looked up by its label (x2, length x3)
+        extern void ach_events_message(uint64_t label, uint64_t len);  // (achievements: ach_events.c)
+        ach_events_message(c->x[2], c->x[3]);
+        return 0;
+    }
+    case H_BGM_PLAY_SITE: {  // BGM_PLAY_SITE - sub sp, sp, #0x100: a song started, x1 -> {name, length}
+        extern void ach_events_bgm(uint64_t name, uint64_t len);  // (achievements: ach_events.c)
+        if (c->x[1]) ach_events_bgm(LD64(c->x[1]), LD64(c->x[1] + 8));
+        return 0;
+    }
+    case H_CUCCO_ATTACK_SITE: {  // CUCCO_ATTACK_SITE - mov w8, #1: a cucco out of life calls its flock
+        extern void ach_events_cucco(void);  // (achievements: ach_events.c)
+        ach_events_cucco();
+        return 0;
+    }
     case H_TEXT_SNAP_SITE:  // TEXT_SNAP_SITE - b.lt: text short of the page's end; Instant takes the "at the end" path
         return rt_text_snap();
     case H_CHOICE_COUNT_SITE: {  // CHOICE_COUNT_SITE - str w8, [x19, #0x1cc4]: a question's answer count (issue #183)

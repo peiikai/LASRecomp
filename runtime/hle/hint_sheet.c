@@ -289,6 +289,8 @@ void hint_sheet_tick(Cpu *c, uint64_t frame) {
     const char *e = next_entry(&i);
     if (!e) { LOG("[hint] no hints.tsv for this seed\n"); return; }
     bool ok = request_common_event(c, e);
+    extern void rando_ach_hint_used(void);  // (No Help Wanted: rando_ach.c)
+    if (ok) rando_ach_hint_used();
     LOG("[hint] shows %s (step %d%s%s)%s\n", e, i, i >= 0 ? ": " : "", i >= 0 ? g_steps[i].loc : "", ok ? "" : " - request failed");
 }
 

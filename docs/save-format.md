@@ -100,7 +100,7 @@ body, update them too, then fix the header CRC.
 
 | Field | Off | Type | Notes | |
 |---|---|---|---|---|
-| Death count | 0x5384 | u16 | copied to header 0x36 | C |
+| Death count | 0x5384 | u16 | copied to header 0x36; counted when the game-over screen is left | V |
 | Player name | 0x5388 | UTF-16LE, 9 units including the null | | V |
 
 ## PlayerStatus (0x54C0-0x561F)
@@ -109,7 +109,7 @@ body, update them too, then fix the header CRC.
 |---|---|---|---|---|
 | Current level | 0x54C0 | char[0x40] | for example `Field`; bytes after the null are leftovers | V |
 | Room / spawn | 0x5500 | char[0x40] | | U |
-| Rupees | 0x5540 | u32 | 0-999 | V |
+| Rupees | 0x5540 | u32 | 0-9999 | V |
 | Current health | 0x5544 | s16 | quarter hearts; keep at or under max. 0 loads as 3 to 10 hearts depending on max | V |
 | Secret Seashells | 0x5548 | u64 bits | one bit per shell location, bits 0-49; count = bits set | V |
 | Heart pieces | 0x5550 | u64 bits | one bit per piece location, bits 0-31 | V |
@@ -126,6 +126,7 @@ body, update them too, then fix the header CRC.
 | Key items, instruments | 0x556C | u32 bits | see below | C |
 | Seashell Sensor | 0x556E | u8 | bit 0 | C |
 | Bottles | 0x5580 | u8 bits | bit n: bottle n holds a fairy | C |
+| Warp points | 0x5578 | u16 bits | bit n: `WarpPoint.gsheet` point n activated (0-3 pedestals, 4-9 Manbo spots and holes) | V |
 | Golden Leaves | 0x5582 | u8 bits | bits 0-4, one per leaf | V |
 | Position, rotation | 0x5584 | f32s | | U |
 | Figurines | 0x55A8 | u32 bits | 0x1 Chain Chomp, 0x2 Goomba, 0x4 Spiny, 0x8 Boo, 0x10 Cheep Cheep, 0x20 Blooper, 0x40 Shy Guy, 0x80 Piranha Plant, 0x100 Pokey, 0x200 BowWow | C |
@@ -177,6 +178,7 @@ Dungeon n uses record 2(n-1) (Tail Cave 0, Bottle Grotto 2, ...). The Color Dung
 |---|---|---|
 | +0 | u8 | small keys |
 | +1 | u8 bits | bit 0 Compass, 1 Dungeon Map, 2 Stone Beak, 3 Nightmare Key |
+| +8 | u64 bits | rooms entered: byte = room number - 1 (01-08), bit = room letter (A-H), so Lv01TailCave_08D is byte 7 bit 3. Set live as Link enters a room; side-view rooms mark every cell they cover (Angler's Tunnel 04AL/04AU and Eagle's Tower 05HL mark 01A). [V] |
 
 ## Event flags (0x5DC0, 256 bytes) [V]
 

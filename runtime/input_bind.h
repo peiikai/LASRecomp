@@ -42,6 +42,11 @@ extern int16_t g_bind_pad[BIND_PAD_COUNT];  // PADB value per Switch button, by 
 // east: A on the bottom) when Confirm button is "Bottom", on every pad
 int bind_pad_host(int slot);
 extern int16_t g_bind_key[BIND_KEY_COUNT];  // SDL_Scancode per input (0 = none)
+// The keyboard's inputs take mouse buttons too (#955: left click attacks, right click shields): BIND_MOUSE + the SDL
+// mouse button (1 left, 2 middle, 3 right, 4 / 5 the side buttons), past every scancode. Not the wheel or the cursor.
+#define BIND_MOUSE 0x1000
+#define BIND_MOUSE_COUNT 5
+static inline int bind_key_mouse(int v) { return v > BIND_MOUSE && v <= BIND_MOUSE + BIND_MOUSE_COUNT ? v - BIND_MOUSE : 0; }
 // The menu's controller shortcuts: one SDL_GamepadButton, or two held together ([1] -1: one; [0] -1: none). Defaults:
 // Home, and Back + Start (Minus + Plus). Physical buttons, not by position.
 extern int8_t g_bind_menu[BIND_MENU_COUNT][2];
@@ -68,7 +73,7 @@ void bind_ui_capture_begin(int act);
 
 const char *bind_input_name(int slot);         // "A", "D-pad Up", "Left stick Up", "Confirm" (LAS Menu)
 const char *bind_pad_label(int host, int fam); // controller button in the pad family's own words (fam: input_pad_family)
-const char *bind_key_label(int scancode);
+const char *bind_key_label(int scancode);       // (a BIND_MOUSE value: "Left click"...)
 int bind_label_family(void);                   // the connected controller's family (also on the start screen)
 int input_family_of_type(int sdl_gamepad_type); // runtime/hle/input.c: 0 Nintendo, 1 Xbox (or labelled like one), 2 PS
 int input_menu_family(uint32_t sdl_joystick_id); // runtime/hle/input.c: our menus' button words for that pad (0: any)
@@ -91,7 +96,8 @@ bool bind_capture_event(const SDL_Event *e);
 // button), 10 refused (a LAS Menu action on a button that opens the menu); *serial bumps
 int bind_last_result(int *dev, int *slot, int *other, int *serial);
 
-// larecomp.ini: bind_pad_<input> / bind_key_<input> (only the ones that differ from the defaults are written);
+// larecomp.ini: bind_pad_<input> / bind_key_<input> (only the ones that differ from the defaults are written; a
+// mouse button: mouse_left, mouse_right, mouse_middle, mouse_x1, mouse_x2);
 // bind_pad_menu1 / bind_pad_menu2 = guide, back+start or none; bind_ui_<action> = south... (all of them when custom)
 bool bind_settings_load(const char *key, const char *val);
 void bind_settings_save(FILE *f);

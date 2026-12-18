@@ -20,6 +20,12 @@ OUT="build/dist/$(dist_name "$VERSION")-$VERSION-linux-$ARCH.AppImage"
 JOBS=$(nproc)
 
 tools/linux/build_deps.sh "$ARCH"
+# opt-in crash reports: CRASH_REPORTS=1 (CI, with SENTRY_DSN; x86-64 only) builds sentry-native for this arch first
+CR_ARGS=()
+if [ "${CRASH_REPORTS:-}" = 1 ] && [ "$ARCH" = x86_64 ]; then
+    SENTRY_PREFIX=$L/sentry tools/build_sentry.sh
+    CR_ARGS=(SENTRY="$L/sentry")
+fi
 
 CROSSCC=clang
 if [ "$ARCH" != "$(uname -m)" ]; then
@@ -31,7 +37,7 @@ else
 fi
 
 # the app alone (the game code is built on the player's machine)
-make -j"$JOBS" B="$B" DEPS="$P" SHADERC=-lshaderc_shared "${MAKEARGS[@]}" "$B/lasrecomp"
+make -j"$JOBS" B="$B" DEPS="$P" SHADERC=-lshaderc_shared "${MAKEARGS[@]}" ${CR_ARGS[@]+"${CR_ARGS[@]}"} "$B/lasrecomp"
 if nm "$B/lasrecomp" | grep ' f_70' >/dev/null; then echo "$B/lasrecomp has game code linked in"; exit 1; fi
 ZIG_TARGET=$ARCH-linux tools/fetch_zig.sh
 
@@ -76,6 +82,16 @@ while [ ${#todo[@]} -gt 0 ]; do
     done
 done
 patchelf --set-rpath '$ORIGIN/../lib' "$APPDIR/usr/bin/lasrecomp"
+# opt-in crash reports (CRASH_REPORTS=1 builds: runtime/crashreport.cpp): crashpad's handler beside the program. It
+# alone uses the system's libcurl to send reports; without one it doesn't start, and the game runs without reports.
+if nm "$B/lasrecomp" | grep ' sentry_init$' >/dev/null; then
+    [ -x "$B/crashpad_handler" ] || { echo "package: crash reports built in, but no $B/crashpad_handler"; exit 1; }
+    cp "$B/crashpad_handler" "$APPDIR/usr/bin/" && llvm-strip --strip-debug "$APPDIR/usr/bin/crashpad_handler"
+    for n in $(needed "$APPDIR/usr/bin/crashpad_handler"); do
+        [[ $n =~ $SYSTEM_LIBS|^libcurl\.so\.4$|^libz\.so\.1$ ]] || [ -e "$APPDIR/usr/lib/$n" ] ||
+            { echo "package: crashpad_handler needs $n, not a base system library"; exit 1; }
+    done
+fi
 if ls "$APPDIR/usr/lib" | grep -iE 'x264|x265|xvid|postproc|vulkan'; then  # (no GPL codecs, no Vulkan loader)
     echo "package: library that must not ship"; exit 1
 fi

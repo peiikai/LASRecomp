@@ -155,8 +155,8 @@ GetMoreRam. More on the iOS app is there too.
 - Sharper shadows, ambient occlusion and Frame Generation, each optional.
 - Shaders are prepared ahead of time, so new areas don't stutter.
 - In-game menu: F1, or Home or Minus + Plus on a controller.
-- Keyboard, controller and touch controls, with every button remappable and a touch layout editor. Button prompts
-  match your controller (Xbox, PlayStation or Nintendo).
+- Keyboard, controller and touch controls, with every button remappable (mouse buttons too) and a touch layout
+  editor. Button prompts match your controller (Xbox, PlayStation or Nintendo).
 - Controller rumble, and the light bar on PlayStation controllers shows Link's health.
 - Stereo or 5.1 surround sound.
 - Play in English, Japanese, Spanish, French, German, Italian, Dutch, Russian, Korean or Chinese (Simplified or
@@ -165,6 +165,8 @@ GetMoreRam. More on the iOS app is there too.
   mirror mode and faster walking.
 - Cosmetics: colours for Link, the grass, water, walls and more, weather (looks only), and Game Boy style filters.
 - Optional run timer, with LiveSplit support.
+- Discord Rich Presence: shows "Playing ReAwakening" on your Discord profile. On by default; turn it off in
+  Settings > Interface > Enable Discord Rich Presence. It only talks to the Discord app on your computer.
 
 ## Building from source
 
@@ -251,6 +253,16 @@ Game files, saves, seeds, settings and logs:
 - `--data-dir <dir>` (or `LARECOMP_DATA_ROOT=<dir>`) overrides all of these.
 - For a bug report, attach `lasrecomp.log` from that folder.
 
+### Crash reports
+
+Release and nightly builds can send a report when the game crashes, but only if you say yes. You're asked once at the
+first start, and you can change it any time in Settings > Interface > Crash reporting.
+
+A report holds your operating system version, CPU type, GPU and driver version, the stack trace, file paths (which
+may include your account name) and the game's log, `lasrecomp.log`, with your home folder written as `~`. Game files,
+saves and seeds are never sent. Reports go to the project's account on [Sentry](https://sentry.io). Builds you make
+yourself never send anything.
+
 ### Resuming game-code builds
 
 If the game-code build is cancelled or interrupted, **Resume game code** continues where it stopped. It also resumes
@@ -289,12 +301,18 @@ without touching the installed game, your game files or your saves.
 - **[@missionfloyd](https://github.com/missionfloyd)** - a much smaller game code build, without debug info (#487)
 - **[@wolfchimneyrock](https://github.com/wolfchimneyrock)** - full speed on ARM Mali graphics (#527), the CPU and GPU working in parallel on Mali (#529), and faster render passes on Mali (#528, #534), a cheaper FSR upscale (#532), the game on the big cores of ARM and Intel hybrid CPUs on Linux (#533), no more flickering grass and shadows on Mali (#546), the game starting on Snapdragon (Adreno) devices (#561), much faster shaders on Mali and Adreno (#562, #563, #579), faster graphics memory on Mali with Mesa (#564), GPU tuning tools for Vulkan (#565), no more memory leak on Arm's Mali driver (#607), smaller shader stacks that keep 4 GB Mali boards from running out of memory (#645), less shader scratch memory on PanVK (#646), and no more white triangles over the Field on PanVK before Mesa 26.1 (#633)
 - **[@bgevko](https://github.com/bgevko)** - an option to keep the area's music during Guardian Acorns and Pieces of Power (#642)
+- **[@kryptalivian](https://github.com/kryptalivian)** - local achievements, with a history log and in-game popups (#864)
+- **[@OtokySan](https://github.com/OtokySan)** - less graphics memory on Mac and iOS: Metal reuses finished uniform buffers instead of making new ones (#975)
 
 **Mobile ports** - special thanks to the people who brought the game to phones and tablets:
 - Android: **[@Nycolazs](https://github.com/Nycolazs)** ([LASRecomp-Android-Plus](https://github.com/Nycolazs/LASRecomp-Android-Plus))
   and **[@mamcjr](https://github.com/mamcjr)** ([LASRecompAndroid](https://github.com/mamcjr/LASRecompAndroid)), the
   Android ports our Android app is built from
 - iOS: **[@ky1vstar](https://github.com/ky1vstar)** - the game on iPhone and iPad (#238)
+
+**Achievement titles** - many achievement titles come from the
+[RetroAchievements set for Link's Awakening DX](https://retroachievements.org/game/5371) by Spaghety, SporyTike and
+others.
 
 Thanks also to everyone who reports issues and tests builds. Your logs and screenshots find most of the bugs.
 
@@ -331,6 +349,8 @@ none of their files are used):
   Linux (CC0, `third_party/monocypher/LICENCE.md`)
 - [yyjson](https://github.com/ibireme/yyjson) by YaoYuan - reads and writes randomizer seed files (MIT,
   `third_party/yyjson/LICENSE`)
+- [borealis](https://github.com/encounter/borealis) by Luke Street - its Discord IPC client, adapted for Discord Rich
+  Presence (MIT, `licenses/borealis.txt`)
 - [rgbcx](https://github.com/richgel999/bc7enc) by Richard Geldreich, Jr. - compresses the randomizer's recoloured chest
   and title logo textures (MIT or public domain, `third_party/rgbcx/LICENSE`)
 - [Sparkle](https://sparkle-project.org) - the macOS app's updater (MIT, `Contents/Resources/Sparkle-LICENSE.txt` in the app)
@@ -360,6 +380,8 @@ none of their files are used):
   ahead-of-time shader approach is what the first-launch shader preparation follows (a shipped list of shader variants,
   built on the player's machine from their own game files)
 - The Switch homebrew community's documentation ([Switchbrew](https://switchbrew.org))
+- **borealis** by encounter (https://github.com/encounter/borealis, MIT) - the crash report setup follows its Sentry
+  module, as used by Dusklight (https://github.com/TwilitRealm/dusklight)
 
 ## Legal
 
@@ -374,7 +396,7 @@ ReAwakening's own code (the recompiler tools, the runtime, the randomizer additi
 Vulkan Memory Allocator (MIT), SMAA (MIT), AMD FSR 1 (MIT), the Baloo 2 and BIZ UDPGothic fonts (SIL OFL 1.1), the Hylia Serif font (free, not for profit), the DejaVu Sans font (Bitstream Vera / DejaVu license), SDL 3 (zlib), FFmpeg (LGPL 2.1+, linked dynamically, and statically in the iOS app), the
 Zig compiler (MIT; its LLVM / Clang / LLD: Apache 2.0 with LLVM exceptions; its C library headers keep their own
 licenses), the iOS kit's Mach-O linker (LLD as built by the Rust project: Apache 2.0 with LLVM exceptions), miniz
-(MIT: the iOS kit and the .ipa it makes), Monocypher (CC0: update signatures), yyjson (MIT: seed files), rgbcx (MIT: randomizer textures), Sparkle (MIT: the macOS updater). The iOS app links SDL 3 and FFmpeg (LGPL 2.1+) statically; the app's `LICENSES/` folder carries each one's licence text, its sources are this repository plus the
+(MIT: the iOS kit and the .ipa it makes), Monocypher (CC0: update signatures), yyjson (MIT: seed files), rgbcx (MIT: randomizer textures), Sparkle (MIT: the macOS updater), sentry-native (MIT) and Crashpad (Apache 2.0: opt-in crash reports). The iOS app links SDL 3 and FFmpeg (LGPL 2.1+) statically; the app's `LICENSES/` folder carries each one's licence text, its sources are this repository plus the
 versions in the table (the LGPL libraries can be relinked: `make deps-ios` builds them from source, `make ipa` the
 app), and the game code library it embeds is built from the player's own game files and never shared. The license covers ReAwakening's code only - it grants
 nothing for Nintendo's game, which you must supply yourself.

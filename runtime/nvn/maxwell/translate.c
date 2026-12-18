@@ -27,7 +27,7 @@ uint32_t maxwell_gmem_chunk_shift;  // 0: one buffer for the whole heap (GLSL; s
 bool maxwell_gmem_lazy;
 bool maxwell_gmem_fs_miss;
 bool maxwell_glsl_stack_vars = true;
-bool maxwell_glsl_structured;  // static stacks + structured control flow by default (exec.c: Mali, Adreno)
+bool maxwell_glsl_structured;  // static stacks + structured control flow by default (exec.c: Mali, Adreno, NVIDIA, Intel, AMD)
 bool maxwell_glsl_fast_minmax;  // the GPU's min / max / clamp for fmin / fmax / saturate (exec.c: Android)
 bool maxwell_glsl_push;  // c1 inlined + push constants by default (exec.c: Mali, Adreno)
 bool maxwell_glsl_push_cb = true;  // the push constants part of it (exec.c: not on Qualcomm's own driver)
@@ -35,6 +35,7 @@ bool maxwell_glsl_tint_branch;  // the recolour code behind a specialization con
 bool maxwell_glsl_quad_deriv;  // fragment quad xor shuffles through derivatives (exec.c: no subgroups in fragment shaders)
 bool maxwell_glsl_quad_ops;  // fragment quad xor shuffles as quad swaps (exec.c: quad operations in fragment shaders)
 bool maxwell_glsl_late_depth;  // fragment shaders that discard write gl_FragDepth (exec.c: Turnip on Adreno 7xx and later)
+bool maxwell_glsl_quad_lod = true;  // (shader.h) quad_lod in GLSL: the driver has ballots in fragment shaders, not Adreno / Mali by default (exec.c)
 const uint8_t *maxwell_const_data;
 uint32_t maxwell_const_size;
 bool maxwell_gmem_mirror;  // (shader.h)
@@ -71,7 +72,9 @@ static void sp(Str *s, const char *fmt, ...) {
 // output colour, in its gamma encoding: for colours whose hue is within ltint[1].y of ltint[1].x (>= 0.5: any) and
 // saturation >= ltint[1].z, the hue goes to ltint[1].x + ltint[0].x + (its distance from ltint[1].x) * ltint[1].w
 // (turns: .w = 1 a plain shift, < 1 also pulls the hues together), saturation * .y, value * .z (kept <= 1 unless it
-// was above). The shading stays: only the colour moves. ltint[2] / [3] (ltint[2].w < 0): a second such change with
+// was above). The shading stays: only the colour moves. ltint[1].z < 0: a whole-map window (the tree canopies) - every
+// colour in the hue window moves, greys included, saturation at least -ltint[1].z, and a value scale above 1 lifts on
+// a curve (1 - (1 - v)^.z, a value above 1 kept) instead of clipping the lit parts to white. ltint[2] / [3] (ltint[2].w < 0): a second such change with
 // its own hue window, made from the same colour (a draw blending two recoloured maps, e.g. grass and sand: each keeps
 // its own; where both windows take a colour, the two results are averaged by weight). `c` is the colour target's
 // expression ("c0" / "o.c0"), v3 / v4 the vector types ("vec3" / "float3").
@@ -79,10 +82,13 @@ static void emit_recolour_window(Str *s, const char *v3, const char *v4, int k, 
     // (rc_hh0 / rc_ss0 / rc_vv0: the colour's HSV) -> r: the changed colour (linear), m: its weight
     sp(s, "    float rc_sd%d = fract(rc_hh0 - ltint[%d].x + 0.5f) - 0.5f, rc_dh%d = abs(rc_sd%d);\n", k, k + 1, k, k);
     sp(s, "    float %s = (ltint[%d].y >= 0.5f ? 1.0f : 1.0f - smoothstep(ltint[%d].y * 0.6f, ltint[%d].y, rc_dh%d)) *\n"
-          "              smoothstep(ltint[%d].z * 0.5f, ltint[%d].z + 1e-4f, rc_ss0);\n", m, k + 1, k + 1, k + 1, k, k + 1, k + 1);
-    sp(s, "    float rc_hh%d = fract(ltint[%d].x + ltint[%d].x + rc_sd%d * ltint[%d].w), rc_ss%d = clamp(rc_ss0 * ltint[%d].y, 0.0f, 1.0f);\n",
-       k + 1, k + 1, k, k, k + 1, k + 1, k);
-    sp(s, "    float rc_vv%d = min(rc_vv0 * ltint[%d].z, max(rc_vv0, 1.0f));\n", k + 1, k);
+          "              (ltint[%d].z < 0.0f ? 1.0f : smoothstep(ltint[%d].z * 0.5f, ltint[%d].z + 1e-4f, rc_ss0));\n",
+       m, k + 1, k + 1, k + 1, k, k + 1, k + 1, k + 1);
+    sp(s, "    float rc_hh%d = fract(ltint[%d].x + ltint[%d].x + rc_sd%d * ltint[%d].w), "
+          "rc_ss%d = clamp(max(rc_ss0 * ltint[%d].y, -ltint[%d].z), 0.0f, 1.0f);\n",
+       k + 1, k + 1, k, k, k + 1, k + 1, k, k + 1);
+    sp(s, "    float rc_vv%d = ltint[%d].z < 0.0f && ltint[%d].z > 1.0f ? max(1.0f - pow(max(1.0f - rc_vv0, 0.0f), ltint[%d].z), rc_vv0) :\n"
+          "              min(rc_vv0 * ltint[%d].z, max(rc_vv0, 1.0f));\n", k + 1, k + 1, k, k, k);
     sp(s, "    %s rc_k%d = clamp(abs(fract(%s(rc_hh%d) + %s(1.0f, 2.0f / 3.0f, 1.0f / 3.0f)) * 6.0f - %s(3.0f)) - %s(1.0f), "
           "%s(0.0f), %s(1.0f));\n", v3, k, v3, k + 1, v3, v3, v3, v3, v3);
     sp(s, "    %s %s = pow(rc_vv%d * mix(%s(1.0f), rc_k%d, %s(rc_ss%d)), %s(2.2f));\n", v3, r, k + 1, v3, k, v3, k + 1, v3);
@@ -149,6 +155,8 @@ typedef struct {
     int nbrx;
     bool uses_brx_t;       // the structured program's brx_t<k> (a BRX's computed target), k < brx_vars
     int brx_vars;
+    bool quad_lod;         // a fragment program whose pixels can exit early: 2D samples take the quad's live LOD (qlod2)
+    bool quad_lod_used;    // qlod2 emitted: the helper goes in the prelude
 } Ctx;
 typedef struct BrxTab BrxTab;
 
@@ -726,7 +734,14 @@ static bool glsl_texs(Ctx *c, uint64_t w, bool fetch, int *slot_out, char *call,
         case 0: slot = tex_slot(c, index, TEXTYPE_1D, false, false); co[0] = fa;
             glsl_sample(c, call, slot, co, NULL, NULL, 0, NULL, NULL); break;
         case 1: slot = tex_slot(c, index, TEXTYPE_2D, false, false); co[0] = fa; co[1] = fb;
-            glsl_sample(c, call, slot, co, NULL, NULL, 0, NULL, NULL); break;
+            glsl_sample(c, call, slot, co, NULL, NULL, 0, NULL, NULL);
+            if (c->quad_lod && !strncmp(call, "texture(", 8)) {  // (qlod2) same arguments
+                char q[4096];
+                snprintf(q, sizeof q, "qlod2(%s", call + 8);
+                strcpy(call, q);
+                c->quad_lod_used = true;
+            }
+            break;
         case 2: slot = tex_slot(c, index, TEXTYPE_2D, false, false); co[0] = fa; co[1] = fb;
             glsl_sample(c, call, slot, co, NULL, NULL, 1, "0.0f", NULL); break;
         case 3: slot = tex_slot(c, index, TEXTYPE_2D, false, false); co[0] = fa; co[1] = fa1;
@@ -807,7 +822,9 @@ static void emit_texs(Ctx *c, uint64_t w, bool fetch) {
         case 0: slot = tex_slot(c, index, TEXTYPE_1D, false, false);
             sprintf(call, "t%d.sample(s%d, %s)", slot, slot, F(A)); break;
         case 1: slot = tex_slot(c, index, TEXTYPE_2D, false, false);
-            sprintf(call, "t%d.sample(s%d, %s)", slot, slot, UV2(slot, F(A), F(Bv))); break;
+            if (c->quad_lod) c->quad_lod_used = c->uses_lane = true, sprintf(call, "qlod2(t%d, s%d, %s, lane)", slot, slot, UV2(slot, F(A), F(Bv)));
+            else sprintf(call, "t%d.sample(s%d, %s)", slot, slot, UV2(slot, F(A), F(Bv)));
+            break;
         case 2: slot = tex_slot(c, index, TEXTYPE_2D, false, false);
             sprintf(call, "t%d.sample(s%d, %s, level(0))", slot, slot, UV2(slot, F(A), F(Bv))); break;
         case 3: slot = tex_slot(c, index, TEXTYPE_2D, false, false);
@@ -892,6 +909,12 @@ static void emit_tex(Ctx *c, uint64_t w, bool bindless) {
         if (aoffi) { c->reg_used[p2] = 1; sprintf(offv, "int2(int(r%d << 28) >> 28, int(r%d << 24) >> 28)", p2, p2); offp = offv; p2++; }
         if (dc) { c->reg_used[p2] = 1; sprintf(drv, "as_type<float>(r%d)", p2); drp = drv; p2++; }
         glsl_sample(c, gcall, slot, co, layp, drp, lk, lodp, offp);
+        if (c->quad_lod && type == TEXTYPE_2D && !dc && !lod_mode && !aoffi && !strncmp(gcall, "texture(", 8)) {  // (qlod2)
+            char q[4096];
+            snprintf(q, sizeof q, "qlod2(%s", gcall + 8);
+            strcpy(gcall, q);
+            c->quad_lod_used = true;
+        }
         write_tex_result(c, slot, gcall, mask, d, RZ, false, false);
         return;
     }
@@ -926,6 +949,8 @@ static void emit_tex(Ctx *c, uint64_t w, bool bindless) {
     if (dc)
         sprintf(call, "float4(t%d.sample_compare(s%d, %s%s%s, %s%s%s))", slot, slot, cexpr, array ? ", " : "",
                 layer, dref, lod, off);
+    else if (c->quad_lod && type == TEXTYPE_2D && !lod_mode && !aoffi)
+        c->quad_lod_used = c->uses_lane = true, sprintf(call, "qlod2(t%d, s%d, %s, lane)", slot, slot, cexpr);
     else
         sprintf(call, "t%d.sample(s%d, %s%s%s%s%s)", slot, slot, cexpr, array ? ", " : "", layer, lod, off);
     write_tex_result(c, slot, call, mask, d, RZ, false, false);
@@ -2218,12 +2243,30 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     Str s = {0};
     sp(&s, "#version 460\n");  // (the prelude's first line; an extension directive has to follow it)
     if (info->uses_gmem && maxwell_gmem_chunk_shift && maxwell_gmem_lazy) sp(&s, "#extension GL_EXT_buffer_reference : require\n");
-    if (c->quad_ops_used) sp(&s, "#extension GL_KHR_shader_subgroup_quad : require\n");
+    if (c->quad_ops_used || (c->quad_lod_used && maxwell_glsl_quad_ops)) sp(&s, "#extension GL_KHR_shader_subgroup_quad : require\n");
+    if (c->quad_lod_used) sp(&s, "#extension GL_KHR_shader_subgroup_ballot : require\n");
     sp(&s, "%s", glsl_prelude + sizeof "#version 460\n" - 1);
     static int exact = -1;
     if (exact < 0) exact = getenv("LARECOMP_VK_EXACT_H2F") && atoi(getenv("LARECOMP_VK_EXACT_H2F")) != 0;
     sp(&s, "%s%s", !exact && (stage == STAGE_FRAGMENT || stage == STAGE_COMPUTE) ? glsl_h2f_native : glsl_h2f_exact,
        glsl_prelude_half);
+    // (quad_lod) as the MSL qlod2; the subgroup's quads are its lanes 4k..4k+3, xor 1: x, 2: y. No live neighbour: the
+    // implicit sample rather than level 0 - Vulkan leaves it to the driver whether helper pixels count in a ballot (RADV
+    // leaves them out), so a lone pixel at a triangle's edge lands here with good derivatives from its helpers. Where
+    // fragment quad xors are quad swaps (maxwell_glsl_quad_ops), the neighbours come from those too: a driver that does
+    // count helpers in the ballot has them take part in quad swaps, not promised for subgroupShuffleXor.
+    if (c->quad_lod_used)
+        sp(&s, "vec4 qlod2(sampler2D t, vec2 uv) {"
+               " uint l = gl_SubgroupInvocationID, q = l & 3u; uvec4 b = subgroupBallot(true); uint m = (b[l >> 5] >> (l & 28u)) & 15u;"
+               " %s"
+               " bool ax = ((m >> (q ^ 1u)) & 1u) != 0u, ay = ((m >> (q ^ 2u)) & 1u) != 0u, ad = ((m >> (q ^ 3u)) & 1u) != 0u;"
+               " if (m == 15u) return texture(t, uv);"
+               " vec2 dx = nx - uv, dy = ny - uv;"
+               " if (ax && ay) {} else if (ax) dy = vec2(-dx.y, dx.x); else if (ay) dx = vec2(dy.y, -dy.x);"
+               " else if (ad) dx = dy = (nd - uv) * 0.70710678f; else return texture(t, uv);"
+               " return textureGrad(t, uv, dx, dy); }\n",
+           maxwell_glsl_quad_ops ? "vec2 nx = subgroupQuadSwapHorizontal(uv), ny = subgroupQuadSwapVertical(uv), nd = subgroupQuadSwapDiagonal(uv);"
+                                 : "vec2 nx = subgroupShuffleXor(uv, 1u), ny = subgroupShuffleXor(uv, 2u), nd = subgroupShuffleXor(uv, 3u);");
     if (c->quad_used)  // (maxwell_glsl_quad_deriv) the quad neighbour's value: v + its fine derivative, by the pixel's side
         sp(&s, "float qswap1(float v) { float d = dFdxFine(v); return (int(gl_FragCoord.x) & 1) == 0 ? v + d : v - d; }\n"
                "float qswap2(float v) { float d = dFdyFine(v); return (int(gl_FragCoord.y) & 1) == 0 ? v + d : v - d; }\n"
@@ -3227,6 +3270,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     uint8_t *label = calloc(end + 4, 1);
     label[1] = 1;
     bool any_branch = false;
+    int exits = 0;
     for (size_t i = 0; i < end; i++) {
         if (i % 4 == 0) continue;
         uint64_t w = ((const uint64_t *)code)[i];
@@ -3244,11 +3288,25 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
             any_branch = true;
             if (!brx_table_labels(c, code, i, end, blob, max_size, label)) memset(label, 1, end);
         }
+        if ((w & 0xfff0000000000000ull) == 0xe300000000000000ull)  // EXIT: a guarded one counts as two (pixels can leave)
+            exits += ((w >> 16) & 15) == PT ? 1 : 2;
         if ((w & 0xfff8000000000000ull) == 0xf0f8000000000000ull || (w & 0xfff0000000000000ull) == 0xe340000000000000ull ||
             (w & 0xfff0000000000000ull) == 0xe350000000000000ull)
             any_branch = true;
         (void)is_branch_target_op;
     }
+    // quad_lod: a fragment program whose pixels can exit early (a guarded EXIT, or more than one) takes the LOD of its 2D
+    // samples from the live pixels of its quad. The game's decals (Slime Eye's shadow in Key Cavern, #1022) discard and
+    // exit the pixels outside their box, then sample with coordinates computed after that. On Metal and Vulkan the
+    // pixels next to the ones that left took their derivatives from them (undefined; an emulator that demotes KIL to a
+    // helper and keeps it running draws it clean), so a far mip drew a thin dark line around the box. It's the leaving that
+    // breaks them, not KIL (a Vulkan 1.3 discard is a demote to a helper). In a quad with three live pixels the fourth
+    // has left too, so only all four take the plain sample. LARECOMP_NO_QUAD_LOD=1: off. GLSL: only with ballots and
+    // shuffles in fragment shaders (exec.c).
+    if (stage == STAGE_FRAGMENT && exits > 1) c->quad_lod = true;
+    static int no_quad_lod = -1;
+    if (no_quad_lod < 0) no_quad_lod = getenv("LARECOMP_NO_QUAD_LOD") != NULL;
+    if (no_quad_lod || (c->glsl && (!maxwell_glsl_quad_lod || maxwell_glsl_quad_deriv))) c->quad_lod = false;
     if (any_branch && c->glsl) {
         static int ss = -1;
         if (ss < 0) { const char *e = getenv("LARECOMP_VK_STATIC_STACKS"); ss = e ? atoi(e) != 0 : maxwell_glsl_structured; }
@@ -3346,6 +3404,16 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     sp(&s, "static inline float fswzadd(float a, float b, uint swz, uint lane) { uint m = (swz >> ((lane & 3u) * 2u)) & 3u; float ma = m == 1u ? -1.0f : (m == 3u ? 0.0f : 1.0f); float mb = m == 2u ? -1.0f : 1.0f; return a * ma + b * mb; }\n");
     sp(&s, "static inline uint2 rsc(uint2 c, float4 s) { return (s.x == 1.0f && s.y == 1.0f) ? c : uint2(floor((float2(c) + 0.5f) * s.xy)); }\n");
     sp(&s, "static inline float2 uvs(float2 uv, float4 s) { return (s.z == 1.0f && s.w == 1.0f) ? uv : min(uv, 1.0f) * s.zw; }\n");
+    if (c->quad_lod_used)  // (quad_lod) gradients from the live pixels of the quad; all four live: as before
+        sp(&s, "template <typename T> static inline decltype(T().sample(sampler(), float2())) qlod2(T t, sampler sm, float2 uv, uint lane) {"
+               " uint q = lane & 3u, m = uint(static_cast<quad_vote::vote_t>(quad_active_threads_mask()));"
+               " float2 nx = quad_shuffle_xor(uv, ushort(1)), ny = quad_shuffle_xor(uv, ushort(2)), nd = quad_shuffle_xor(uv, ushort(3));"
+               " bool ax = (m >> (q ^ 1u)) & 1u, ay = (m >> (q ^ 2u)) & 1u, ad = (m >> (q ^ 3u)) & 1u;"
+               " if (m == 15u) return t.sample(sm, uv);"
+               " float2 dx = nx - uv, dy = ny - uv;"
+               " if (ax && ay) {} else if (ax) dy = float2(-dx.y, dx.x); else if (ay) dx = float2(dy.y, -dy.x);"
+               " else if (ad) dx = dy = (nd - uv) * 0.70710678f; else return t.sample(sm, uv, level(0));"
+               " return t.sample(sm, uv, gradient2d(dx, dy)); }\n");
     sp(&s, "static inline float2 hx(uint v, uint swz) { if (swz == 1u) return float2(as_type<float>(v)); float2 h = float2(as_type<half2>(v)); return swz == 2u ? h.xx : swz == 3u ? h.yy : h; }\n");
     // merges on half2 lanes rather than with integer masks: on an M1 (macOS 15.0.1) the Metal compiler miscompiled
     // (old & 0xFFFF0000u) | lo in Link's body shader - the merged low half read back as a constant 512.0 and Link
