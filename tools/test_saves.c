@@ -1,5 +1,6 @@
 // Save bundles (runtime/saves.c) on synthetic saves, without game data: export, inspect and import (backups,
-// sidecars, seeds, damaged saves, unsafe names, a different seed by the same name, many seeds, cut-off imports).
+// sidecars, seeds, damaged saves, unsafe names, a different seed by the same name, many seeds, cut-off imports, loose
+// saves, the Android fork's export).
 //
 // make build/miniz/.fetched && cc -O1 -g -Iruntime -Ibuild/miniz $(pkg-config --cflags sdl3) tools/test_saves.c \
 //   runtime/saves.c runtime/zipfile.c build/miniz/miniz.c $(pkg-config --libs sdl3) -o build/test-saves && build/test-saves
@@ -15,6 +16,7 @@
 #include "game_addresses.h"
 #include "saves.h"
 #include "zipfile.h"
+#include "test_saves_fork_zip.h"
 
 const GameVersion *game_version_of(const char *game_dir) { (void)game_dir; return NULL; }  // (no game files here)
 bool plat_remove_tree(const char *dir) {
@@ -404,6 +406,25 @@ int main(void) {
         // a seed that isn't here any more: refused
         snprintf(ll.f[2].to_seed, sizeof ll.f[2].to_seed, "Gone");
         CHECK(!saves_loose_import(&ll, err, sizeof err));
+    }
+    saves_loose_free(&ll);
+
+    // ---- the Android fork's Export saves ZIP (#1067) into a new data folder F, as after reinstalling
+    char F[300], fz[400];
+    snprintf(F, sizeof F, "%s/F", root), snprintf(fz, sizeof fz, "%s/Links-Awakening-saves.zip", E);
+    mkdirs(F);
+    write_bytes(fz, fork_export_zip, sizeof fork_export_zip, t0);
+    chdir(F);
+    const char *fp[1] = {fz};
+    CHECK(!saves_is_bundle(fz));
+    CHECK(saves_loose_inspect(fp, 1, &ll) && ll.n == 3);
+    if (ll.n == 3) {
+        for (int i = 0; i < 3; i++) CHECK(!ll.f[i].problem && ll.f[i].take && ll.f[i].to_slot == i);
+        CHECK(!strcmp(ll.f[1].name, "Links-Awakening-saves.zip: savedata1.bin"));
+        CHECK(saves_loose_import(&ll, err, sizeof err));
+        CHECK(tag_of("save/save_0/savedata0.bin") == 70 && tag_of("save/save_0/savedata1.bin") == 71);
+        CHECK(tag_of("save/save_0/savedata2.bin") == 72 && exists("save/save_0/screenshot1.bin"));
+        CHECK(!exists("backups") && !exists("cache/saves-loose.zip"));
     }
     saves_loose_free(&ll);
 
