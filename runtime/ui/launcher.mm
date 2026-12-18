@@ -1995,12 +1995,22 @@ static std::string g_df_pick;     // the folder picked (g_lock: the dialog calls
 static bool data_move_active(void) { return g_df != DF_NONE; }  // (asked, moving, or about to restart)
 // A quit during a move (the window closed, Cmd-Q, Sparkle quitting the app to install an update) doesn't cut it off
 // half-way: while it copies or checks, the move is cancelled (the copy removed, the data stays where it was); once the
-// switch is made, its last step (removing the old copy) finishes. Then the app quits.
+// switch is made, its last step (removing the old copy) finishes. Then the app quits. A second quit (a move stuck on a
+// drive that went away) quits at once: the move's notes finish or undo it at the next start (paths.c).
 static bool g_quit_after_move;
+static uint64_t g_quit_after_move_at;  // (when that quit came: SDL_GetTicks)
 static uint64_t g_df_sparkle_at;  // (when Sparkle was asked to restart the app: SDL_GetTicks)
 static RtDataTarget g_df_t;
 static const char *g_df_cloud;    // the folder picked is synced to a cloud drive too (its name; NULL: not)
 static std::atomic<int> g_df_step{0}, g_df_result{0};  // result: 0 running, 1 moved, -1 failed
+// The quit that waited goes on once the move is done or undone. Checked every loop, drawn or not (a minimised window
+// draws no frames)
+static void quit_if_move_ended(void) {
+    if (!g_quit_after_move || g_df_result == 0) return;
+    fprintf(stderr, "[launcher] the data folder move ended: quitting\n");
+    fflush(stderr);
+    exit(0);
+}
 static std::atomic<float> g_df_frac{0};
 static char g_df_err[600];
 static bool g_df_auto_move, g_df_auto_fresh;  // (test: LARECOMP_LAUNCHER_DATA_PICK=<folder>:move / :fresh)
@@ -2170,11 +2180,7 @@ static void data_folder_popup(float s) {
             if (ImGui::Button(L("Cancel"), bw) || (esc && !g_df_cancelling)) g_df_cancelling = true, rt_data_move_cancel();
             ImGui::EndDisabled();
         }
-        if (r != 0 && g_quit_after_move) {  // (the move is done or undone: the quit that waited goes on)
-            fprintf(stderr, "[launcher] the data folder move ended: quitting\n");
-            fflush(stderr);
-            exit(0);
-        }
+        if (r != 0) quit_if_move_ended();
         if (r == 1) df_restart();
         else if (r == -1 && g_df_cancelling) close = true;  // (cancelled: nothing to report)
         else if (r == -1) g_df = DF_FAILED;
@@ -2864,7 +2870,14 @@ extern "C" void launcher_run(const char *root) {
             if (!launcher_pad_event(e)) ImGui_ImplSDL3_ProcessEvent(&e);
             if (e.type == SDL_EVENT_QUIT) {
                 if (g_df != DF_MOVING) exit(0);
+                if (g_quit_after_move && SDL_GetTicks() - g_quit_after_move_at > 500) {
+                    fprintf(stderr, "[launcher] second quit during the data folder move: quitting now, the next start "
+                                    "finishes or undoes it\n");
+                    fflush(stderr);
+                    exit(0);
+                }
                 if (!g_quit_after_move) {
+                    g_quit_after_move_at = SDL_GetTicks();
                     bool undo = g_df_step < 2 && g_df_result == 0;
                     fprintf(stderr, "[launcher] quit during the data folder move: %s first\n",
                             undo ? "cancelling it" : "finishing it");
@@ -2873,6 +2886,7 @@ extern "C" void launcher_run(const char *root) {
                 g_quit_after_move = true;
             }
         }
+        quit_if_move_ended();
         if (ui_in_background()) { SDL_Delay(50); continue; }  // (iOS: a Metal drawable there is an error)
         // extraction finished: re-check, load the background
         pthread_mutex_lock(&g_lock);
