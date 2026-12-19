@@ -25,6 +25,7 @@
 #include <dirent.h>
 #ifdef __ANDROID__
 #include <sys/sysinfo.h>  // (android_import_ram_ok)
+#include "vk_compat.h"
 #endif
 
 VkG g_vk;
@@ -231,7 +232,55 @@ static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name) {
     return false;
 }
 
-// Discrete GPU first (LARECOMP_GPU=<index> picks one), needs Vulkan 1.3 and a queue that can present.
+#ifdef __ANDROID__
+static char compat_missing[512];  // (the extensions the last refused GPU lacks, for the fatal message)
+// The version to use a device as: 1.3, or 1.1 / 1.2 when it has the extensions for the rest (vk_compat.h). 0: can't be used.
+// LARECOMP_VK_API=1.1 / 1.2 (test): a newer driver used as that version, through its extensions.
+static uint32_t device_api(VkPhysicalDevice pd, const VkPhysicalDeviceProperties *p) {
+    const char *e = getenv("LARECOMP_VK_API");
+    uint32_t cap = e && !strcmp(e, "1.1") ? VK_API_VERSION_1_1 : e && !strcmp(e, "1.2") ? VK_API_VERSION_1_2 : VK_API_VERSION_1_3;
+    uint32_t api = VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(p->apiVersion), VK_API_VERSION_MINOR(p->apiVersion), 0);
+    if (api > cap) api = cap;
+    if (api >= VK_API_VERSION_1_3) return api;
+    uint32_t n = 0;
+    vkEnumerateDeviceExtensionProperties(pd, NULL, &n, NULL);
+    VkExtensionProperties *ep = calloc(n ? n : 1, sizeof *ep);
+    vkEnumerateDeviceExtensionProperties(pd, NULL, &n, ep);
+    bool ok = vk_compat_ok(api, ep, n, compat_missing, sizeof compat_missing);
+    free(ep);
+    if (ok) return api;
+    LOG("[vk] %s: Vulkan 1.%u, can't be used%s%s\n", p->deviceName, VK_API_VERSION_MINOR(api),
+        compat_missing[0] ? ", missing: " : "", compat_missing);
+    return 0;
+}
+
+// Below 1.3 the extensions' functions stand in for the core ones the backend calls (after volkLoadDevice)
+static void compat_aliases(void) {
+    if (g_vk.api < VK_API_VERSION_1_3) {
+        vkCmdBeginRendering = vkCmdBeginRenderingKHR;
+        vkCmdEndRendering = vkCmdEndRenderingKHR;
+        vkCmdPipelineBarrier2 = vkCmdPipelineBarrier2KHR;
+        vkQueueSubmit2 = vkQueueSubmit2KHR;
+        vkCmdWriteTimestamp2 = vkCmdWriteTimestamp2KHR;
+        vkCmdSetCullMode = vkCmdSetCullModeEXT;
+        vkCmdSetFrontFace = vkCmdSetFrontFaceEXT;
+        vkCmdSetPrimitiveTopology = vkCmdSetPrimitiveTopologyEXT;
+        vkCmdSetDepthTestEnable = vkCmdSetDepthTestEnableEXT;
+        vkCmdSetDepthWriteEnable = vkCmdSetDepthWriteEnableEXT;
+        vkCmdSetDepthCompareOp = vkCmdSetDepthCompareOpEXT;
+        vkCmdSetStencilTestEnable = vkCmdSetStencilTestEnableEXT;
+        vkCmdSetStencilOp = vkCmdSetStencilOpEXT;
+        vkCmdSetPrimitiveRestartEnable = vkCmdSetPrimitiveRestartEnableEXT;
+        vkCmdSetDepthBiasEnable = vkCmdSetDepthBiasEnableEXT;
+    }
+    if (g_vk.api < VK_API_VERSION_1_2) {
+        vkWaitSemaphores = vkWaitSemaphoresKHR;
+        vkGetSemaphoreCounterValue = vkGetSemaphoreCounterValueKHR;
+    }
+}
+#endif
+
+// Discrete GPU first (LARECOMP_GPU=<index> picks one), needs Vulkan 1.3 (Android: device_api) and a queue that can present.
 static void pick_device(void) {
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(g_vk.inst, &n, NULL);
@@ -244,15 +293,27 @@ static void pick_device(void) {
         vkGetPhysicalDeviceProperties(pd[i], &p);
         LOG("[vk] gpu %u: %s (api %u.%u.%u)\n", i, p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion),
             VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion));
+#ifdef __ANDROID__
+        if (!device_api(pd[i], &p)) continue;
+#else
         if (p.apiVersion < VK_API_VERSION_1_3) continue;
+#endif
         int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
         if ((int)i == want) score = 100;
         if (score > best_score) { best_score = score; best = (int)i; }
     }
+#ifdef __ANDROID__
+    if (best < 0 && compat_missing[0]) FATAL("no Vulkan 1.3 device, or 1.1 / 1.2 with the extensions (missing: %s)\n", compat_missing);
+#endif
     if (best < 0) FATAL("no Vulkan 1.3 device\n");
     g_vk.phys = pd[best];
     free(pd);
     vkGetPhysicalDeviceProperties(g_vk.phys, &g_vk.props);
+    g_vk.api = VK_API_VERSION_1_3;
+#ifdef __ANDROID__
+    g_vk.api = device_api(g_vk.phys, &g_vk.props);
+    if (g_vk.api < VK_API_VERSION_1_3) LOG("[vk] used as Vulkan 1.%u, with extensions for the rest\n", VK_API_VERSION_MINOR(g_vk.api));
+#endif
     uint32_t nq = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nq, NULL);
     VkQueueFamilyProperties *qp = calloc(nq, sizeof *qp);
@@ -636,9 +697,15 @@ static void create_device(void) {
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
     VkExtensionProperties *ep = calloc(ne, sizeof *ep);
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep);
-    const char *ext[20];
+    const char *ext[32];
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    bool driver_props = true;  // (VkPhysicalDeviceDriverProperties can be queried)
+#ifdef __ANDROID__
+    for (size_t i = 0; i < VK_COMPAT_EXT_N; i++)  // (there: device_api)
+        if (g_vk.api < VK_COMPAT_EXT[i].core) ext[n_ext++] = VK_COMPAT_EXT[i].name;
+    driver_props = g_vk.api >= VK_API_VERSION_1_2 || has_ext(ep, ne, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
+#endif
     g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
     if (g_vk.custom_border) ext[n_ext++] = VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
     g_vk.divisor = has_ext(ep, ne, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
@@ -704,6 +771,7 @@ static void create_device(void) {
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT have_placed = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
     if (placed_ext) have12.pNext = &have_placed;
 #endif
+    if (g_vk.api < VK_API_VERSION_1_2) have.pNext = have12.pNext;  // (no 1.2 structure: its optional features stay off)
     VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT have_vids = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT};
     if (vids_ext) have_vids.pNext = have.pNext, have.pNext = &have_vids;
@@ -725,7 +793,7 @@ static void create_device(void) {
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
     {   // what the driver offers for building pipelines (one line, for #92 reports)
         VkPhysicalDeviceDriverProperties drv = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
-        VkPhysicalDeviceProperties2 pr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &drv};
+        VkPhysicalDeviceProperties2 pr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = driver_props ? &drv : NULL};
         char gpl[96] = "no extension", eds3[160] = "no extension";
 #ifdef VK_EXT_graphics_pipeline_library
         VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT gplp = {
@@ -742,6 +810,11 @@ static void create_device(void) {
         if (pbin_ext) pbp.pNext = pr.pNext, pr.pNext = &pbp;
 #endif
         vkGetPhysicalDeviceProperties2(g_vk.phys, &pr);
+        if (!driver_props) {  // (a 1.1 driver without the extension: the GPU maker's own, Mesa's all have it)
+            drv.driverID = g_vk.props.vendorID == 0x5143   ? VK_DRIVER_ID_QUALCOMM_PROPRIETARY
+                           : g_vk.props.vendorID == 0x13B5 ? VK_DRIVER_ID_ARM_PROPRIETARY : drv.driverID;
+            snprintf(drv.driverName, sizeof drv.driverName, "(unnamed)");
+        }
         g_vk.driver_id = drv.driverID;
         // the heap as driver memory (exec.c guest_heap_dmabuf) by default: RADV, and PanVK (Mali-G610, Mesa 27.0-devel,
         // issue #483: an 81-minute run without faults, the Field 15 -> 21 fps, ~85% fewer uploads). PanVK's device name
@@ -902,6 +975,27 @@ static void create_device(void) {
     VkPhysicalDeviceFaultFeaturesEXT ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, .deviceFault = VK_TRUE,
                                            .pNext = &f11};
     VkPhysicalDeviceFeatures2 f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = fault ? (void *)&ff : (void *)&f11};
+#ifdef __ANDROID__
+    // below 1.3: the extensions' feature structures in place of f13, below 1.2 in place of f11 and f12 too (these
+    // extensions promise their feature, so there is nothing to ask first)
+    VkPhysicalDeviceDynamicRenderingFeatures c_dr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES,
+                                                     .dynamicRendering = VK_TRUE, .pNext = f13.pNext};
+    VkPhysicalDeviceSynchronization2Features c_s2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,
+                                                     .synchronization2 = VK_TRUE, .pNext = &c_dr};
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT c_eds = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, .extendedDynamicState = VK_TRUE, .pNext = &c_s2};
+    VkPhysicalDeviceExtendedDynamicState2FeaturesEXT c_eds2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT, .extendedDynamicState2 = VK_TRUE, .pNext = &c_eds};
+    VkPhysicalDeviceTimelineSemaphoreFeatures c_tl = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,
+                                                      .timelineSemaphore = VK_TRUE, .pNext = &c_eds2};
+    if (g_vk.api < VK_API_VERSION_1_3) {
+        f12.pNext = &c_eds2;
+        f11.storageBuffer16BitAccess = VK_FALSE;  // (not every driver has it, and no shader declares it)
+        void *head = g_vk.api < VK_API_VERSION_1_2 ? (void *)&c_tl : (void *)&f11;
+        ff.pNext = head;
+        f.pNext = fault ? (void *)&ff : head;
+    }
+#endif
 #if defined(__linux__) && defined(VK_EXT_map_memory_placed)
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT,
                                                          .memoryMapPlaced = VK_TRUE, .memoryUnmapReserve = g_vk.unmap_reserve,
@@ -962,6 +1056,7 @@ static void create_device(void) {
     VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
 #ifdef __ANDROID__
     volkLoadDevice(g_vk.dev);
+    compat_aliases();
 #endif
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
     if (g_vk.vids) {
@@ -972,7 +1067,7 @@ static void create_device(void) {
     }
 
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.dev, .instance = g_vk.inst,
-                                 .vulkanApiVersion = VK_API_VERSION_1_3,
+                                 .vulkanApiVersion = g_vk.api,
                                  .flags = budget ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0};
 #ifdef __ANDROID__
     VmaVulkanFunctions vf = {.vkGetInstanceProcAddr = vkGetInstanceProcAddr, .vkGetDeviceProcAddr = vkGetDeviceProcAddr};
