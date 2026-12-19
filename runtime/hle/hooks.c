@@ -13,6 +13,8 @@
 #include "../rt.h"
 #include "../settings.h"
 
+int rt_arabic(Cpu *c, uint64_t site);
+
 void rt_mb_seen(uint64_t o);  // miniboss.c
 int rt_shadow_link_appear(uint64_t o);
 int rt_shadow_link_bgm(void);
@@ -31,6 +33,16 @@ int rt_text_snap(void);
 
 // The hook sites (game_addresses.h): which one a site is, by the selected game version's table
 #define HOOK_SITES(X) \
+    X(ARABIC_READ_SITE) \
+    X(ARABIC_GLYPH_SITE) \
+    X(ARABIC_PRINT_SITE) \
+    X(ARABIC_PRINT_LINES_SITE) \
+    X(ARABIC_BEGIN_SITE) \
+    X(ARABIC_END_LINES_SITE) \
+    X(ARABIC_END_SITE) \
+    X(ARABIC_REGISTER_SITE) \
+    X(ARABIC_REGISTER_UTF8_SITE) \
+    X(ARABIC_BULK_SITE) \
     X(MB_SEEN_SITE) \
     X(SHADOW_LINK_APPEAR_SITE) \
     X(SHADOW_LINK_BGM_SITE) \
@@ -85,7 +97,10 @@ static int hook_id(uint64_t site) {
 }
 
 int rt_hook(Cpu *c, uint64_t site) {
-    switch (hook_id(site)) {
+    int id = hook_id(site);
+    if (id >= H_ARABIC_READ_SITE && id <= H_ARABIC_BULK_SITE)
+        return rt_arabic(c, site);
+    switch (id) {
     case H_MB_SEEN_SITE:  // MB_SEEN_SITE - ldr x8, [x21]: an actor seen
         rt_mb_seen(c->x[21]);
         return 0;

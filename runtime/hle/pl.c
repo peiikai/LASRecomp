@@ -1,6 +1,7 @@
 // nn::pl shared system fonts. The Switch's system fonts are not part of the game, so every SharedFontType the game
 // asks for is filled from, in order of preference:
 //  1. LARECOMP_FONT=<file> (.ttf / .otf / .ttc face 0 / .bfttf)
+//     Standard only: next try the selected language pack's font.ttf.
 //  2. a dump from the user's own console in fonts/, under the console's own names (plain .ttf versions work too):
 //     nintendo_udsg-r_std_003 (Standard, Morisawa UD Shin Go), nintendo_udsg-r_org_zh-cn_003 (Chinese Simplified),
 //     nintendo_udsg-r_ext_zh-cn_003 (its Ext), nintendo_udjxh-db_zh-tw_003 (Chinese Traditional),
@@ -29,6 +30,7 @@
 
 #include "../hle.h"
 #include "../paths.h"
+#include "../language_pack.h"
 
 // macOS and Windows have system fonts known to work well (Hiragino / Yu Gothic): the OS's fonts first, untouched.
 // Everywhere else the bundled BIZ UDPGothic serves ahead of them and every substitute gets the console's metrics.
@@ -295,6 +297,9 @@ static void load_fonts(void) {
             LOG("[pl] LARECOMP_FONT %s: not a font the game can use, using the normal fonts\n", env);
             env = NULL;
         }
+        char pack_font[128];
+        if (t == F_STD && !fonts[t].addr && language_pack_file("font.ttf", pack_font, sizeof pack_font))
+            load_one(pack_font, &fonts[t]);
         for (size_t i = 0; !fonts[t].addr && chains[t][i]; i++) {
             const char *f = chains[t][i];
             bool own = strncmp(f, "fonts/", 6) == 0;  // (the console's own files: as they are)

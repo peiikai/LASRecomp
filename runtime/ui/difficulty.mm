@@ -73,7 +73,8 @@ extern "C" void general_draw(float scale) {
         for (int i = 1; i < N_LANGUAGES; i++) names[i] = g_language_endonyms[i];
         bool menus_only = strcmp(code, "en-US") && !strcmp(settings_language(), "en-US");
         if (opt_choice("Language", &g_settings.language, names, N_LANGUAGES, LANG_AUTO,
-                       menus_only ? "The language of the menus. The game has no text in this language, so it stays English."
+                       g_settings.language == LANG_PACK_ARABIC ? "Arabic needs a language pack. Restart to change the game's text."
+                       : menus_only ? "The language of the menus. The game has no text in this language, so it stays English."
                                   : "The language of the menus and the game's text. The game's text changes after a restart."))
             settings_save();
     }

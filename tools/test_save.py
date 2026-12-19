@@ -13,7 +13,7 @@ for source in sorted((root/'tools').glob('test_save_*.c')):
         temporary = Path(temporary)
         exe = temporary/('test.exe' if os.name == 'nt' else 'test')
         subprocess.run([*shlex.split(os.environ.get('CC', 'clang')), '-std=gnu11', '-O2',
-                        '-D_FILE_OFFSET_BITS=64', '-pthread', '-Iruntime', str(source), '-o', str(exe)],
+                        '-D_FILE_OFFSET_BITS=64', '-pthread', '-Iruntime', 'runtime/language_pack.c', str(source), '-o', str(exe)],
                        cwd=root, check=True)
         save = temporary/'save'
         save.mkdir()
