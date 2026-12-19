@@ -26,6 +26,7 @@
 #ifdef __ANDROID__
 #include <sys/sysinfo.h>  // (android_import_ram_ok)
 #include "vk_compat.h"
+#include "vk_sync1.h"
 #endif
 
 VkG g_vk;
@@ -259,9 +260,6 @@ static void compat_aliases(void) {
     if (g_vk.api < VK_API_VERSION_1_3) {
         vkCmdBeginRendering = vkCmdBeginRenderingKHR;
         vkCmdEndRendering = vkCmdEndRenderingKHR;
-        vkCmdPipelineBarrier2 = vkCmdPipelineBarrier2KHR;
-        vkQueueSubmit2 = vkQueueSubmit2KHR;
-        vkCmdWriteTimestamp2 = vkCmdWriteTimestamp2KHR;
         vkCmdSetCullMode = vkCmdSetCullModeEXT;
         vkCmdSetFrontFace = vkCmdSetFrontFaceEXT;
         vkCmdSetPrimitiveTopology = vkCmdSetPrimitiveTopologyEXT;
@@ -276,6 +274,15 @@ static void compat_aliases(void) {
     if (g_vk.api < VK_API_VERSION_1_2) {
         vkWaitSemaphores = vkWaitSemaphoresKHR;
         vkGetSemaphoreCounterValue = vkGetSemaphoreCounterValueKHR;
+    }
+    if (!g_vk.sync2) {
+        vkCmdPipelineBarrier2 = sync1_barrier;
+        vkQueueSubmit2 = sync1_submit;
+        vkCmdWriteTimestamp2 = sync1_timestamp;
+    } else if (g_vk.api < VK_API_VERSION_1_3) {
+        vkCmdPipelineBarrier2 = vkCmdPipelineBarrier2KHR;
+        vkQueueSubmit2 = vkQueueSubmit2KHR;
+        vkCmdWriteTimestamp2 = vkCmdWriteTimestamp2KHR;
     }
 }
 #endif
@@ -748,11 +755,18 @@ static void create_device(void) {
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     bool driver_props = true;  // (VkPhysicalDeviceDriverProperties can be queried)
-    g_vk.pipe_feedback = g_vk.format_list = true;
+    g_vk.sync2 = g_vk.pipe_feedback = g_vk.format_list = true;
 #ifdef __ANDROID__
     for (size_t i = 0; i < VK_COMPAT_EXT_N; i++)  // (there: device_api)
         if (g_vk.api < VK_COMPAT_EXT[i].core) ext[n_ext++] = VK_COMPAT_EXT[i].name;
     driver_props = g_vk.api >= VK_API_VERSION_1_2 || has_ext(ep, ne, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
+    const char *s2 = getenv("LARECOMP_VK_SYNC2");  // (=0, test: without it on any driver)
+    if (s2 && !strcmp(s2, "0")) g_vk.sync2 = false;
+    else if (g_vk.api < VK_API_VERSION_1_3) {
+        g_vk.sync2 = has_ext(ep, ne, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+        if (g_vk.sync2) ext[n_ext++] = VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME;
+    }
+    if (!g_vk.sync2) LOG("[vk] no synchronization2: Vulkan 1.0 barriers and submissions\n");
     if (g_vk.api < VK_API_VERSION_1_3) {  // (used when the driver has them, left out otherwise)
         g_vk.pipe_feedback = has_ext(ep, ne, VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME);
         if (g_vk.pipe_feedback) ext[n_ext++] = VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME;
@@ -1018,7 +1032,7 @@ static void create_device(void) {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT, .customBorderColors = VK_TRUE,
         .customBorderColorWithoutFormat = VK_TRUE, .pNext = g_vk.divisor ? &div : NULL};
     VkPhysicalDeviceVulkan13Features f13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-                                            .dynamicRendering = VK_TRUE, .synchronization2 = VK_TRUE,
+                                            .dynamicRendering = VK_TRUE, .synchronization2 = g_vk.sync2,
                                             .shaderDemoteToHelperInvocation = VK_TRUE, .shaderTerminateInvocation = VK_TRUE,
                                             .maintenance4 = VK_TRUE,
                                             .pNext = g_vk.custom_border ? (void *)&cbc : g_vk.divisor ? (void *)&div : NULL};
@@ -1046,7 +1060,8 @@ static void create_device(void) {
     VkPhysicalDeviceSynchronization2Features c_s2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,
                                                      .synchronization2 = VK_TRUE, .pNext = &c_dr};
     VkPhysicalDeviceExtendedDynamicStateFeaturesEXT c_eds = {
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, .extendedDynamicState = VK_TRUE, .pNext = &c_s2};
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, .extendedDynamicState = VK_TRUE,
+        .pNext = g_vk.sync2 ? (void *)&c_s2 : (void *)&c_dr};
     VkPhysicalDeviceExtendedDynamicState2FeaturesEXT c_eds2 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT, .extendedDynamicState2 = VK_TRUE, .pNext = &c_eds};
     VkPhysicalDeviceTimelineSemaphoreFeatures c_tl = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,

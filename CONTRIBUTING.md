@@ -170,7 +170,7 @@ pages: Linux, or macOS with `-arch x86_64` (Rosetta).
 unbound vertex attributes on drivers that allow only 16 vertex input bindings, without a GPU.
 
 `tools/test_vk_compat.c` (build line at its top) checks which drivers below Vulkan 1.3 the Android build accepts, without
-a GPU. It needs the Vulkan headers.
+a GPU. `tools/test_vk_sync1.c` checks what reaches a driver without synchronization2. Both need the Vulkan headers.
 
 Build-cache regression tests use synthetic inputs and the production scheduler:
 `python tools/test_build_cache.py` and `python tools/test_gamebuild_resume.py`.
