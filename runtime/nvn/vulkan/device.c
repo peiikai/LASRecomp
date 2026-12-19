@@ -701,10 +701,19 @@ static void create_device(void) {
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     bool driver_props = true;  // (VkPhysicalDeviceDriverProperties can be queried)
+    g_vk.pipe_feedback = g_vk.format_list = true;
 #ifdef __ANDROID__
     for (size_t i = 0; i < VK_COMPAT_EXT_N; i++)  // (there: device_api)
         if (g_vk.api < VK_COMPAT_EXT[i].core) ext[n_ext++] = VK_COMPAT_EXT[i].name;
     driver_props = g_vk.api >= VK_API_VERSION_1_2 || has_ext(ep, ne, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
+    if (g_vk.api < VK_API_VERSION_1_3) {  // (used when the driver has them, left out otherwise)
+        g_vk.pipe_feedback = has_ext(ep, ne, VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME);
+        if (g_vk.pipe_feedback) ext[n_ext++] = VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME;
+    }
+    if (g_vk.api < VK_API_VERSION_1_2) {
+        g_vk.format_list = has_ext(ep, ne, VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME);
+        if (g_vk.format_list) ext[n_ext++] = VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME;
+    }
 #endif
     g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
     if (g_vk.custom_border) ext[n_ext++] = VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
