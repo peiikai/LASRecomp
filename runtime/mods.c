@@ -25,6 +25,26 @@ static bool is_dir(const char *p) {
     return stat(p, &sb) == 0 && S_ISDIR(sb.st_mode);
 }
 
+static bool same_ci(const char *a, const char *b) {  // (ASCII, case ignored: strcasecmp isn't on Windows)
+    for (; *a && *b; a++, b++) {
+        char x = *a >= 'A' && *a <= 'Z' ? *a + 32 : *a, y = *b >= 'A' && *b <= 'Z' ? *b + 32 : *b;
+        if (x != y) return false;
+    }
+    return *a == *b;
+}
+
+// src into dst, cut at a whole UTF-8 character when it doesn't fit (a cut inside one makes the text invalid: macOS's
+// crash alert came up blank for one)
+static void copy_utf8(char *dst, size_t cap, const char *src) {
+    size_t n = strlen(src);
+    if (n >= cap) {
+        n = cap - 1;
+        while (n && ((unsigned char)src[n] & 0xC0) == 0x80) n--;  // (back to the start of the character cut)
+    }
+    memcpy(dst, src, n);
+    dst[n] = 0;
+}
+
 // ------------------------------------------------------------------ a mod's files
 typedef struct { char **v; int n, cap; } Names;
 static void names_add(Names *s, const char *x) {
@@ -39,7 +59,8 @@ static void names_free(Names *s) {
 static int str_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 static bool names_has(const Names *s, const char *x) { return bsearch(&x, s->v, s->n, sizeof *s->v, str_cmp) != NULL; }
 
-// every file under root/rel, as paths relative to root ("region_common/ui/x.bfres"), sorted
+// every file under root/rel, as paths relative to root ("region_common/ui/x.bfres"). Links are passed over (a link
+// in a mod could reach anywhere); a file that can't be read is logged, not dropped silently.
 static void walk(const char *root, const char *rel, Names *out, int depth) {
     char p[1400];
     snprintf(p, sizeof p, "%s%s%s", root, rel[0] ? "/" : "", rel);
@@ -49,10 +70,19 @@ static void walk(const char *root, const char *rel, Names *out, int depth) {
     while ((e = readdir(d))) {
         if (e->d_name[0] == '.') continue;  // (".", "..", and the hidden files Finder and Explorer leave)
         char r2[1024], h2[1400];
-        snprintf(r2, sizeof r2, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name);
-        snprintf(h2, sizeof h2, "%s/%s", root, r2);
+        if ((size_t)snprintf(r2, sizeof r2, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name) >= sizeof r2 ||
+            (size_t)snprintf(h2, sizeof h2, "%s/%s", root, r2) >= sizeof h2) {
+            LOG("[mods] path too long, skipped: %s/%s/%s\n", root, rel, e->d_name);
+            continue;
+        }
         struct stat sb;
-        if (stat(h2, &sb)) continue;
+#ifdef _WIN32
+        int r = stat(h2, &sb);
+#else
+        int r = lstat(h2, &sb);
+        if (!r && S_ISLNK(sb.st_mode)) { LOG("[mods] a link, skipped: %s\n", h2); continue; }
+#endif
+        if (r) { LOG("[mods] can't read %s (%s), skipped\n", h2, strerror(errno)); continue; }
         if (S_ISDIR(sb.st_mode)) { if (depth < 16) walk(root, r2, out, depth + 1); }
         else if (S_ISREG(sb.st_mode)) names_add(out, r2);
     }
@@ -65,22 +95,39 @@ static void mod_files(const Mod *m, Names *out) {
 }
 
 // A mod's romfs folder: dir/romfs, or one a few folders down - mods made for emulators come in their folder layouts
-// (atmosphere/contents/<program ID>/romfs, or a folder named after the mod around it)
-static bool find_named(const char *dir, const char *name, int depth, char *out, size_t cap) {
-    char p[1400];
-    snprintf(p, sizeof p, "%s/%s", dir, name);
-    if (is_dir(p)) { snprintf(out, cap, "%s", p); return true; }
-    if (depth >= 4) return false;
-    DIR *d = opendir(dir);
-    if (!d) return false;
-    struct dirent *e;
+// (atmosphere/contents/<program ID>/romfs, or a folder named after the mod around it). The shallowest one, its name
+// in any case (Windows and macOS ignore case, Linux and Android don't: the same mod finds the same folder on each).
+static bool find_named(const char *dir, const char *name, char *out, size_t cap) {
+    Names level = {0}, next = {0};
+    names_add(&level, dir);
     bool found = false;
-    while (!found && (e = readdir(d))) {
-        if (e->d_name[0] == '.') continue;
-        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
-        if (is_dir(p)) found = find_named(p, name, depth + 1, out, cap);
+    for (int depth = 0; depth <= 4 && level.n && !found; depth++) {
+        if (level.n > 1) qsort(level.v, level.n, sizeof *level.v, str_cmp);  // (the same pick in any readdir order)
+        for (int i = 0; i < level.n && !found; i++) {
+            DIR *d = opendir(level.v[i]);
+            struct dirent *e;
+            Names hits = {0};
+            while (d && (e = readdir(d))) {
+                if (e->d_name[0] == '.') continue;
+                char p[1400];
+                if ((size_t)snprintf(p, sizeof p, "%s/%s", level.v[i], e->d_name) >= sizeof p || !is_dir(p)) continue;
+                if (same_ci(e->d_name, name)) names_add(&hits, p);
+                else if (depth < 4) names_add(&next, p);
+            }
+            if (d) closedir(d);
+            if (hits.n) {
+                qsort(hits.v, hits.n, sizeof *hits.v, str_cmp);
+                found = strlen(hits.v[0]) < cap;
+                if (found) snprintf(out, cap, "%s", hits.v[0]);
+            }
+            names_free(&hits);
+        }
+        names_free(&level);
+        level = next;
+        memset(&next, 0, sizeof next);
     }
-    closedir(d);
+    names_free(&level);
+    names_free(&next);
     return found;
 }
 
@@ -103,17 +150,18 @@ static void read_json(Mod *m, const char *dir) {
         {"author", m->author, sizeof m->author}, {"description", m->desc, sizeof m->desc}};
     for (size_t k = 0; k < sizeof strs / sizeof *strs; k++) {
         const char *s = yyjson_get_str(yyjson_obj_get(root, strs[k].key));
-        if (s && s[0]) snprintf(strs[k].dst, strs[k].cap, "%s", s);
+        if (s && s[0]) copy_utf8(strs[k].dst, strs[k].cap, s);
     }
     m->gameplay = yyjson_get_bool(yyjson_obj_get(root, "gameplay"));
     yyjson_val *games = yyjson_obj_get(root, "game");
-    if (yyjson_is_str(games)) snprintf(m->games, sizeof m->games, "%s", yyjson_get_str(games));
+    if (yyjson_is_str(games)) copy_utf8(m->games, sizeof m->games, yyjson_get_str(games));
     else if (yyjson_is_arr(games)) {
         size_t i, n;
         yyjson_val *g;
         yyjson_arr_foreach(games, i, n, g) {
             if (!yyjson_is_str(g)) continue;
             size_t l = strlen(m->games);
+            if (l + 3 + strlen(yyjson_get_str(g)) >= sizeof m->games) break;  // (whole entries only)
             snprintf(m->games + l, sizeof m->games - l, "%s%s", l ? ", " : "", yyjson_get_str(g));
         }
     }
@@ -122,13 +170,13 @@ static void read_json(Mod *m, const char *dir) {
 
 static void read_mod(Mod *m, const char *id) {
     memset(m, 0, sizeof *m);
-    snprintf(m->id, sizeof m->id, "%s", id);
-    snprintf(m->name, sizeof m->name, "%s", id);
+    snprintf(m->id, sizeof m->id, "%s", id);  // (fits: mods_scan passes over longer names)
+    copy_utf8(m->name, sizeof m->name, id);
     char dir[1100], p[1400];
     snprintf(dir, sizeof dir, MODS_DIR "/%s", id);
     read_json(m, dir);
-    if (!find_named(dir, "romfs", 0, m->romfs, sizeof m->romfs)) m->romfs[0] = 0;
-    m->exefs = find_named(dir, "exefs", 0, p, sizeof p) || find_named(dir, "exefs_patches", 0, p, sizeof p);
+    if (!find_named(dir, "romfs", m->romfs, sizeof m->romfs)) m->romfs[0] = 0;
+    m->exefs = find_named(dir, "exefs", p, sizeof p) || find_named(dir, "exefs_patches", p, sizeof p);
     m->on = true;
 }
 
@@ -156,24 +204,24 @@ bool mods_game_ok(const Mod *m) {
     return false;
 }
 
-// which files of each mod (on) a mod above it also has, and with which mods it overlaps
+// which files of each mod the game gets a mod above it also has, and with which of those mods it overlaps (mods
+// that are off or for another game version give the game nothing: they overlap with none)
 static void find_overlaps(void) {
     Names *files = calloc(g_nmods ? g_nmods : 1, sizeof *files);
-    for (int i = 0; i < g_nmods; i++)
-        if (g_mods[i].on && mods_game_ok(&g_mods[i])) mod_files(&g_mods[i], &files[i]);
+    for (int i = 0; i < g_nmods; i++) mod_files(&g_mods[i], &files[i]);
     for (int i = 0; i < g_nmods; i++) {
         Mod *m = &g_mods[i];
         m->files = files[i].n;
-        if (!files[i].n) mod_files(m, &files[i]), m->files = files[i].n;  // (off: counted all the same)
-        if (!m->on) continue;
+        if (!m->on || !mods_game_ok(m)) continue;
         for (int j = 0; j < g_nmods; j++) {
-            if (j == i || !g_mods[j].on || !files[j].n) continue;
+            if (j == i || !g_mods[j].on || !mods_game_ok(&g_mods[j]) || !files[j].n) continue;
             int both = 0;
             for (int k = 0; k < files[i].n; k++) both += names_has(&files[j], files[i].v[k]);
             if (!both) continue;
             if (j < i) m->shadowed += both;
             size_t l = strlen(m->over);
-            if (l < sizeof m->over - 8) snprintf(m->over + l, sizeof m->over - l, "%s%s", l ? ", " : "", g_mods[j].name);
+            if (l + 2 + strlen(g_mods[j].name) < sizeof m->over)
+                snprintf(m->over + l, sizeof m->over - l, "%s%s", l ? ", " : "", g_mods[j].name);
         }
     }
     for (int i = 0; i < g_nmods; i++) names_free(&files[i]);
@@ -188,7 +236,11 @@ void mods_scan(void) {
         struct dirent *e;
         while ((e = readdir(d))) {
             char p[1100];
-            if (e->d_name[0] == '.') continue;  // (".adding-...": a zip being unpacked)
+            if (e->d_name[0] == '.') continue;  // (".adding": a zip being unpacked)
+            if (strlen(e->d_name) >= sizeof g_mods->id) {  // (rebuilt from a cut name, its path would be another's)
+                LOG("[mods] folder name too long, skipped: %s\n", e->d_name);
+                continue;
+            }
             snprintf(p, sizeof p, MODS_DIR "/%s", e->d_name);
             if (is_dir(p)) names_add(&ids, e->d_name);
         }
@@ -198,7 +250,7 @@ void mods_scan(void) {
     g_mods = calloc(ids.n ? ids.n : 1, sizeof *g_mods);
     bool *placed = calloc(ids.n ? ids.n : 1, 1);
     FILE *f = fopen(MODS_DIR "/order.txt", "r");
-    char line[256];
+    char line[sizeof g_mods->id + 8];
     while (f && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
         if ((line[0] != '+' && line[0] != '-') || !line[1]) continue;
@@ -247,94 +299,10 @@ bool mods_remove(int i) {
     return ok;
 }
 
-#if LARECOMP_IOSEXPORT
-static bool same_ci(const char *a, const char *b) {  // (ASCII, case ignored: strcasecmp isn't on Windows)
-    for (; *a && *b; a++, b++) {
-        char x = *a >= 'A' && *a <= 'Z' ? *a + 32 : *a, y = *b >= 'A' && *b <= 'Z' ? *b + 32 : *b;
-        if (x != y) return false;
-    }
-    return *a == *b;
-}
-
-// the zip's own name without .zip, made safe for a folder name
-static void zip_stem(const char *zip, char *out, size_t cap) {
-    const char *b = zip;
-    for (const char *c = zip; *c; c++) if (*c == '/' || *c == '\\') b = c + 1;
-    size_t n = 0;
-    for (const char *c = b; *c && n + 1 < cap; c++) {
-        if (same_ci(c, ".zip")) break;
-        char ch = *c;
-        if (ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|') ch = '_';
-        out[n++] = ch;
-    }
-    while (n && (out[n - 1] == ' ' || out[n - 1] == '.')) n--;  // (Windows refuses a folder ending in either)
-    out[n] = 0;
-    if (!n || out[0] == '.') snprintf(out, cap, "mod");
-}
-
-bool mods_add_zip(const char *zip, char *why, size_t why_size) {
-    char stem[128], tmp[1100], from[1100], to[1100], p[1400];
-    zip_stem(zip, stem, sizeof stem);
-    mkdir(MODS_DIR, 0755);
-    snprintf(tmp, sizeof tmp, MODS_DIR "/.adding-%s", stem);
-    plat_remove_tree(tmp);  // (left from an import cut off partway)
-    mkdir(tmp, 0755);
-    char zwhy[300] = "";
-    ZipReader *z = zip_open(zip, zwhy, sizeof zwhy);
-    bool ok = z && zip_extract(z, NULL, tmp, zwhy, sizeof zwhy, NULL);
-    if (z) zip_close(z);
-    if (!ok) {
-        LOG("[mods] can't unpack %s: %s\n", zip, zwhy);
-        snprintf(why, why_size, LN("Couldn't unpack the zip."));
-        plat_remove_tree(tmp);
-        return false;
-    }
-    // a zip holding one folder (the mod's, by its name): that folder is the mod. Not when that folder is romfs or
-    // an emulator's layout: the zip itself is the mod then.
-    snprintf(from, sizeof from, "%s", tmp);
-    DIR *d = opendir(tmp);
-    int n = 0;
-    char only[256] = "";
-    struct dirent *e;
-    while (d && (e = readdir(d))) {
-        if (e->d_name[0] == '.' || !strcmp(e->d_name, "__MACOSX")) continue;
-        n++;
-        snprintf(p, sizeof p, "%s/%s", tmp, e->d_name);
-        if (is_dir(p)) snprintf(only, sizeof only, "%s", e->d_name);
-        else only[0] = 0, n += 100;  // (files at the top: the zip is the mod)
-    }
-    if (d) closedir(d);
-    if (n == 1 && only[0] && !same_ci(only, "romfs") && !same_ci(only, "exefs") && !same_ci(only, "atmosphere") &&
-        !same_ci(only, "contents")) {
-        snprintf(from, sizeof from, "%s/%s", tmp, only);
-        snprintf(stem, sizeof stem, "%s", only);
-    }
-    char found[1100];
-    snprintf(p, sizeof p, "%s/mod.json", from);
-    struct stat sb;
-    if (!find_named(from, "romfs", 0, found, sizeof found) && stat(p, &sb)) {
-        snprintf(why, why_size, LN("No romfs folder in this zip."));
-        plat_remove_tree(tmp);
-        return false;
-    }
-    snprintf(to, sizeof to, MODS_DIR "/%s", stem);
-    if (is_dir(to)) {
-        snprintf(why, why_size, "%s", LN("A mod with this name is already there."));
-        plat_remove_tree(tmp);
-        return false;
-    }
-    if (rename(from, to)) {
-        LOG("[mods] can't move %s to %s: %s\n", from, to, strerror(errno));
-        snprintf(why, why_size, LN("Couldn't add the mod."));
-        plat_remove_tree(tmp);
-        return false;
-    }
-    plat_remove_tree(tmp);
-    LOG("[mods] added %s from %s\n", stem, zip);
-    // on, at the top of the list
+void mods_put_first(const char *id) {
     mods_scan();
     for (int i = 0; i < g_nmods; i++) {
-        if (strcmp(g_mods[i].id, stem)) continue;
+        if (strcmp(g_mods[i].id, id)) continue;
         Mod m = g_mods[i];
         memmove(g_mods + 1, g_mods, sizeof *g_mods * i);
         g_mods[0] = m;
@@ -343,15 +311,130 @@ bool mods_add_zip(const char *zip, char *why, size_t why_size) {
     }
     write_order();
     mods_scan();
+}
+
+#if LARECOMP_IOSEXPORT
+// the zip's own name without .zip, made safe for a folder name on every system
+static void safe_folder_name(const char *name, char *out, size_t cap) {
+    char tmp[1024];
+    size_t n = 0;
+    for (const char *c = name; *c && n + 1 < sizeof tmp; c++) {
+        if (same_ci(c, ".zip")) break;
+        char ch = *c;
+        if (ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|' || ch == '/' ||
+            ch == '\\' || (unsigned char)ch < 0x20)
+            ch = '_';
+        tmp[n++] = ch;
+    }
+    tmp[n] = 0;
+    copy_utf8(out, cap, tmp);
+    n = strlen(out);
+    while (n && (out[n - 1] == ' ' || out[n - 1] == '.')) out[--n] = 0;  // (Windows refuses a folder ending in either)
+    if (!n || out[0] == '.') { snprintf(out, cap, "mod"); return; }
+    // (Windows' reserved device names, with or without an extension: CON, NUL, COM1...)
+    static const char *const dev[] = {"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+                                      "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8",
+                                      "lpt9"};
+    char base[16];
+    size_t bl = strcspn(out, ".");
+    if (bl < sizeof base) {
+        memcpy(base, out, bl), base[bl] = 0;
+        for (size_t k = 0; k < sizeof dev / sizeof *dev; k++)
+            if (same_ci(base, dev[k]) && n + 1 < cap) { out[n] = '_', out[n + 1] = 0; break; }
+    }
+}
+
+// Windows: a folder just unpacked can be held a moment (the indexer, an antivirus scan): a few tries
+static bool rename_dir(const char *from, const char *to) {
+    for (int tries = 0;; tries++) {
+        if (!rename(from, to)) return true;
+#ifdef _WIN32
+        if (tries < 10) { plat_sleep_until_ns(plat_now_ns() + 100000000ull); continue; }
+#endif
+        (void)tries;
+        return false;
+    }
+}
+
+#define ADDING MODS_DIR "/.adding"  // (one import at a time: the Mods page waits for each)
+
+bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t why_size) {
+    char stem[sizeof g_mods->id], from[1100], to[1100], p[1400];
+    const char *base = zip;
+    for (const char *c = zip; *c; c++) if (*c == '/' || *c == '\\') base = c + 1;
+    safe_folder_name(base, stem, sizeof stem);
+    mkdir(MODS_DIR, 0755);
+    plat_remove_tree(ADDING);  // (left from an import cut off partway)
+    mkdir(ADDING, 0755);
+    char zwhy[300] = "";
+    ZipReader *z = zip_open(zip, zwhy, sizeof zwhy);
+    bool ok = z && zip_extract(z, NULL, ADDING, zwhy, sizeof zwhy, NULL);
+    if (z) zip_close(z);
+    if (!ok) {
+        LOG("[mods] can't unpack %s: %s\n", zip, zwhy);
+        snprintf(why, why_size, "%s", LN("Couldn't unpack the zip."));
+        plat_remove_tree(ADDING);
+        return false;
+    }
+    // a zip holding one folder (the mod's, by its name): that folder is the mod. Not when that folder is romfs or
+    // an emulator's layout: the zip itself is the mod then.
+    snprintf(from, sizeof from, "%s", ADDING);
+    DIR *d = opendir(ADDING);
+    int n = 0;
+    char only[256] = "";
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (e->d_name[0] == '.' || !strcmp(e->d_name, "__MACOSX")) continue;
+        n++;
+        snprintf(p, sizeof p, ADDING "/%s", e->d_name);
+        if (is_dir(p)) snprintf(only, sizeof only, "%s", e->d_name);
+        else only[0] = 0, n += 100;  // (files at the top: the zip is the mod)
+    }
+    if (d) closedir(d);
+    if (n == 1 && only[0] && !same_ci(only, "romfs") && !same_ci(only, "exefs") && !same_ci(only, "atmosphere") &&
+        !same_ci(only, "contents")) {
+        snprintf(from, sizeof from, ADDING "/%s", only);
+        safe_folder_name(only, stem, sizeof stem);
+    }
+    char found[1100];
+    snprintf(p, sizeof p, "%s/mod.json", from);
+    struct stat sb;
+    if (!find_named(from, "romfs", found, sizeof found) && stat(p, &sb)) {
+        snprintf(why, why_size, "%s", LN("No romfs folder in this zip."));
+        plat_remove_tree(ADDING);
+        return false;
+    }
+    snprintf(to, sizeof to, MODS_DIR "/%s", stem);
+    if (is_dir(to)) {
+        snprintf(why, why_size, "%s", LN("A mod with this name is already there."));
+        plat_remove_tree(ADDING);
+        return false;
+    }
+    if (!rename_dir(from, to)) {
+        LOG("[mods] can't move %s to %s: %s\n", from, to, strerror(errno));
+        snprintf(why, why_size, "%s", LN("Couldn't add the mod."));
+        plat_remove_tree(ADDING);
+        return false;
+    }
+    plat_remove_tree(ADDING);
+    LOG("[mods] added %s from %s\n", stem, zip);
+    snprintf(id, id_cap, "%s", stem);
     return true;
 }
 #else
-bool mods_add_zip(const char *zip, char *why, size_t why_size) {
-    (void)zip;
-    snprintf(why, why_size, LN("Adding a zip isn't supported here yet."));
+bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t why_size) {
+    (void)zip, (void)id, (void)id_cap;
+    snprintf(why, why_size, "%s", LN("Adding a zip isn't supported here yet."));
     return false;
 }
 #endif
+
+bool mods_add_zip(const char *zip, char *why, size_t why_size) {
+    char id[sizeof g_mods->id];
+    if (!mods_unpack_zip(zip, id, sizeof id, why, why_size)) return false;
+    mods_put_first(id);
+    return true;
+}
 
 // ------------------------------------------------------------------ the game's side
 // The files of the mods that are on, one per romfs path (the mod highest in the list), sorted by path
@@ -359,23 +442,22 @@ typedef struct { char *rel, *host; } ModFile;
 static ModFile *g_files;
 static int g_nfiles;
 extern char rt_mods_on[512];  // (runtime/crash_explain.c: the crash dialog names them)
-#define g_on_names rt_mods_on
 static int file_cmp(const void *a, const void *b) { return strcmp(((const ModFile *)a)->rel, ((const ModFile *)b)->rel); }
 
 void mods_unmount(void) {
     for (int i = 0; i < g_nfiles; i++) free(g_files[i].rel), free(g_files[i].host);
     free(g_files), g_files = NULL, g_nfiles = 0;
-    g_on_names[0] = 0;
+    rt_mods_on[0] = 0;
 }
 
 void mods_mount(void) {
     mods_unmount();
-    if (getenv("LARECOMP_NO_MODS")) {  // (Start without mods; tests)
+    if (getenv("LARECOMP_NO_MODS") && *getenv("LARECOMP_NO_MODS")) {  // (tests; a start without mods)
         LOG("[mods] off for this start\n");
         return;
     }
     mods_scan();
-    int cap = 0, on = 0;
+    int cap = 0, on = 0, named = 0;
     for (int i = 0; i < g_nmods; i++) {
         const Mod *m = &g_mods[i];
         if (!m->on) continue;
@@ -400,10 +482,20 @@ void mods_mount(void) {
         if (g_nfiles) qsort(g_files, g_nfiles, sizeof *g_files, file_cmp);
         LOG("[mods] on: %s%s%s (%s): %d files%s%s\n", m->name, m->version[0] ? " " : "", m->version, m->id, used,
             m->exefs ? ", exefs code patches not applied" : "", m->gameplay ? ", changes gameplay" : "");
-        size_t l = strlen(g_on_names);
-        snprintf(g_on_names + l, sizeof g_on_names - l, "%s%s%s%s", l ? ", " : "", m->name, m->version[0] ? " " : "",
-                 m->version);
+        // the crash dialog's list: the first three by name (each cut to a short length, whole characters), then a
+        // count - it has to fit beside the rest of the dialog's text
+        if (named < 3) {
+            char nm[48];
+            copy_utf8(nm, sizeof nm, m->name);
+            size_t l = strlen(rt_mods_on);
+            snprintf(rt_mods_on + l, sizeof rt_mods_on - l, "%s%s", l ? ", " : "", nm);
+            named++;
+        }
         on++;
+    }
+    if (on > named) {
+        size_t l = strlen(rt_mods_on);
+        snprintf(rt_mods_on + l, sizeof rt_mods_on - l, " and %d more", on - named);
     }
     if (on || g_nmods) LOG("[mods] %d of %d on, %d files\n", on, g_nmods, g_nfiles);
 }
@@ -420,4 +512,4 @@ bool mods_romfs_file(const char *rel, char *out, size_t cap) {
 int mods_file_count(void) { return g_nfiles; }
 const char *mods_file_rel(int i) { return g_files[i].rel; }
 const char *mods_file_host(int i) { return g_files[i].host; }
-const char *mods_on_names(void) { return g_on_names; }
+const char *mods_on_names(void) { return rt_mods_on; }

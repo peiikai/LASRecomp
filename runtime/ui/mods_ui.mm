@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <string>
 
+#include "../i18n_mark.h"
 #include "../mods.h"
 #include "i18n.h"
 #include "option_rows.h"
@@ -15,9 +16,6 @@ static int g_sel = -1;         // the mod whose rows are open (-1: the list)
 static bool g_confirm_remove;  // its Remove asked
 static std::string g_note;     // the last add's result
 static bool g_note_bad;
-#if LARECOMP_IOSEXPORT  // (zips are read with miniz: the desktops for now)
-static pthread_mutex_t g_pick_lock = PTHREAD_MUTEX_INITIALIZER;
-static std::string g_picked;   // a zip chosen in the file window (its callback may come on another thread)
 
 void mods_page_open(void) {
     g_sel = -1, g_confirm_remove = false, g_note.clear();
@@ -32,11 +30,58 @@ bool mods_page_took_back(void) {
     return false;
 }
 
+#if LARECOMP_IOSEXPORT  // (zips are read with miniz: the desktops for now)
+// Add mod...: the zip chosen in the file window (its callback may come on another thread), unpacked on a thread of
+// its own (a big texture pack takes a while; the start screen keeps drawing), then put first in the list here
+static pthread_mutex_t g_pick_lock = PTHREAD_MUTEX_INITIALIZER;
+static std::string g_picked;          // chosen, not started yet
+static bool g_unpacking, g_unpacked;  // running / done (its result below)
+static bool g_unpack_ok;
+static char g_unpack_id[256], g_unpack_why[256];
+
 static void SDLCALL picked_zip(void *, const char *const *files, int) {
     if (!files || !files[0]) return;
     pthread_mutex_lock(&g_pick_lock);
     g_picked = files[0];
     pthread_mutex_unlock(&g_pick_lock);
+}
+
+static void *unpack_thread(void *arg) {
+    std::string *zip = (std::string *)arg;
+    char id[256] = "", why[256] = "";
+    bool ok = mods_unpack_zip(zip->c_str(), id, sizeof id, why, sizeof why);
+    delete zip;
+    pthread_mutex_lock(&g_pick_lock);
+    g_unpack_ok = ok;
+    snprintf(g_unpack_id, sizeof g_unpack_id, "%s", id);
+    snprintf(g_unpack_why, sizeof g_unpack_why, "%s", why);
+    g_unpacking = false, g_unpacked = true;
+    pthread_mutex_unlock(&g_pick_lock);
+    return NULL;
+}
+
+// a pick starts its unpacking; a finished one goes into the list. True while one runs.
+static bool zip_step(void) {
+    pthread_mutex_lock(&g_pick_lock);
+    std::string zip;
+    if (!g_picked.empty() && !g_unpacking) zip.swap(g_picked), g_unpacking = true;
+    bool done = g_unpacked, ok = g_unpack_ok, busy = g_unpacking;
+    std::string id = g_unpack_id, why = g_unpack_why;
+    g_unpacked = false;
+    pthread_mutex_unlock(&g_pick_lock);
+    if (!zip.empty()) {
+        pthread_t t;
+        std::string *arg = new std::string(zip);
+        if (pthread_create(&t, NULL, unpack_thread, arg) == 0) pthread_detach(t);
+        else delete arg, busy = false, g_unpacking = false;
+    }
+    if (done) {
+        if (ok) mods_put_first(id.c_str());
+        g_note_bad = !ok;
+        g_note = ok ? L("Mod added.") : L(why.c_str());
+        g_sel = -1;
+    }
+    return busy;
 }
 #endif
 
@@ -66,18 +111,7 @@ static std::string mod_desc(const Mod *m) {
 bool mods_page_rows(SDL_Window *win) {
     bool reveal = false;
 #if LARECOMP_IOSEXPORT
-    {
-        pthread_mutex_lock(&g_pick_lock);
-        std::string zip = g_picked;
-        g_picked.clear();
-        pthread_mutex_unlock(&g_pick_lock);
-        if (!zip.empty()) {
-            char why[256] = "";
-            g_note_bad = !mods_add_zip(zip.c_str(), why, sizeof why);
-            g_note = g_note_bad ? L(why) : L("Mod added.");
-            g_sel = -1;
-        }
-    }
+    bool adding = zip_step();
 #endif
     if (g_sel >= mods_count()) g_sel = -1;
     if (g_sel >= 0) {
@@ -119,7 +153,9 @@ bool mods_page_rows(SDL_Window *win) {
                    "folder.", true);
     opt_section("Add");
 #if LARECOMP_IOSEXPORT
-    if (opt_action("Add mod...", "", "Pick a mod's .zip. It's added at the top of the list, turned on.", true)) {
+    if (adding) opt_disable_next();
+    if (opt_action("Add mod...", adding ? LN("Working...") : "", "Pick a mod's .zip. It's added at the top of the list, "
+                   "turned on.", true)) {
         static const SDL_DialogFileFilter zip_f[] = {{"Zip", "zip"}};
         SDL_ShowOpenFileDialog(picked_zip, NULL, win, zip_f, 1, NULL, false);
     }

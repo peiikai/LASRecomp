@@ -14,14 +14,7 @@ if not (MINIZ / '.fetched').exists():
 cc = shlex.split(os.environ.get('CC', 'clang'))
 extra = ['-D_FILE_OFFSET_BITS=64', '-D_POSIX_THREAD_SAFE_FUNCTIONS', '-DNOMINMAX'] \
     if os.name == 'nt' else []
-with tempfile.TemporaryDirectory() as directory:
-    directory = Path(directory)
-    exe = directory / ('test-mods.exe' if os.name == 'nt' else 'test-mods')
-    subprocess.run(cc + ['-std=gnu11', '-DLARECOMP_IOSEXPORT=1', '-Iruntime', f'-I{MINIZ}', 'runtime/mods.c',
-                         'runtime/zipfile.c', str(MINIZ / 'miniz.c'), 'runtime/rando/json.c', 'tools/test_mods.c',
-                         '-o', str(exe)] + extra, cwd=ROOT, check=True)
-    scratch = directory / 'scratch'
-    scratch.mkdir()
+def zips(scratch):
     with zipfile.ZipFile(scratch / 'good.zip', 'w') as z:
         z.writestr('Cool Mod/romfs/region_common/w.bin', 'w')
         z.writestr('Cool Mod/mod.json', '{"name": "Cool Mod"}')
@@ -30,6 +23,8 @@ with tempfile.TemporaryDirectory() as directory:
         z.writestr('romfs/region_common/v.bin', 'v')
     with zipfile.ZipFile(scratch / 'empty.zip', 'w') as z:
         z.writestr('readme.txt', 'nothing')
+    with zipfile.ZipFile(scratch / 'CON.zip', 'w') as z:
+        z.writestr('romfs/region_common/c.bin', 'c')
     with zipfile.ZipFile(scratch / 'evil.zip', 'w') as z:
         z.writestr('romfs/region_common/ok.bin', 'ok')
         z.writestr('../escaped.bin', 'no')
@@ -37,9 +32,24 @@ with tempfile.TemporaryDirectory() as directory:
         with zipfile.ZipFile(scratch / f'drive{i}.zip', 'w') as z:
             z.writestr('romfs/region_common/ok.bin', 'ok')
             z.writestr(name, 'no')
-    run = subprocess.run([str(exe)], cwd=scratch, capture_output=True, text=True)
-    print(run.stdout, end='')
-    if run.returncode:
-        print(run.stderr, end='')
-    assert run.returncode == 0 and 'all checks passed' in run.stdout, 'mods test failed'
-    print('mods: order, overlaps, game versions, layouts and zip import work')
+
+
+# twice: with zip import (the desktops: LARECOMP_IOSEXPORT=1) and without (Android, iOS: no miniz in the build)
+for export in (1, 0):
+    with tempfile.TemporaryDirectory() as directory:
+        directory = Path(directory)
+        exe = directory / ('test-mods.exe' if os.name == 'nt' else 'test-mods')
+        srcs = ['runtime/mods.c', 'runtime/rando/json.c', 'tools/test_mods.c']
+        if export:
+            srcs += [f'-I{MINIZ}', 'runtime/zipfile.c', str(MINIZ / 'miniz.c')]
+        subprocess.run(cc + ['-std=gnu11', f'-DLARECOMP_IOSEXPORT={export}', '-Iruntime'] + srcs +
+                       ['-o', str(exe)] + extra, cwd=ROOT, check=True)
+        scratch = directory / 'scratch'
+        scratch.mkdir()
+        zips(scratch)
+        run = subprocess.run([str(exe)], cwd=scratch, capture_output=True, text=True)
+        print(run.stdout, end='')
+        if run.returncode:
+            print(run.stderr, end='')
+        assert run.returncode == 0 and 'all checks passed' in run.stdout, f'mods test failed (zip import {export})'
+print('mods: order, overlaps, game versions, layouts, names and zip import work, with and without zip import')

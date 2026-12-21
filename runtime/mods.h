@@ -21,7 +21,7 @@ extern "C" {
 #define MODS_DIR "mods"  // (in the data folder, the working directory)
 
 typedef struct {
-    char id[128];            // its folder's name
+    char id[256];            // its folder's name (a longer one isn't listed: its path couldn't be rebuilt)
     char name[128], version[32], author[128], desc[512];
     char romfs[1100];        // its romfs folder ("" when it has none)
     char games[64];          // the game versions mod.json names ("" when it names none: any)
@@ -42,7 +42,12 @@ const Mod *mods_at(int i);
 void mods_set_on(int i, bool on);
 void mods_move(int i, int dir);  // up (-1) / down (+1)
 bool mods_remove(int i);         // deletes the mod's folder
-// A mod from a .zip: unpacked into mods/<the zip's name>/ and put on, at the top of the list. false: why says why.
+// A mod from a .zip: unpacked into mods/<the zip's name, or its one folder's>/ (id: that folder's name). Files
+// only, no list: any thread (the Mods page runs it on its own, a big mod takes a while). false: why says why.
+bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t why_size);
+// That mod on, at the top of the list.
+void mods_put_first(const char *id);
+// Both at once (tests).
 bool mods_add_zip(const char *zip, char *why, size_t why_size);
 
 // The game version a mod's "game" entry is checked against ("1.0.0", "1.0.1"...; NULL: not known, every mod loads).

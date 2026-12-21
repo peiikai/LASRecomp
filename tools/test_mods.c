@@ -40,6 +40,10 @@ bool plat_remove_tree(const char *dir) {
     if (d) closedir(d);
     return rmdir(dir) == 0;
 }
+#ifdef _WIN32  // (mods.c's wait between tries of a rename)
+uint64_t plat_now_ns(void) { return 0; }
+void plat_sleep_until_ns(uint64_t t) { (void)t; }
+#endif
 bool plat_replace_file(const char *from, const char *to) {
     remove(to);
     return rename(from, to) == 0;
@@ -82,6 +86,7 @@ int main(void) {
     put("mods/b/atmosphere/contents/0100000000000000/romfs/region_common/x/1.bin", "b1");
     put("mods/b/atmosphere/contents/0100000000000000/exefs/main.ips", "");
     put("mods/c/romfs/region_common/y.bin", "c");
+    put("mods/c/romfs/region_common/x/2.bin", "c2");  // (a has it too: c, for another version, overlaps nothing)
     put("mods/c/mod.json", "{\"name\": \"Cee\", \"version\": \"2\", \"game\": [\"1.0.1\", \"1.1.0\"], \"gameplay\": true,}");
     put("mods/d/readme.txt", "no romfs");
     mods_set_game("1.0.0");
@@ -101,7 +106,7 @@ int main(void) {
     mods_set_game("1.0.10");
     CHECK(!mods_game_ok(mods_at(c)), "1.0.10 isn't 1.0.1");
     mods_set_game("1.0.0");
-    CHECK(mods_at(a)->files == 2 && mods_at(b)->files == 1, "files: %d %d", mods_at(a)->files, mods_at(b)->files);
+    CHECK(mods_at(a)->files == 2 && mods_at(b)->files == 1 && mods_at(c)->files == 2, "files: %d %d", mods_at(a)->files, mods_at(b)->files);
     CHECK(mods_at(b)->shadowed == 1 && !strcmp(mods_at(b)->over, "a"), "b under a: %d '%s'", mods_at(b)->shadowed,
           mods_at(b)->over);
     CHECK(mods_at(a)->shadowed == 0 && !strcmp(mods_at(a)->over, "b"), "a over b: %d '%s'", mods_at(a)->shadowed,
@@ -156,6 +161,8 @@ int main(void) {
     CHECK(!mods_add_zip("empty.zip", why, sizeof why) && strstr(why, "No romfs"), "empty.zip: %s", why);
     CHECK(!mods_add_zip("evil.zip", why, sizeof why), "evil.zip refused");
     CHECK(!exists("escaped.bin") && !exists("mods/evil"), "evil.zip wrote nothing outside");
+    CHECK(mods_add_zip("CON.zip", why, sizeof why) && exists("mods/CON_/romfs/region_common/c.bin"),
+          "CON.zip as CON_: %s", why);
     for (int i = 0; i < 3; i++) {  // a drive letter, a \\?\ path, an NTFS stream: refused, nothing kept
         char zip[32], dir[64];
         snprintf(zip, sizeof zip, "drive%d.zip", i);
@@ -164,8 +171,72 @@ int main(void) {
     }
     DIR *dd = opendir("mods");
     struct dirent *e;
-    while (dd && (e = readdir(dd))) CHECK(strncmp(e->d_name, ".adding-", 8), "left over: %s", e->d_name);
+    while (dd && (e = readdir(dd))) CHECK(strncmp(e->d_name, ".adding", 7), "left over: %s", e->d_name);
     if (dd) closedir(dd);
+#endif
+
+    // the romfs folder in any case, the shallowest one
+    put("mods/f/Some Mod/ROMFS/region_common/f.bin", "f");
+    put("mods/g/z/a/b/romfs/region_common/deep.bin", "deep");
+    put("mods/g/m/romfs/region_common/shallow.bin", "shallow");
+    mods_scan();
+    CHECK(find("f") >= 0 && strstr(mods_at(find("f"))->romfs, "Some Mod/ROMFS"), "ROMFS found: %s",
+          find("f") >= 0 ? mods_at(find("f"))->romfs : "-");
+    CHECK(find("g") >= 0 && strstr(mods_at(find("g"))->romfs, "g/m/romfs"), "shallowest romfs: %s",
+          find("g") >= 0 ? mods_at(find("g"))->romfs : "-");
+
+    // long and non-ASCII names: a folder name longer than the list keeps is left out (rebuilt from a cut name, its
+    // path would be another folder's); a long mod.json name is cut at a whole character
+    char longer[400] = "mods/", fits[400] = "mods/", jp[] = "\xe3\x81\x82";  // (あ: 3 bytes)
+    for (int i = 0; i < 90; i++) strcat(longer, jp);  // (270 bytes)
+    for (int i = 0; i < 80; i++) strcat(fits, jp);    // (240 bytes)
+    char p1[600], p2[600];
+    snprintf(p1, sizeof p1, "%s/romfs/region_common/l.bin", longer);
+    snprintf(p2, sizeof p2, "%s/romfs/region_common/l.bin", fits);
+    put(p1, "l");
+    put(p2, "l");
+    char json[600];
+    snprintf(json, sizeof json, "%s/mod.json", fits);
+    char body[400] = "{\"name\": \"";
+    for (int i = 0; i < 60; i++) strcat(body, jp);  // (180 bytes: more than a name keeps)
+    strcat(body, "\"}");
+    put(json, body);
+    mods_scan();
+    CHECK(find(longer + 5) < 0, "a 270-byte folder name isn't listed");
+    int fi = find(fits + 5);
+    CHECK(fi >= 0, "a 240-byte folder name is listed");
+    if (fi >= 0) {
+        const char *nm = mods_at(fi)->name;
+        size_t l = strlen(nm);
+        CHECK(l > 0 && l % 3 == 0 && l < 128, "name cut at whole characters: %zu bytes", l);
+        CHECK(mods_remove(fi) && !exists(fits) && exists(longer), "the right folder removed");
+    }
+    plat_remove_tree(longer);
+
+    // the crash dialog's list: three names, then a count
+    mods_set_game("1.0.0");
+    for (int i = 0; i < mods_count(); i++) if (!mods_at(i)->on) mods_set_on(i, true);
+    mods_mount();
+    {
+        int on = 0;
+        for (int i = 0; i < mods_count(); i++) on += mods_at(i)->on && mods_game_ok(mods_at(i));
+        char want[32];
+        snprintf(want, sizeof want, " and %d more", on - 3);
+        CHECK(on > 3 && strstr(mods_on_names(), want) && strlen(mods_on_names()) < 200, "crash list: %s", mods_on_names());
+    }
+
+#ifndef _WIN32
+    // a link inside a mod's romfs is passed over
+    put("outside.bin", "outside");
+    char cwd[1024], target[1100];
+    if (getcwd(cwd, sizeof cwd)) {
+        snprintf(target, sizeof target, "%s/outside.bin", cwd);
+        put("mods/h/romfs/region_common/real.bin", "r");
+        CHECK(!symlink(target, "mods/h/romfs/region_common/link.bin"), "symlink made");
+        mods_scan();
+        CHECK(find("h") >= 0 && mods_at(find("h"))->files == 1, "link not counted: %d",
+              find("h") >= 0 ? mods_at(find("h"))->files : -1);
+    }
 #endif
 
     // remove
