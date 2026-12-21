@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "../third_party/yyjson/yyjson.h"
 #include "i18n_mark.h"  // (the reasons below: shown on the Mods page in the menus' language)
@@ -59,8 +60,9 @@ static void names_free(Names *s) {
 static int str_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 static bool names_has(const Names *s, const char *x) { return bsearch(&x, s->v, s->n, sizeof *s->v, str_cmp) != NULL; }
 
-// every file under root/rel, as paths relative to root ("region_common/ui/x.bfres"). Links are passed over (a link
-// in a mod could reach anywhere); a file that can't be read is logged, not dropped silently.
+// every file under root/rel, as paths relative to root ("region_common/ui/x.bfres"). Links in it are passed over on
+// macOS, Linux and Android (a link in a mod could reach anywhere; Windows' junctions are followed); a file that can't
+// be read is logged, not dropped silently.
 static void walk(const char *root, const char *rel, Names *out, int depth) {
     char p[1400];
     snprintf(p, sizeof p, "%s%s%s", root, rel[0] ? "/" : "", rel);
@@ -110,6 +112,7 @@ static bool find_named(const char *dir, const char *name, char *out, size_t cap)
             while (d && (e = readdir(d))) {
                 if (e->d_name[0] == '.') continue;
                 char p[1400];
+                if (!strcmp(e->d_name, "__MACOSX")) continue;  // (a Mac zip's ._ copies: every file there is skipped)
                 if ((size_t)snprintf(p, sizeof p, "%s/%s", level.v[i], e->d_name) >= sizeof p || !is_dir(p)) continue;
                 if (same_ci(e->d_name, name)) names_add(&hits, p);
                 else if (depth < 4) names_add(&next, p);
@@ -250,8 +253,13 @@ void mods_scan(void) {
     g_mods = calloc(ids.n ? ids.n : 1, sizeof *g_mods);
     bool *placed = calloc(ids.n ? ids.n : 1, 1);
     FILE *f = fopen(MODS_DIR "/order.txt", "r");
-    char line[sizeof g_mods->id + 8];
+    char line[1100];  // (longer than any id: a hand-edited line too long to be one is dropped whole, not split)
     while (f && fgets(line, sizeof line, f)) {
+        if (!strchr(line, '\n') && !feof(f)) {  // (the rest of an overlong line: passed over)
+            int ch;
+            while ((ch = fgetc(f)) != EOF && ch != '\n') {}
+            continue;
+        }
         line[strcspn(line, "\r\n")] = 0;
         if ((line[0] != '+' && line[0] != '-') || !line[1]) continue;
         const char *id = line + 1;
@@ -299,6 +307,12 @@ bool mods_remove(int i) {
     return ok;
 }
 
+#define ADDING MODS_DIR "/.adding"  // (one import at a time: the Mods page waits for each)
+void mods_clean_adding(void) {
+    struct stat sb;
+    if (stat(ADDING, &sb) == 0) LOG("[mods] removing an unfinished import\n"), plat_remove_tree(ADDING);
+}
+
 void mods_put_first(const char *id) {
     mods_scan();
     for (int i = 0; i < g_nmods; i++) {
@@ -337,11 +351,31 @@ static void safe_folder_name(const char *name, char *out, size_t cap) {
                                       "lpt9"};
     char base[16];
     size_t bl = strcspn(out, ".");
-    if (bl < sizeof base) {
+    if (bl < sizeof base && n + 1 < cap) {  // (the _ after the name itself: "aux_.v2" - "aux.v2_" is still AUX)
         memcpy(base, out, bl), base[bl] = 0;
         for (size_t k = 0; k < sizeof dev / sizeof *dev; k++)
-            if (same_ci(base, dev[k]) && n + 1 < cap) { out[n] = '_', out[n + 1] = 0; break; }
+            if (same_ci(base, dev[k])) { memmove(out + bl + 1, out + bl, n - bl + 1), out[bl] = '_'; break; }
     }
+}
+
+// the longest path of anything under dir, relative to it ("romfs/region_common/..."; 0: empty)
+static size_t longest_rel(const char *dir, size_t base, int depth) {
+    size_t most = 0;
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char p[2048];
+        if ((size_t)snprintf(p, sizeof p, "%s/%s", dir, e->d_name) >= sizeof p) { most = sizeof p; continue; }
+        size_t l = strlen(p) - base;
+        if (l > most) most = l;
+        if (depth < 32 && is_dir(p)) {
+            size_t sub = longest_rel(p, base, depth + 1);
+            if (sub > most) most = sub;
+        }
+    }
+    if (d) closedir(d);
+    return most;
 }
 
 // Windows: a folder just unpacked can be held a moment (the indexer, an antivirus scan): a few tries
@@ -356,7 +390,6 @@ static bool rename_dir(const char *from, const char *to) {
     }
 }
 
-#define ADDING MODS_DIR "/.adding"  // (one import at a time: the Mods page waits for each)
 
 bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t why_size) {
     char stem[sizeof g_mods->id], from[1100], to[1100], p[1400];
@@ -381,7 +414,7 @@ bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t
     snprintf(from, sizeof from, "%s", ADDING);
     DIR *d = opendir(ADDING);
     int n = 0;
-    char only[256] = "";
+    char only[1024] = "";
     struct dirent *e;
     while (d && (e = readdir(d))) {
         if (e->d_name[0] == '.' || !strcmp(e->d_name, "__MACOSX")) continue;
@@ -403,6 +436,30 @@ bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t
         snprintf(why, why_size, "%s", LN("No romfs folder in this zip."));
         plat_remove_tree(ADDING);
         return false;
+    }
+    // Windows' path limit (260, the app isn't long-path aware): the mod's longest path under its final folder has to
+    // fit - a shorter folder name when it doesn't, else refused (its files would be skipped: "added", changing nothing)
+    size_t limit = 0;
+#ifdef _WIN32
+    limit = 260;
+#endif
+    if (getenv("LARECOMP_TEST_PATH_LIMIT")) limit = (size_t)atoi(getenv("LARECOMP_TEST_PATH_LIMIT"));  // (tests)
+    if (limit) {
+        char cwd[1100];
+        size_t rel = longest_rel(from, strlen(from) + 1, 0), root = getcwd(cwd, sizeof cwd) ? strlen(cwd) : 200;
+        size_t fixed = root + 1 + strlen(MODS_DIR) + 1 + 1 + rel, sn = strlen(stem);  // root\mods\<stem>\<rel>
+        if (fixed + sn >= limit) {
+            if (fixed + 3 >= limit) {
+                LOG("[mods] %s: its paths are too long for Windows (%zu characters)\n", zip, fixed);
+                snprintf(why, why_size, "%s", LN("Couldn't add the mod."));
+                plat_remove_tree(ADDING);
+                return false;
+            }
+            char shorter[sizeof stem];
+            copy_utf8(shorter, limit - fixed, stem);
+            safe_folder_name(shorter, stem, sizeof stem);
+            LOG("[mods] folder name shortened to %s (Windows' path limit)\n", stem);
+        }
     }
     snprintf(to, sizeof to, MODS_DIR "/%s", stem);
     if (is_dir(to)) {
@@ -452,6 +509,7 @@ void mods_unmount(void) {
 
 void mods_mount(void) {
     mods_unmount();
+    mods_clean_adding();  // (the start screen is gone: no import runs now)
     if (getenv("LARECOMP_NO_MODS") && *getenv("LARECOMP_NO_MODS")) {  // (tests; a start without mods)
         LOG("[mods] off for this start\n");
         return;

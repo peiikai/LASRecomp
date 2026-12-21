@@ -257,7 +257,7 @@ static uint32_t romfs_hash(uint32_t parent, const char *name, uint32_t len) {
 static int path_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 // (mem: built and kept; later: built when read)
-typedef struct { char rel[1024]; char host[1200]; uint64_t size; const uint8_t *mem; bool later; } NewFile;
+typedef struct { char rel[1024]; char host[2200]; uint64_t size; const uint8_t *mem; bool later; } NewFile;  // (host: a mod's path can be long)
 
 static void walk_new(const char *root, const char *rel, char **known, int nknown, NewFile **out, int *n, int *cap) {
     char dirp[1200];
@@ -526,7 +526,7 @@ static void rom_index(void) {
     mods_mount();
     seed_build(dmeta, dsz);
     for (int i = 0; i < rom_nfiles; i++) {
-        char host[1200];
+        char host[2200];  // (a mod's romfs folder, up to 1100, and the path in it)
         size_t built_size = 0;
         uint64_t later_size = 0;
         const uint8_t *built = rando_built_file(rom_files[i].path, &built_size);

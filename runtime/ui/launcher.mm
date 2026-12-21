@@ -3330,7 +3330,8 @@ extern "C" void launcher_run(const char *root) {
                 ImGui::PushFont(g_font_menu);
                 ImGui::TextColored(plastic_col(plastic_theme().title), "%s", L("Mods"));
                 ImGui::PopFont();
-                bool back = plastic_close_corner(44 * sc, sc);
+                const bool adding = mods_page_busy();  // (a zip being added: the page stays until it's in)
+                bool back = !adding && plastic_close_corner(44 * sc, sc);
                 ImGui::Spacing();
                 // the controller's cursor starts on the first row (not the X), a few frames while the window lays out
                 static int seen_frame = -10, focus_first;
@@ -3352,7 +3353,7 @@ extern "C" void launcher_run(const char *root) {
                 plastic_widgets(false);
                 menu_style_end();
                 ImGui::EndChild();
-                if (back) g_refocus = MODS, page = MAIN;
+                if (back && !adding) g_refocus = MODS, page = MAIN;
             } else if (update_only) {
                 pthread_mutex_lock(&g_lock);
                 std::string job = g_job;

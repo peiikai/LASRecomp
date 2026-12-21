@@ -47,6 +47,8 @@ bool mods_remove(int i);         // deletes the mod's folder
 bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t why_size);
 // That mod on, at the top of the list.
 void mods_put_first(const char *id);
+// The folder an import unpacks into, removed (one the app was closed during). Not while an import runs.
+void mods_clean_adding(void);
 // Both at once (tests).
 bool mods_add_zip(const char *zip, char *why, size_t why_size);
 

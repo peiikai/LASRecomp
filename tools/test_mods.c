@@ -52,13 +52,16 @@ bool plat_replace_file(const char *from, const char *to) {
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
-static void put(const char *path, const char *text) {
+// false: the file couldn't be made (a name longer than this file system takes)
+static bool put(const char *path, const char *text) {
     char p[1024];
     snprintf(p, sizeof p, "%s", path);
     for (char *c = p + 1; *c; c++) if (*c == '/') { *c = 0; mkdir(p, 0755); *c = '/'; }
     FILE *f = fopen(path, "w");
+    if (!f) return false;
     fputs(text, f);
     fclose(f);
+    return true;
 }
 static bool exists(const char *p) {
     struct stat sb;
@@ -163,6 +166,23 @@ int main(void) {
     CHECK(!exists("escaped.bin") && !exists("mods/evil"), "evil.zip wrote nothing outside");
     CHECK(mods_add_zip("CON.zip", why, sizeof why) && exists("mods/CON_/romfs/region_common/c.bin"),
           "CON.zip as CON_: %s", why);
+    CHECK(mods_add_zip("aux.v2.zip", why, sizeof why) && exists("mods/aux_.v2/romfs/region_common/a.bin"),
+          "aux.v2.zip as aux_.v2: %s", why);
+    CHECK(mods_add_zip("mac.zip", why, sizeof why) && find("mac") >= 0 && mods_at(find("mac"))->files == 1 &&
+          strstr(mods_at(find("mac"))->romfs, "atmosphere"), "mac.zip: the real romfs, not __MACOSX's");
+    {  // Windows' path limit (a stand-in limit here): a shorter folder name, or refused when even that can't fit
+        char cwd[1024], lim[32];
+        size_t root = getcwd(cwd, sizeof cwd) ? strlen(cwd) : 0;
+        snprintf(lim, sizeof lim, "LARECOMP_TEST_PATH_LIMIT=%zu", root + 1 + 4 + 1 + 1 + 25 + 10);  // (romfs/...p.bin)
+        putenv(lim);
+        CHECK(mods_add_zip("a very long mod name here.zip", why, sizeof why), "long name shortened: %s", why);
+        bool shortened = false;
+        for (int i = 0; i < mods_count(); i++)
+            if (!strncmp(mods_at(i)->id, "a very", 6) && strlen(mods_at(i)->id) < 10) shortened = true;
+        CHECK(shortened, "the folder name fits the limit");
+        CHECK(!mods_add_zip("deep.zip", why, sizeof why) && !exists("mods/deep"), "deep.zip refused: %s", why);
+        putenv((char *)"LARECOMP_TEST_PATH_LIMIT=0");
+    }
     for (int i = 0; i < 3; i++) {  // a drive letter, a \\?\ path, an NTFS stream: refused, nothing kept
         char zip[32], dir[64];
         snprintf(zip, sizeof zip, "drive%d.zip", i);
@@ -193,8 +213,8 @@ int main(void) {
     char p1[600], p2[600];
     snprintf(p1, sizeof p1, "%s/romfs/region_common/l.bin", longer);
     snprintf(p2, sizeof p2, "%s/romfs/region_common/l.bin", fits);
-    put(p1, "l");
-    put(p2, "l");
+    bool long_ok = put(p1, "l");  // (Linux and Windows take 255: there, a name that long can't be made at all)
+    CHECK(put(p2, "l"), "a 240-byte folder name made");
     char json[600];
     snprintf(json, sizeof json, "%s/mod.json", fits);
     char body[400] = "{\"name\": \"";
@@ -202,14 +222,14 @@ int main(void) {
     strcat(body, "\"}");
     put(json, body);
     mods_scan();
-    CHECK(find(longer + 5) < 0, "a 270-byte folder name isn't listed");
+    CHECK(!long_ok || find(longer + 5) < 0, "a 270-byte folder name isn't listed");
     int fi = find(fits + 5);
     CHECK(fi >= 0, "a 240-byte folder name is listed");
     if (fi >= 0) {
         const char *nm = mods_at(fi)->name;
         size_t l = strlen(nm);
         CHECK(l > 0 && l % 3 == 0 && l < 128, "name cut at whole characters: %zu bytes", l);
-        CHECK(mods_remove(fi) && !exists(fits) && exists(longer), "the right folder removed");
+        CHECK(mods_remove(fi) && !exists(fits) && (!long_ok || exists(longer)), "the right folder removed");
     }
     plat_remove_tree(longer);
 

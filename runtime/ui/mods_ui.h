@@ -7,5 +7,8 @@ void mods_page_open(void);  // the page is opened: the list read again
 void mods_page_select(int i);  // (tests: mod i's own rows open)
 // its rows, between opt_begin and opt_end; true when Open mods folder was pressed (the launcher shows the folder)
 bool mods_page_rows(SDL_Window *win);
+// a zip is being added (Add mod...): the page stays open until it's in the list - leaving it (Play, a data folder
+// move, Quit) would start the game without it or copy a half-unpacked folder
+bool mods_page_busy(void);
 // B / Esc: true when the page used it (out of a mod's rows, or its Remove question) instead of closing
 bool mods_page_took_back(void);

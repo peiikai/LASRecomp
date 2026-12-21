@@ -19,6 +19,7 @@ static bool g_note_bad;
 
 void mods_page_open(void) {
     g_sel = -1, g_confirm_remove = false, g_note.clear();
+    if (!mods_page_busy()) mods_clean_adding();  // (left by an import the window was closed during)
     mods_scan();
 }
 
@@ -73,7 +74,13 @@ static bool zip_step(void) {
         pthread_t t;
         std::string *arg = new std::string(zip);
         if (pthread_create(&t, NULL, unpack_thread, arg) == 0) pthread_detach(t);
-        else delete arg, busy = false, g_unpacking = false;
+        else {
+            delete arg;
+            pthread_mutex_lock(&g_pick_lock);
+            g_unpacking = false;
+            pthread_mutex_unlock(&g_pick_lock);
+            busy = false, done = true, ok = false, why = LN("Couldn't add the mod.");
+        }
     }
     if (done) {
         if (ok) mods_put_first(id.c_str());
@@ -83,6 +90,14 @@ static bool zip_step(void) {
     }
     return busy;
 }
+bool mods_page_busy(void) {
+    pthread_mutex_lock(&g_pick_lock);
+    bool busy = g_unpacking || g_unpacked || !g_picked.empty();
+    pthread_mutex_unlock(&g_pick_lock);
+    return busy;
+}
+#else
+bool mods_page_busy(void) { return false; }
 #endif
 
 // what the row of a mod says about it

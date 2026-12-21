@@ -25,6 +25,15 @@ def zips(scratch):
         z.writestr('readme.txt', 'nothing')
     with zipfile.ZipFile(scratch / 'CON.zip', 'w') as z:
         z.writestr('romfs/region_common/c.bin', 'c')
+    with zipfile.ZipFile(scratch / 'aux.v2.zip', 'w') as z:
+        z.writestr('romfs/region_common/a.bin', 'a')
+    with zipfile.ZipFile(scratch / 'mac.zip', 'w') as z:  # (a Mac zip: __MACOSX sorts before the real romfs)
+        z.writestr('__MACOSX/romfs/region_common/._m.bin', '')
+        z.writestr('atmosphere/contents/0100000000000000/romfs/region_common/m.bin', 'm')
+    with zipfile.ZipFile(scratch / 'a very long mod name here.zip', 'w') as z:
+        z.writestr('romfs/region_common/p.bin', 'p')
+    with zipfile.ZipFile(scratch / 'deep.zip', 'w') as z:
+        z.writestr('romfs/' + 'd' * 120 + '/p.bin', 'p')
     with zipfile.ZipFile(scratch / 'evil.zip', 'w') as z:
         z.writestr('romfs/region_common/ok.bin', 'ok')
         z.writestr('../escaped.bin', 'no')
