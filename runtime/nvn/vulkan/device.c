@@ -403,6 +403,8 @@ static void pipeline_cache_tag(char *out, size_t n) {
     for (int i = 0; i < VK_UUID_SIZE; i++) snprintf(uuid + 2 * i, 3, "%02x", g_vk.props.pipelineCacheUUID[i]);
     snprintf(gpu, sizeof gpu, "%s, vendor %x device %x, driver %u, cache %s", g_vk.props.deviceName, g_vk.props.vendorID,
              g_vk.props.deviceID, g_vk.props.driverVersion, uuid);
+    if (g_vk.api < VK_API_VERSION_1_3)  // (its shaders and extensions differ: LARECOMP_VK_API and a normal run don't share)
+        snprintf(gpu + strlen(gpu), sizeof gpu - strlen(gpu), ", as Vulkan 1.%u", VK_API_VERSION_MINOR(g_vk.api));
     shader_cache_tag(out, n, gpu);
 }
 
@@ -709,6 +711,10 @@ static void create_device(void) {
     if (g_vk.api < VK_API_VERSION_1_3) {  // (used when the driver has them, left out otherwise)
         g_vk.pipe_feedback = has_ext(ep, ne, VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME);
         if (g_vk.pipe_feedback) ext[n_ext++] = VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME;
+        const char *de = getenv("LARECOMP_VK_DEMOTE");  // (=0: left out, to compare)
+        g_vk.demote = !(de && !atoi(de)) && has_ext(ep, ne, VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME);
+        if (g_vk.demote) ext[n_ext++] = VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME;
+        LOG("[vk] shader discard: %s\n", g_vk.demote ? "a demote (extension)" : "ends the pixel (no demote)");
     }
     if (g_vk.api < VK_API_VERSION_1_2) {
         g_vk.format_list = has_ext(ep, ne, VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME);
@@ -987,8 +993,11 @@ static void create_device(void) {
 #ifdef __ANDROID__
     // below 1.3: the extensions' feature structures in place of f13, below 1.2 in place of f11 and f12 too (these
     // extensions promise their feature, so there is nothing to ask first)
+    VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures c_dem = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES,
+        .shaderDemoteToHelperInvocation = VK_TRUE, .pNext = f13.pNext};
     VkPhysicalDeviceDynamicRenderingFeatures c_dr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES,
-                                                     .dynamicRendering = VK_TRUE, .pNext = f13.pNext};
+                                                     .dynamicRendering = VK_TRUE, .pNext = g_vk.demote ? (void *)&c_dem : f13.pNext};
     VkPhysicalDeviceSynchronization2Features c_s2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,
                                                      .synchronization2 = VK_TRUE, .pNext = &c_dr};
     VkPhysicalDeviceExtendedDynamicStateFeaturesEXT c_eds = {

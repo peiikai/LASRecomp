@@ -8,6 +8,9 @@
 #include "shaders.h"
 #include "../screen_filter.h"
 #include "../present_area.h"
+#ifdef __ANDROID__
+#include "vk_compat.h"
+#endif
 
 void vk_shaders_init(void) {  // (compilers are per thread: check shaderc works at all)
     shaderc_compiler_t c = shaderc_compiler_initialize();
@@ -136,10 +139,14 @@ uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t 
     uint64_t h = src_hash(src, stage) ^ (opt ? 0x9e3779b97f4a7c15ull : 0);
     uint32_t api = g_vk.api ? g_vk.api : VK_API_VERSION_1_3;  // (0: no device, the tests)
     if (api < VK_API_VERSION_1_3) h ^= (uint64_t)api << 32;   // (older SPIR-V has its own cache entries)
+    char *dem = NULL;
+#ifdef __ANDROID__
+    if (g_vk.demote && stage == STAGE_FRAGMENT && (dem = vk_compat_demote(src))) src = dem, h ^= 0xc2b2ae3d27d4eb4full;
+#endif
     static int nocache = -1;
     if (nocache < 0) nocache = getenv("LARECOMP_VK_NO_SPIRV_CACHE") != NULL;
     uint32_t *out = nocache ? NULL : cache_load(h, nwords);
-    if (out) return out;
+    if (out) { free(dem); return out; }
     static __thread shaderc_compiler_t comp;
     if (!comp) comp = shaderc_compiler_initialize();
     shaderc_compile_options_t o = shaderc_compile_options_initialize();
@@ -163,6 +170,7 @@ uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t 
         if (!nocache) cache_store(h, out, *nwords);
     }
     shaderc_result_release(r);
+    free(dem);
     return out;
 }
 

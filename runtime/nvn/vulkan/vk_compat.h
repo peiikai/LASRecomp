@@ -1,14 +1,15 @@
 // Drivers below Vulkan 1.3 (Android): what the backend uses of 1.2 and 1.3, as extensions. A 1.1 or 1.2 driver with all
 // of them runs the same code as a 1.3 one: their functions take the core names' place (device.c compat_aliases) and
-// their structures are the same. Not asked for: maintenance4 and demote, which only the 1.3 shaders use (SPIR-V 1.6,
-// shaders.c: LocalSizeId, and GLSL's discard as a demote; older SPIR-V has LocalSize, and discard is OpKill, after which
-// the neighbouring pixels' derivatives are undefined), and 8 / 16-bit storage and scalar layout (no shader declares them).
+// their structures are the same. Not asked for: maintenance4, which only the 1.3 shaders use (SPIR-V 1.6:
+// LocalSizeId; older SPIR-V has LocalSize), and 8 / 16-bit storage and scalar layout (no shader declares them). Used when
+// the driver has it: demote (vk_compat_demote).
 // From mamcjr's LASRecompAndroid (MIT), after LASRecomp-Android-Plus by Nycolazs (MIT).
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define VK_COMPAT_API_MIN VK_API_VERSION_1_1
@@ -41,4 +42,20 @@ static inline bool vk_compat_ok(uint32_t api, const VkExtensionProperties *e, ui
         if (size) snprintf(missing + at, size - at, "%s%s", at ? ", " : "", VK_COMPAT_EXT[i].name);
     }
     return ok;
+}
+
+// GLSL's discard is a demote in the 1.3 shaders (SPIR-V 1.6): the pixel stays as a helper, and its neighbours' derivatives
+// and quad swaps stay defined. In older SPIR-V it is OpKill, and they don't (the dark line around decals, #1022). This is
+// src with its discards written as demotes (VK_EXT_shader_demote_to_helper_invocation), malloc'd; NULL: it has none.
+static inline char *vk_compat_demote(const char *src) {
+    static const char head[] = "#extension GL_EXT_demote_to_helper_invocation : require\n#define discard demote\n";
+    const char *nl = strchr(src, '\n');  // (the first line is #version, which has to stay first)
+    if (!nl || !strstr(nl, "discard")) return NULL;
+    size_t line = (size_t)(nl + 1 - src), n = strlen(src);
+    char *out = malloc(n + sizeof head);
+    if (!out) return NULL;
+    memcpy(out, src, line);
+    memcpy(out + line, head, sizeof head - 1);
+    memcpy(out + line + sizeof head - 1, src + line, n - line + 1);
+    return out;
 }
