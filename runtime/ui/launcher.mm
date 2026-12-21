@@ -37,6 +37,8 @@
 #include "ios_export_ui.h"
 #include "live_preview.h"
 #include "menu.h"
+#include "mods_ui.h"
+#include "../mods.h"
 #include "mobile/touch_ui.h"
 static TouchUi g_touch;  // (touch screens: the start screen's pages)
 #ifdef __APPLE__
@@ -1081,7 +1083,7 @@ static std::vector<std::string> list_seeds() {
 static ImFont *g_font_title, *g_font_menu, *g_font_small;
 // SETTINGS: the in-game menu's tabs (runtime/ui/menu.mm); RANDO: the Randomizer panel (New Seed: rando_tab.mm);
 // IOS: the export page (from Settings > Prelaunch)
-enum Page { MAIN, SETTINGS, SETUP, RANDO, IOS };
+enum Page { MAIN, SETTINGS, SETUP, RANDO, IOS, MODS };
 static int g_refocus = MAIN;  // back on the main page: select the item of the page we came from (controllers)
 
 // A big menu line: gold + a marker when focused / hovered (keyboard, gamepad or mouse), grey when disabled
@@ -1766,6 +1768,13 @@ static void reveal_folder(const std::string &dir) {
 #endif
 
 static SDL_Window *g_launcher_win;
+
+// the Mods page opened: the list read again, checked against the game files set up ("1.0.1"; none yet: every mod)
+static void open_mods_page(const std::string &game_root) {
+    char label[32];
+    mods_set_game(game_release_label((game_root + "/exefs").c_str(), label, sizeof label));
+    mods_page_open();
+}
 
 // The window's safe area insets (the notch / Dynamic Island, the home indicator), in the start screen's points; 0 on the desktops
 static void safe_insets(float *l, float *t, float *r, float *b) {
@@ -2603,7 +2612,7 @@ extern "C" void launcher_run(const char *root) {
     Page page = status.empty() ? MAIN : SETUP;
     bool play = false;
     // LARECOMP_LAUNCHER_SHOT=<frame>[:<page>] (test): save build/launcher.png at that frame and exit; page:
-    // settings[:<tab>] / rando / askdelete / setup / extracting / preparing / skipask / recompiling / tip / aspect / notice /
+    // settings[:<tab>] / rando / mods[:<n>] / askdelete / setup / extracting / preparing / skipask / recompiling / tip / aspect / notice /
     // skipmenu (Skip ReAwakening Menu's bar, with skip_menu = 1)
     long shot_at = getenv("LARECOMP_LAUNCHER_SHOT") ? atol(getenv("LARECOMP_LAUNCHER_SHOT")) : 0, frame = 0;
     if (shot_at) {
@@ -2615,6 +2624,10 @@ extern "C" void launcher_run(const char *root) {
         if (pg && !strcmp(pg + 1, "setup")) page = SETUP;
         if (pg && !strcmp(pg + 1, "rando")) page = RANDO, menu_tabs_focus(false);
         if (pg && !strcmp(pg + 1, "ios")) page = IOS;
+        if (pg && !strncmp(pg + 1, "mods", 4)) {  // mods[:<n>]: the Mods page (n: mod n's own rows)
+            page = MODS, open_mods_page(g_root);
+            if (pg[5] == ':') mods_page_select(atoi(pg + 6));
+        }
         if (pg && !strcmp(pg + 1, "preparing")) page = SETUP, prep_progress(666, 1585), set_job(LN("Preparing shaders"));
         if (pg && !strcmp(pg + 1, "skipmenu")) prep_progress(666, 1585);  // (Skip ReAwakening Menu's bar: skip_menu = 1)
         if (pg && !strcmp(pg + 1, "skipask")) page = SETUP, prep_progress(666, 1585), set_job(LN("Preparing shaders")), g_prep_skip_ask = true;
@@ -3071,7 +3084,7 @@ extern "C" void launcher_run(const char *root) {
                     ImGui::PopFont();
                     auto pitch = [&](float gap) { return h + 6 + gap * h + (gap >= 0 ? 2 : 1) * sp; };
                     g_menu_gap = -0.18f;
-                    ImGui::SetCursorPosY(285 * s + 3 * pitch(0.35f) - 4 * pitch(g_menu_gap));
+                    ImGui::SetCursorPosY(285 * s + 3 * pitch(0.35f) - 5 * pitch(g_menu_gap));  // (5 items: MODS under SETTINGS)
                 }
                 // PLAY: the vanilla game
                 ImGui::SetCursorPosX(x0);
@@ -3194,6 +3207,13 @@ extern "C" void launcher_run(const char *root) {
                     opened = true;
                     page = SETTINGS;
                 }
+                // MODS: the mods list (runtime/ui/mods_ui.mm), on the start screen only - mods are read when the game starts
+                ImGui::SetCursorPosX(x0);
+                if (g_refocus == MODS) ImGui::SetKeyboardFocusHere(), g_refocus = MAIN;
+                if (PLAT_TOUCH) ImGui::SetWindowFontScale(kPhoneMenu);
+                bool to_mods = menu_item(L("MODS"), true);
+                ImGui::SetWindowFontScale(1.0f);
+                if (to_mods) open_mods_page(g_root), page = MODS;
                 if (!status.empty() || busy) {  // (once set up, the game files are kept up in Settings > Prelaunch)
                     ImGui::SetCursorPosX(x0);
                     if (g_refocus == SETUP) ImGui::SetKeyboardFocusHere(), g_refocus = MAIN;
@@ -3284,6 +3304,55 @@ extern "C" void launcher_run(const char *root) {
                     seeds = list_seeds();
                     choose(cur.c_str());
                 }
+            } else if (page == MODS) {
+                // MODS: the mods list in a window like System's (option rows)
+                float sc, w, h;
+                ImVec2 centre;
+                panel_layout(ds, &sc, &w, &h, &centre);
+                ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetWindowPos(), ImVec2(ImGui::GetWindowPos().x + ds.x,
+                                                          ImGui::GetWindowPos().y + ds.y),
+                                                          IM_COL32(0, 0, 0, (int)(plastic_theme().dim * 255)));
+                ImVec2 wp = ImGui::GetWindowPos();
+                ImVec2 pa(wp.x + centre.x - w * 0.5f, wp.y + centre.y - h * 0.5f);
+                pieces = true;
+                page_panel(wp, ds, pa, w, h, sc);
+                ImGui::SetCursorScreenPos(pa);
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14 * sc);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28 * sc, 24 * sc));
+                ImGui::BeginChild("##mods", ImVec2(w, h), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NavFlattened);
+                page_content_inset();
+                ImGui::PopStyleVar(2);
+                ImGui::PopStyleColor();
+                menu_style_begin(sc);
+                plastic_widgets(true);
+                ImGui::PushFont(g_font_small);
+                ImGui::PushFont(g_font_menu);
+                ImGui::TextColored(plastic_col(plastic_theme().title), "%s", L("Mods"));
+                ImGui::PopFont();
+                bool back = plastic_close_corner(44 * sc, sc);
+                ImGui::Spacing();
+                // the controller's cursor starts on the first row (not the X), a few frames while the window lays out
+                static int seen_frame = -10, focus_first;
+                if (seen_frame != ImGui::GetFrameCount() - 1) focus_first = 4;
+                seen_frame = ImGui::GetFrameCount();
+                opt_focus_first(focus_first > 0 && focus_first--);
+                opt_begin("##modlist", sc);
+                if (mods_page_rows(win)) {
+#ifndef __ANDROID__
+                    mkdir("mods", 0755);
+                    reveal_folder("mods");
+#endif
+                }
+                opt_end();
+                if (!typing && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+                                ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+                    back = !mods_page_took_back() || back;
+                ImGui::PopFont();
+                plastic_widgets(false);
+                menu_style_end();
+                ImGui::EndChild();
+                if (back) g_refocus = MODS, page = MAIN;
             } else if (update_only) {
                 pthread_mutex_lock(&g_lock);
                 std::string job = g_job;

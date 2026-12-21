@@ -250,6 +250,11 @@ Game files, saves, seeds, settings and logs:
 - `--data-dir <dir>` (or `LARECOMP_DATA_ROOT=<dir>`) overrides all of these.
 - For a bug report, attach `lasrecomp.log` from that folder.
 
+### Mods
+
+Mods change the game's files: textures, models, music, text. Add and order them on the start screen under Mods. See
+[docs/mods.md](docs/mods.md).
+
 ### Crash reports
 
 Release and nightly builds can send a report when the game crashes, but only if you say yes. You're asked once at the

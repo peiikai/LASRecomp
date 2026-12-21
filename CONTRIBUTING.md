@@ -142,6 +142,9 @@ and log lines keep the old name; the full list is at the top of that file.
 `python3 tools/notices.py package <file>` checks a built .zip, .tar.gz, .dmg, .AppImage, .apk or .laskit carries the
 notices.
 
+`python tools/test_mods.py` checks the mods list (`runtime/mods.c`): the order file, overlaps, game versions, emulator
+folder layouts and zip import, without game data.
+
 `python tools/test_save.py` exercises the production save handlers against temporary files, without game data.
 
 `python tools/test_powerup_music.py` checks power-up music toggles, guest-state preservation and reboot resets without game data.
