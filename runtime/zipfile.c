@@ -95,9 +95,11 @@ bool zip_extract(ZipReader *r, const char *prefix, const char *dir, char *why, s
         if (!zip_entry_at(r, i, &e)) { zip_why(&r->z, "entry", why, why_size); return false; }
         if (plen && (strncmp(e.name, prefix, plen) != 0 || (e.name[plen] != '/' && e.name[plen] != 0))) continue;
         const char *rel = e.name + plen;
-        while (*rel == '/') rel++;
+        while (*rel == '/' || *rel == '\\') rel++;
         if (!*rel) continue;
-        if (strstr(rel, "..")) { snprintf(why, why_size, "%s: unsafe name", e.name); return false; }
+        // (mods are zips from anywhere: a ':' is a drive ("C:x"), a \\?\ path or an NTFS stream on Windows - the open
+        //  failed or wrote a stream beside the folder, never outside it, but a name like that is refused outright)
+        if (strstr(rel, "..") || strchr(rel, ':')) { snprintf(why, why_size, "%s: unsafe name", e.name); return false; }
         char out[2048];
         snprintf(out, sizeof out, "%s" SEP "%s", dir, rel);
         for (char *c = out + strlen(dir) + 1; *c; c++) if (*c == '/') *c = SEP[0];

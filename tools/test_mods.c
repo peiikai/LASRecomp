@@ -1,7 +1,7 @@
 // Mods list (runtime/mods.c): the order file, on / off, overlaps, game versions, emulator folder layouts, the files
 // the game gets, and zip import. Run by tools/test_mods.py in a scratch folder it makes (the data root here), with zips
 // it wrote there: good.zip (one folder "Cool Mod" holding romfs/), flat.zip (romfs/ at the top), empty.zip (no
-// romfs), evil.zip (a "../" name). No game data.
+// romfs), evil.zip (a "../" name), drive0-2.zip (a "C:" name, a \\?\ path, an NTFS stream). No game data.
 #include <dirent.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -156,6 +156,12 @@ int main(void) {
     CHECK(!mods_add_zip("empty.zip", why, sizeof why) && strstr(why, "No romfs"), "empty.zip: %s", why);
     CHECK(!mods_add_zip("evil.zip", why, sizeof why), "evil.zip refused");
     CHECK(!exists("escaped.bin") && !exists("mods/evil"), "evil.zip wrote nothing outside");
+    for (int i = 0; i < 3; i++) {  // a drive letter, a \\?\ path, an NTFS stream: refused, nothing kept
+        char zip[32], dir[64];
+        snprintf(zip, sizeof zip, "drive%d.zip", i);
+        snprintf(dir, sizeof dir, "mods/drive%d", i);
+        CHECK(!mods_add_zip(zip, why, sizeof why) && !exists(dir), "%s refused", zip);
+    }
     DIR *dd = opendir("mods");
     struct dirent *e;
     while (dd && (e = readdir(dd))) CHECK(strncmp(e->d_name, ".adding-", 8), "left over: %s", e->d_name);

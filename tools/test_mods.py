@@ -12,7 +12,7 @@ MINIZ = ROOT / 'build' / 'miniz'
 if not (MINIZ / '.fetched').exists():
     subprocess.run(['bash', 'tools/fetch_miniz.sh'], cwd=ROOT, check=True)
 cc = shlex.split(os.environ.get('CC', 'clang'))
-extra = ['-D_FILE_OFFSET_BITS=64', '-D_POSIX_THREAD_SAFE_FUNCTIONS', '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX'] \
+extra = ['-D_FILE_OFFSET_BITS=64', '-D_POSIX_THREAD_SAFE_FUNCTIONS', '-DNOMINMAX'] \
     if os.name == 'nt' else []
 with tempfile.TemporaryDirectory() as directory:
     directory = Path(directory)
@@ -33,6 +33,10 @@ with tempfile.TemporaryDirectory() as directory:
     with zipfile.ZipFile(scratch / 'evil.zip', 'w') as z:
         z.writestr('romfs/region_common/ok.bin', 'ok')
         z.writestr('../escaped.bin', 'no')
+    for i, name in enumerate(['C:drive.bin', '\\\\?\\C:\\long.bin', 'romfs/x.bin:stream']):
+        with zipfile.ZipFile(scratch / f'drive{i}.zip', 'w') as z:
+            z.writestr('romfs/region_common/ok.bin', 'ok')
+            z.writestr(name, 'no')
     run = subprocess.run([str(exe)], cwd=scratch, capture_output=True, text=True)
     print(run.stdout, end='')
     if run.returncode:
