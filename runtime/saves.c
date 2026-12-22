@@ -106,8 +106,10 @@ static void sync_dir_of(const char *path) {
     char *slash = strrchr(d, '/');
     sync_dir(slash ? (*slash = 0, d) : ".");
 }
+// A time from a saves file is kept only within what a zip holds (1980-2099): a bogus one (a crafted file, a device with
+// a reset clock) would make Windows' stat give -1, and the file keeps the time it was written instead
 static void set_mtime(const char *path, long long t) {
-    if (t <= 0) return;
+    if (t < 315619200 || t > 4102358400LL) return;
 #ifdef _WIN32
     struct _utimbuf u = {(time_t)t, (time_t)t};
     _utime(path, &u);

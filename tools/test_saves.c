@@ -628,6 +628,31 @@ int main(void) {
         saves_loose_free(&ml);
     }
 
+    // ---- times a zip can't hold: a saves file whose slot time is 5 (1970) doesn't give the save that time (Windows'
+    // stat reads it as -1 west of UTC, and the next backup crashed in miniz), and a file already that old zips with a
+    // time in the zip's range
+    {
+        char T[300];
+        snprintf(T, sizeof T, "%s/T", root);
+        mkdirs(T);
+        chdir(T);
+        write_save("save/save_0/savedata1.bin", 80, t0);
+        SavesInfo ti = {0};
+        unsigned take[1] = {0x2};
+        CHECK(saves_inspect(cz, &ti, err, sizeof err) && ti.n == 1 && ti.g[0].slots == 0x2);
+        CHECK(saves_import(cz, &ti, take, err, sizeof err) && tag_of("save/save_0/savedata1.bin") == 81);
+        CHECK(mtime_of("save/save_0/savedata1.bin") >= 315619200);
+        CHECK(saves_import(cz, &ti, take, err, sizeof err));  // (its backup zips the save just imported)
+        saves_info_free(&ti);
+        write_bytes("old.bin", "x", 1, 5);
+        ZipWriter *w = zip_create("old.zip", err, sizeof err);
+        CHECK(w && zip_add_file(w, "old.bin", "old.bin", true) && zip_finish(w));
+        ZipReader *z = zip_open("old.zip", err, sizeof err);
+        ZipEntry ze;
+        CHECK(z && zip_entry_at(z, 0, &ze) && ze.mtime >= 315532800 && ze.mtime < 315532800 + 3 * 86400);
+        if (z) zip_close(z);
+    }
+
     chdir(root);
     chdir("..");
     plat_remove_tree(root);
