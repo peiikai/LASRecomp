@@ -31,6 +31,16 @@ To keep everything next to the AppImage instead, make the AppImage's portable fo
 That creates `LAS.Recomp-<version>-linux-x86_64.AppImage.home` next to it (making that folder by hand works too), and
 the data goes in its `.local/share/lasrecomp`. Updates keep the AppImage's name, so the folder stays in use.
 
+### App menu entry
+The first start screen offers to add ReAwakening to the desktop's app menu (asked once; Settings > Prelaunch > App
+menu adds or removes it later). It writes two files and nothing else: `$XDG_DATA_HOME/applications/lasrecomp.desktop`
+(the AppImage's own entry, running the AppImage by its full path) and
+`$XDG_DATA_HOME/icons/hicolor/scalable/apps/lasrecomp.svg` (`~/.local/share/...` by default). Each start from the
+AppImage points the entry at wherever the AppImage is now, so moving or renaming it keeps the menu working. Not offered
+in portable mode, from the tarball, or when another tool (Gear Lever, AppImageLauncher, ...) already has an entry
+that runs this AppImage. An entry without the `X-ReAwakening-AppImage=1` line is never changed or removed
+(runtime/desktop_entry.h).
+
 ## The tarball (no FUSE)
 
 `ReAwakening-<version>-linux-<arch>.tar.gz` holds the same files as the AppImage in one `LAS Recomp` folder. Use it
