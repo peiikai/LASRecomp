@@ -7,6 +7,7 @@
 static GameAddrs sites;
 const GameAddrs *g_ga = &sites;
 static std::vector<u32> requests;
+static u32 new_glyph;  // the one the font cache doesn't have yet
 static int passes;
 
 // PrintImpl's and CalcRect's readers and the end of the text in their stack frames.
@@ -26,7 +27,7 @@ extern "C" void guest_call(Cpu *c, uint64_t target) {
     if (target == GA(ARABIC_REGISTER_CHAR) || target == GA(ARABIC_REGISTER_BULK)) {
         assert(c->x[2] == 42 && c->x[5] == 15);
         requests.push_back(c->x[1]);
-        c->x[0] = c->x[1];
+        c->x[0] = c->x[1] == new_glyph;
         c->x[2] = 0;
         return;
     }
@@ -168,15 +169,22 @@ int main() {
     assert(read(&c, tagged + 8, RECT_READER) == 0xfe8d);
 
     for (auto site : {GA(ARABIC_REGISTER_SITE), GA(ARABIC_REGISTER_UTF8_SITE), GA(ARABIC_BULK_SITE)}) {
+        // The result says "new" for the letter or any of its forms (first, middle and last request here)
+        for (u32 fresh : {0, 0x644, 0xfee0, 0xfefc}) {
+            new_glyph = fresh;
+            requests.clear();
+            c.x[1] = 0x644;
+            c.x[2] = 42;
+            c.x[5] = 15;
+            assert(rt_arabic(&c, site) == 1);
+            assert(c.x[0] == (fresh != 0) && c.x[2] == 0);
+            assert(requests.size() == 13 && requests[4] == 0xfee0 && requests.back() == 0xfefc);
+        }
         requests.clear();
-        c.x[1] = 0x644;
-        c.x[2] = 42;
-        c.x[5] = 15;
-        assert(rt_arabic(&c, site) == 1);
-        assert(c.x[0] == 0x644 && c.x[2] == 0);
-        assert(requests.size() == 13 && requests[4] == 0xfee0 && requests.back() == 0xfefc);
-        c.x[1] = 'a';
-        assert(rt_arabic(&c, site) == 0);
+        for (u32 other : {(u32)'a', 0x64eu}) {  // (a vowel mark is read as U+200B, which needs no glyph)
+            c.x[1] = other;
+            assert(rt_arabic(&c, site) == 0 && c.x[1] == other && requests.empty());
+        }
     }
 
     CharAttr attrs[64] = {};

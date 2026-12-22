@@ -399,7 +399,9 @@ static void print(Cpu* c, Writer* w) {
 }
 
 // The cache is populated from base letters before the reader selects a contextual form.
-// Replay the same registration with only w1 changed. Keep the result of the original call.
+// Replay the same registration with only w1 changed. Bit 0 of the result is set for a glyph that is new to the cache:
+// the callers count these, one per character, and only draw the cache again if there are any. So the letter is new if
+// any of its forms is.
 static void register_forms(Cpu* c, uint64_t target) {
     u32 code = (u32)c->x[1];
     Cpu initial = *c;
@@ -410,6 +412,7 @@ static void register_forms(Cpu* c, uint64_t target) {
         *c = initial;
         c->x[1] = form;
         guest_call(c, target);
+        result.x[0] |= c->x[0] & 1;
     };
     if (const ShapeRow* sr = row(code)) {
         add(sr->iso);
@@ -418,8 +421,6 @@ static void register_forms(Cpu* c, uint64_t target) {
         add(sr->med);
         if (code == kLam)
             for (u32 f = 0xFEF5; f <= 0xFEFC; ++f) add(f);
-    } else if (is_mark(code)) {
-        add(kZwsp);
     }
     *c = result;
 }
@@ -524,7 +525,7 @@ extern "C" int rt_arabic(Cpu* c, uint64_t site) {
     } else if (site == GA(ARABIC_PRINT_SITE) || site == GA(ARABIC_PRINT_LINES_SITE)) {
         print(c, w);
     } else if (site == GA(ARABIC_REGISTER_SITE) || site == GA(ARABIC_REGISTER_UTF8_SITE) || site == GA(ARABIC_BULK_SITE)) {
-        if (!row((u32)c->x[1]) && !is_mark((u32)c->x[1])) return 0;
+        if (!row((u32)c->x[1])) return 0;
         register_forms(c, site == GA(ARABIC_BULK_SITE) ? GA(ARABIC_REGISTER_BULK) : GA(ARABIC_REGISTER_CHAR));
     } else {
         return 0;

@@ -355,7 +355,7 @@ inline u32 shape_at(ReaderState& st, const u16* p, const u16* end, u32 c, const 
     if (st.skip_alef && lam_alef(c)) {
         st.skip_alef = 0;
         st.prev_joins = 0;  // the ligature ends the joining run
-        return kZwsp;       // engine skips U+200B: no glyph, no advance
+        return kZwsp;       // PrintImpl and CalcRect skip it before the glyph lookup: no glyph needed, no advance
     }
     st.skip_alef = 0;
 
