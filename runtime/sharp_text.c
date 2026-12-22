@@ -1,4 +1,5 @@
 // See sharp_text.h.
+#if !defined(__APPLE__) || defined(SHARP_TEXT_TEST)  // (Metal shows the game's own sheet: no hooks there either)
 #include "sharp_text.h"
 
 #include <math.h>
@@ -241,17 +242,21 @@ static bool text_on(void) {
     return on;
 }
 
+// n bytes from a are guest memory: all of the window can be read (platform.h).
+static bool in_guest(uint64_t a, uint64_t n) { return a >= GUEST_LO && a < GUEST_HI && n <= GUEST_HI - a; }
+
 // nn::ui2d makes these textures itself, so its functions are in the guest's call chain: a pane with a shadow, or a
 // captured pane. A capture of the game's picture (behind menus) isn't one, nor are the shadows: both are blurred.
 // Up to 512K texels: the largest pane with text has 420K, and the dungeon map's picture (800x720) would take 20 MB.
 bool sharp_text_pane_texture(uint64_t fp, uint32_t width, uint32_t height) {
     if (!text_on() || (uint64_t)width * height > 512 * 1024) return false;
-    for (int i = 0; i < 12 && fp >= GUEST_LO && fp < GUEST_HI && !(fp & 7); i++) {
+    for (int i = 0; i < 12 && in_guest(fp, 16) && !(fp & 7); i++) {
         uint64_t next = LD64(fp), lr = LD64(fp + 8);
         if (lr == GA(PANE_SHADOW_TEXTURE_LR)) return true;
         if (lr == GA(PANE_CAPTURE_TEXTURE_LR) || lr == GA(PANE_CAPTURE_RESULT_LR)) {
-            uint64_t capture = LD64(fp - 8);  // (the caller's x19, which nn::ui2d's texture function saves there)
-            return !(LD8(capture + 0x60) & 1);
+            // (the caller's x19, which nn::ui2d's texture function saves there)
+            uint64_t capture = in_guest(fp - 8, 8) ? LD64(fp - 8) : 0;
+            return in_guest(capture, 0x61) && !(LD8(capture + 0x60) & 1);
         }
         if (next <= fp) break;
         fp = next;
@@ -274,7 +279,7 @@ RT_ON_RESET(sharp_text_reset) {  // (the sheet and the fonts are guest memory)
 HLE_FUNC("_ZN2nn6fontll18ScalableFontEngine8LoadFontEPcPKvjj", font_load) {
     uint64_t name = c->x[1], data = c->x[2];
     guest_call(c, guest_sym("_ZN2nn6fontll18ScalableFontEngine8LoadFontEPcPKvjj"));
-    if (!text_on() || !data) return;
+    if (!text_on() || !in_guest(data, 1)) return;
     pthread_mutex_lock(&lock);
     int i = 0;
     while (i < nfaces && faces[i].name != name) i++;
@@ -290,15 +295,20 @@ HLE_FUNC("_ZN2nn6fontll18ScalableFontEngine8LoadFontEPcPKvjj", font_load) {
 
 // The game has drawn a glyph into its sheet (nn::font::ScalableFont's glyph update, just before it frees the bitmap).
 static void glyph_drawn(uint64_t cache, uint64_t glyph, uint64_t bitmap, uint64_t sheet) {
+    if (!in_guest(cache, 0x1BF8) || !in_guest(glyph, 0x44) || !in_guest(bitmap, 0x20)) return;
     uint32_t w = LD32(cache + 0x28), h = LD32(cache + 0x2C), face = LD16(glyph + 0x34);
-    if (!w || !h || w > 2048 || h > 2048) return;
+    if (!w || !h || w > 2048 || h > 2048 || !in_guest(sheet, (uint64_t)w * h)) return;
     SharpGlyph g = {.code = LD32(glyph + 0x30), .size = LD16(glyph + 0x36), .x = LD16(glyph + 0x40), .y = LD16(glyph + 0x42),
                     .left = (int16_t)LD16(bitmap + 0xC), .top = (int16_t)LD16(bitmap + 0xE),
                     .w = (int16_t)LD16(bitmap + 0x1C), .h = (int16_t)LD16(bitmap + 0x1E)};
     if (g.w < 1 || g.h < 1) return;
+    uint64_t metrics = LD64(cache + 0x1BF0) + 0x1C * (uint64_t)face;
+    if (!in_guest(metrics, 0xC)) return;
     float ascent;
-    memcpy(&ascent, (const void *)(uintptr_t)(LD64(cache + 0x1BF0) + 0x1C * (uint64_t)face + 8), 4);
-    g.ascent = (int16_t)(ascent * g.size + 0.5f);
+    memcpy(&ascent, (const void *)(uintptr_t)(metrics + 8), 4);
+    ascent = ascent * g.size + 0.5f;
+    if (!(ascent > -32768 && ascent < 32768)) return;
+    g.ascent = (int16_t)ascent;
     pthread_mutex_lock(&lock);
     if (!atomic_load(&sheet_addr)) {
         sheet_w = w;
@@ -318,4 +328,5 @@ HLE_FUNC("_ZN2nn6fontll18ScalableFontEngine13ReleasesGlyphEPv", font_releases_gl
     if (c->x[30] == GA(FONT_GLYPH_DRAWN_LR) && text_on()) glyph_drawn(c->x[19], c->x[25], c->x[20], c->x[23]);
     guest_call(c, guest_sym("_ZN2nn6fontll18ScalableFontEngine13ReleasesGlyphEPv"));
 }
+#endif
 #endif

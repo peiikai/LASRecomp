@@ -307,6 +307,17 @@ int main(int argc, char **argv) {
         guest[40 + 0x60 / 8] = 1;  // the game's picture
         assert(!sharp_text_pane_texture(fp, 682, 154));
     }
+    // a frame or a capture outside the guest's memory isn't read
+    static const uint64_t outside[] = {0, 8, UINT64_MAX - 0x5F};
+    for (int k = 0; k < 5; k++) {
+        guest[12] = k < 3 ? outside[k] : k == 3 ? GUEST_LO - 0x60 : GUEST_HI - 0x60;
+        assert(!sharp_text_pane_texture(fp, 640, 584));
+    }
+    guest[1] = 0x1002;
+    guest[63] = GUEST_HI + 8;
+    assert(!sharp_text_pane_texture(at, 640, 584) && !sharp_text_pane_texture(GUEST_HI - 8, 640, 584) &&
+           !sharp_text_pane_texture(GUEST_HI, 640, 584) && !sharp_text_pane_texture(at - 8, 640, 584));
+    guest[1] = at + 5 * 8;
     guest[14] = 0x500;
     guest[9] = fp;  // (a loop)
     assert(!sharp_text_pane_texture(fp, 530, 150));
