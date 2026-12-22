@@ -1,8 +1,8 @@
 // Sharp text above 1080p. The game draws all its body text, in every language, from one sheet of 42 pixel glyphs, and
 // text in panes with a shadow or a mask from a texture of the pane's own size in layout units (1280x720), at any output
-// size. For a larger output the renderer (nvn/vulkan/textures.c) shows the sheet from a second one, drawn from the
-// fonts' outlines at twice the size, and gives those panes' textures a texel per pixel of the window. The game's own
-// sheet, metrics and layout stay as they are. On by default, on Vulkan only; LARECOMP_SHARP_TEXT=0 turns it off.
+// size. For a larger output the renderer (nvn/vulkan/textures.c, nvn/metal.m) shows the sheet from a second one, drawn
+// from the fonts' outlines at twice the size, and gives those panes' textures a texel per pixel of the window. The game's
+// own sheet, metrics and layout stay as they are. On by default; LARECOMP_SHARP_TEXT=0 turns it off.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>

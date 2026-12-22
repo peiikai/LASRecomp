@@ -1,5 +1,4 @@
 // See sharp_text.h.
-#if !defined(__APPLE__) || defined(SHARP_TEXT_TEST)  // (Metal shows the game's own sheet: no hooks there either)
 #include "sharp_text.h"
 
 #include <math.h>
@@ -427,5 +426,4 @@ HLE_FUNC("_ZN2nn6fontll18ScalableFontEngine13ReleasesGlyphEPv", font_releases_gl
     if (c->x[30] == GA(FONT_GLYPH_DRAWN_LR) && text_on()) glyph_drawn(c->x[19], c->x[25], c->x[20], c->x[23]);
     guest_call(c, guest_sym("_ZN2nn6fontll18ScalableFontEngine13ReleasesGlyphEPv"));
 }
-#endif
 #endif

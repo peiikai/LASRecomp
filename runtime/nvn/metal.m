@@ -34,6 +34,7 @@
 #include "screen_filter.h"
 #include "present_area.h"
 #include "interp.h"
+#include "../sharp_text.h"
 
 static id<MTLDevice> dev;
 static id<MTLCommandQueue> queue;
@@ -192,6 +193,9 @@ typedef struct {
     int tp;              // runtime/nvn/texpatch.c: 0 not checked yet, -1 none, else known UI texture + 1
     uint32_t tp_gen;     // texpatch_generation() it was last uploaded with
     bool format_views;   // allocated with MTLTextureUsagePixelFormatView (NvnTexture.format_views)
+    bool pane;           // (scalable) a UI pane's own texture: at the window's scale (tex_pane)
+    bool glyphs;         // the game's glyph sheet, shown from the one at twice the size (tex_glyphs)
+    uint64_t glyphs_seen;  // (glyphs) sharp_text_update's
 } TexBackend;
 
 // Live textures (diagnostics: the overworld slowdown at 32:9 - the same textures used 870 MB and 4x the GPU time
@@ -254,7 +258,7 @@ void renderer_set_alloc_scale(float ax, float ay) { g_al_x = ax; g_al_y = ay; }
 // window's size. 0: off (not enlarged; LARECOMP_SHARP_UI=0).
 static float g_out_x, g_out_y;
 void renderer_set_out_scale(float ox, float oy) { g_out_x = ox; g_out_y = oy; }
-static bool tex_out(const TexBackend *b) { return b->scalable && b->presented && !b->shadow && !b->ao && g_out_x > 0; }
+static bool tex_out(const TexBackend *b) { return b->scalable && b->presented && !b->shadow && !b->ao && !b->pane && g_out_x > 0; }
 bool renderer_texture_out(NvnTexture *t) {
     TexBackend *b = t ? (TexBackend *)t->backend : NULL;
     return b && b->out;
@@ -289,14 +293,34 @@ static bool tex_scalable(const NvnTexture *t) {
     float a = (float)t->width / (float)t->height;
     return a > 1.74f && a < 1.81f;  // 16:9 (1920x1080 and its fractions, 704x396, 60x33...)
 }
+// ---- sharp text (runtime/sharp_text.h; as runtime/nvn/vulkan/textures.c)
+// The scale the UI reaches the window at, relative to 1920x1080.
+static float ui_scale(void) {
+    float s = fminf(g_al_x, g_al_y), o = g_out_x > 0 ? fminf(g_out_x, g_out_y) : 0;
+    return s > o ? s : o;
+}
+// A pane that the game draws into a texture of its own first: one texel per layout unit (1280x720), so the text was
+// drawn small and then enlarged, 3x at 4K. One texel per pixel of the window instead, above 1080p. (The blur of its
+// shadow reads a copy at the game's size: renderer.m pane_small.)
+static float pane_scale(void) { return fminf(1.5f * ui_scale(), 6); }
+static bool tex_pane(const NvnTexture *t) { return t->pane && ui_scale() > 1.01f; }
+// The glyph sheet at twice the size: from 1.5x (1620 lines) on.
+static bool g_glyphs_failed;  // out of memory once: the game's own sheet from then on
+static bool tex_glyphs(const NvnTexture *t) {
+    return !g_glyphs_failed && sharp_text_is_sheet(t->addr, t->width, t->height) && t->target == 1 && t->levels <= 1 && t->layout.fmt &&
+           t->layout.fmt->bpb == 1 && ui_scale() >= 1.5f;
+}
+
 // The scale a scalable texture is allocated and drawn at: the ambient occlusion's own, else the frame's
 // (the AO: uniform, by the height's)
 static float tex_alloc_x(const TexBackend *b) {
     if (b->shadow) return output_scale_shadow();
+    if (b->pane) return pane_scale();
     return tex_out(b) ? g_out_x : b->ao ? output_scale_ao(g_al_y) : g_al_x;
 }
 static float tex_alloc_y(const TexBackend *b) {
     if (b->shadow) return output_scale_shadow();
+    if (b->pane) return pane_scale();
     return tex_out(b) ? g_out_y : b->ao ? output_scale_ao(g_al_y) : g_al_y;
 }
 
@@ -335,7 +359,7 @@ bool renderer_texture_frame_fresh(NvnTexture *t) {
     static int on = -1;
     if (on < 0) on = getenv("LARECOMP_NO_FRAME_CLEAR") == NULL;
     TexBackend *b = t ? (TexBackend *)t->backend : NULL;
-    if (!on || !b || !b->scalable || b->shadow || b->frame_cleared == renderer_exec_frame() + 1) return false;
+    if (!on || !b || !b->scalable || b->shadow || b->pane || b->frame_cleared == renderer_exec_frame() + 1) return false;
     b->frame_cleared = renderer_exec_frame() + 1;
     return true;
 }
@@ -345,7 +369,7 @@ bool renderer_texture_level_fresh(NvnTexture *t) {
     static int keep = -1;
     if (keep < 0) keep = getenv("LARECOMP_KEEP_TARGETS") != NULL;
     if (!b || keep || b->level_gen == g_level_gen) return false;
-    if (!b->scalable || b->shadow) { b->level_gen = g_level_gen; return false; }  // scene buffers only: UI textures the game draws once
+    if (!b->scalable || b->shadow || b->pane) { b->level_gen = g_level_gen; return false; }  // scene buffers only: UI textures the game draws once
                                                                        // and reuses (rupee counter) must keep their contents
     bool fresh = b->level_gen != 0;  // first use ever: nothing stale to hide
     b->level_gen = g_level_gen;
@@ -363,6 +387,16 @@ void renderer_texture_mark_presented(NvnTexture *t) {
 bool renderer_texture_presented(NvnTexture *t) {
     TexBackend *b = t ? (TexBackend *)t->backend : NULL;
     return b && b->presented;
+}
+
+// (sharp text) a UI pane's own texture, at the window's scale; a texture allocated at a scale of the output
+bool renderer_texture_pane(NvnTexture *t) {
+    TexBackend *b = t ? (TexBackend *)t->backend : NULL;
+    return b && b->pane;
+}
+static TexBackend *tex_backend(NvnTexture *t);
+bool renderer_texture_scalable(NvnTexture *t) {  // (made, or changed for the output's size, first: as the pass will)
+    return t && tex_backend(t)->scalable;
 }
 
 void renderer_texture_scale(NvnTexture *t, float *sx, float *sy) {
@@ -395,6 +429,21 @@ void renderer_texture_gone(void *nvn_tex, void *mtl_tex);  // renderer.m
 static TexBackend *tex_backend(NvnTexture *t) {
     if (t->backend) {
         TexBackend *b = (TexBackend *)t->backend;
+        // (sharp text: the output's size changed, or the game drew its first glyph. Before the check below, which
+        // would otherwise reallocate a pane that is about to change once more.)
+        if (t->pane && b->pane != tex_pane(t)) {
+            release_backend_texture(t, b);
+            b->pane = !b->pane;
+            b->scalable = b->pane || tex_scalable(t);
+            b->ao = b->scalable && !b->shadow && !b->pane && tex_ao(t);
+            create_backend_texture(t, b);
+        } else if (b->glyphs != tex_glyphs(t)) {
+            release_backend_texture(t, b);
+            b->glyphs = !b->glyphs;
+            b->glyphs_seen = 0;
+            b->uploaded = false;
+            create_backend_texture(t, b);
+        }
         if (b->scalable && (b->ax != tex_alloc_x(b) || b->ay != tex_alloc_y(b) || b->out != tex_out(b))) {  // output resolution changed: reallocate
             release_backend_texture(t, b);
             create_backend_texture(t, b);
@@ -403,9 +452,11 @@ static TexBackend *tex_backend(NvnTexture *t) {
         return b;
     }
     TexBackend *b = calloc(1, sizeof *b);
-    b->scalable = tex_scalable(t);
+    b->pane = tex_pane(t);
+    b->scalable = b->pane || tex_scalable(t);
     b->shadow = tex_shadow(t);
-    b->ao = b->scalable && !b->shadow && tex_ao(t);
+    b->ao = b->scalable && !b->shadow && !b->pane && tex_ao(t);
+    b->glyphs = !b->scalable && tex_glyphs(t);
     if (t->width == 1920 && t->height == 1080 && getenv("LARECOMP_LOG_SCALABLE"))
         LOG("[scale] 1920x1080 tex %p f%#x flags %#x target %u samples %u levels %u -> scalable %d (%s)\n", (void *)t, t->format,
             t->flags, t->target, t->samples, t->levels, b->scalable, t->label);
@@ -477,14 +528,18 @@ static void create_backend_texture(NvnTexture *t, TexBackend *b) {
     b->out = tex_out(b);
     b->ax = b->scalable ? tex_alloc_x(b) : 1;
     b->ay = b->scalable ? tex_alloc_y(b) : 1;
-    b->sx = b->scalable ? (b->ao || b->shadow || b->out ? b->ax : g_rs_x) : 1;
-    b->sy = b->scalable ? (b->ao || b->shadow || b->out ? b->ay : g_rs_y) : 1;
+    b->sx = b->scalable ? (b->ao || b->shadow || b->pane || b->out ? b->ax : g_rs_x) : 1;
+    b->sy = b->scalable ? (b->ao || b->shadow || b->pane || b->out ? b->ay : g_rs_y) : 1;
     uint32_t tw = t->width ? t->width : 1, th = t->height ? t->height : 1;
     if (b->scalable) {
         tw = (uint32_t)lroundf(tw * b->ax); th = (uint32_t)lroundf(th * b->ay);
         if (tw < 1) tw = 1;
         if (th < 1) th = 1;
     }
+    if (b->glyphs) { tw *= SHARP_TEXT_SCALE; th *= SHARP_TEXT_SCALE; }
+    static int ntext;
+    if ((b->glyphs || b->pane) && ntext++ < 40)
+        LOG("[text] %s %ux%u drawn at %ux%u\n", b->glyphs ? "glyph sheet" : "pane", t->width, t->height, tw, th);
     d.width = tw;
     d.height = (t->target == 0 || t->target == 3) ? 1 : th;
     d.depth = t->target == 2 ? (t->depth ? t->depth : 1) : 1;
@@ -708,8 +763,38 @@ static void upload_texture(NvnTexture *t, TexBackend *b, id<MTLBlitCommandEncode
     if (own_cb) { [blit endEncoding]; [own_cb commit]; }
 }
 
+// The glyph sheet at twice the size: the glyphs that changed, rows as they are in memory (as upload_texture copies the
+// game's sheet). Into the caller's blit encoder, else a command buffer of their own committed before the frame's.
+typedef struct { TexBackend *b; id<MTLBlitCommandEncoder> blit; id<MTLCommandBuffer> own; bool failed; } GlyphUpload;
+static void upload_glyph_rect(void *ctx, const uint8_t *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    GlyphUpload *u = ctx;
+    if (!w || !h || x + w > u->b->tex.width || y + h > u->b->tex.height) return;
+    id<MTLBuffer> staging = [dev newBufferWithBytes:pixels length:(NSUInteger)w * h options:MTLResourceStorageModeShared];
+    if (!staging) { u->failed = true; return; }
+    if (!u->blit) { u->own = [queue commandBuffer]; u->blit = [u->own blitCommandEncoder]; }
+    [u->blit copyFromBuffer:staging sourceOffset:0 sourceBytesPerRow:w sourceBytesPerImage:(NSUInteger)w * h
+                 sourceSize:MTLSizeMake(w, h, 1) toTexture:u->b->tex destinationSlice:0 destinationLevel:0
+          destinationOrigin:MTLOriginMake(x, y, 0)];
+}
+static bool upload_glyphs(TexBackend *b, id<MTLBlitCommandEncoder> blit) {
+    if (b->glyphs_seen && g_interp_replaying) return true;
+    bool ok;
+    @autoreleasepool {
+        GlyphUpload u = {b, blit, nil, false};
+        ok = sharp_text_update(&b->glyphs_seen, upload_glyph_rect, &u) && !u.failed;
+        if (u.own) { [u.blit endEncoding]; [u.own commit]; }
+    }
+    return ok;
+}
+
 id<MTLTexture> renderer_texture(NvnTexture *t, id<MTLBlitCommandEncoder> blit, bool for_render) {
     TexBackend *b = tex_backend(t);
+    if (!for_render && b->glyphs) {
+        if (upload_glyphs(b, blit)) return b->tex;
+        LOG("[text] out of memory for the glyph sheet at twice the size\n");
+        g_glyphs_failed = true;
+        b = tex_backend(t);
+    }
     if (for_render) b->gpu_owned = true;
     else if (!b->gpu_owned) upload_texture(t, b, blit);
     return b->tex;
@@ -719,7 +804,7 @@ id<MTLTexture> renderer_texture(NvnTexture *t, id<MTLBlitCommandEncoder> blit, b
 void renderer_mark_gpu_owned(NvnTexture *t) {
     TexBackend *b = tex_backend(t);
     b->gpu_owned = true;
-    if (b->scalable && !b->ao && !b->shadow && !b->out) { b->sx = g_rs_x; b->sy = g_rs_y; }
+    if (b->scalable && !b->ao && !b->shadow && !b->pane && !b->out) { b->sx = g_rs_x; b->sy = g_rs_y; }
 }
 // The tap scale of the ambient occlusion's own blurs (translate.c ao_grid_fix): the AO's scale for a draw into one of
 // its 480x270 targets (the two blurs after the AO pass), 0 for any other target.
