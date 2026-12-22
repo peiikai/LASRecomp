@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -14,10 +15,11 @@ if not (MINIZ / '.fetched').exists():
 cc = shlex.split(os.environ.get('CC', 'clang'))
 extra = ['-D_FILE_OFFSET_BITS=64', '-D_POSIX_THREAD_SAFE_FUNCTIONS', '-DNOMINMAX'] \
     if os.name == 'nt' else []
-# Windows 10 and Server 2022 take "CON.zip" and "aux.v2.zip" as the devices (Windows 11 doesn't): no such zip can be
-# there, so those two imports are left out (the same renaming runs, and is checked, on every other platform).
+# Windows 10 and Server 2022 take "CON.zip" and "aux.v2.zip" as the devices (Windows 11 doesn't; CON.zip "made"
+# there is written to the console): those two imports are left out on Windows. The same renaming runs, and is
+# checked, on macOS and Linux.
 def device_names(scratch):
-    return os.name == 'nt' and os.path.abspath(scratch / 'aux.v2.zip').startswith('\\\\.\\')
+    return os.name == 'nt' or sys.platform in ('msys', 'cygwin')
 
 
 def zips(scratch):
