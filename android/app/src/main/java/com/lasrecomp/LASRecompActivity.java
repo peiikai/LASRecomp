@@ -55,6 +55,9 @@ public class LASRecompActivity extends SDLActivity {
             Os.setenv("LARECOMP_ANDROID_SD_DIR", sd, true);
             File driver = customDriver();  // (runtime/nvn/vulkan/android_driver.c: none = the system's)
             Os.setenv("LARECOMP_VK_DRIVER", driver != null ? driver.getAbsolutePath() : "", true);
+            // (the system's driver: no package start to check - a start check left from one, e.g. after "Use the
+            // phone's own driver", would ask wrongly once the same package is back)
+            if (driver == null) new File(getFilesDir(), "driver_start_check").delete();
             // (a screen of 600 dp or more: runtime/platform/android_storage.c, read while libmain loads)
             Os.setenv("LARECOMP_ANDROID_TABLET", getResources().getConfiguration().smallestScreenWidthDp >= 600 ? "1" : "0", true);
             // the desktop's debug and test switches (docs/debug-hooks.md) from the launch, in debuggable builds only (the
