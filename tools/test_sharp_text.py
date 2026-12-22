@@ -12,5 +12,5 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(shlex.split(os.environ.get('CC', 'clang')) +
                    ['-std=gnu11', '-O1', '-Wall', '-Wno-unused-function', '-pthread', 'tools/test_sharp_text.c', '-lm', '-o', str(exe)],
                    cwd=ROOT, check=True)
-    subprocess.run([str(exe), str(FONTS / 'DejaVu' / 'DejaVuSans.ttf'), str(FONTS / 'BIZUDPGothic' / 'BIZUDPGothic-Regular.ttf')],
-                   check=True, timeout=300)
+    subprocess.run([str(exe), str(FONTS / 'DejaVu' / 'DejaVuSans.ttf'), str(FONTS / 'BIZUDPGothic' / 'BIZUDPGothic-Regular.ttf'),
+                    str(FONTS / 'HyliaSerif' / 'HyliaSerifBeta-Regular.otf')], check=True, timeout=300)

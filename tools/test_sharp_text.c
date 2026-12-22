@@ -308,6 +308,192 @@ static void damaged(const uint8_t *file, size_t size) {
     free(data);
 }
 
+// ---- CFF outlines: a small font with one glyph, O, for everything the bundled one doesn't have
+typedef struct { const uint8_t *p; int n; } Bytes;
+#define BYTES(...) (Bytes){(const uint8_t[]){__VA_ARGS__}, (int)sizeof((const uint8_t[]){__VA_ARGS__})}
+#define UP(v) 247, (v) - 108  // the number v, 108 to 363, and -v
+#define DOWN(v) 251, (v) - 108
+#define N1(v) (v) + 139       // -107 to 107
+#define OUTER UP(166), UP(134), UP(134), UP(166), UP(166), DOWN(134), UP(134), DOWN(166), \
+              DOWN(166), DOWN(134), DOWN(134), DOWN(166), DOWN(166), UP(134), DOWN(134), UP(166), 31
+#define INNER N1(-83), N1(-67), N1(67), N1(83), N1(83), N1(67), N1(67), N1(83), \
+              N1(83), N1(67), N1(-67), N1(-83), N1(-83), N1(-67), N1(-67), N1(-83), 31
+#define SUBR 32, 10           // the first of the glyph's own subroutines, and of those for all
+#define GSUBR 32, 29
+enum { PLAIN, CID_LIST, CID_RANGES };
+typedef struct { int kind; Bytes glyph; int nown; const Bytes *own; int nall; const Bytes *all; } Cff;
+static uint8_t *add(uint8_t *to, Bytes b) { memcpy(to, b.p, (size_t)b.n); return to + b.n; }
+static uint8_t *add_index(uint8_t *to, int count, const Bytes *b) {
+    set16(to, count);
+    to += 2;
+    if (!count) return to;
+    *to++ = 2;
+    int at = 1;
+    for (int i = 0; i <= count; i++, to += 2) { set16(to, at); if (i < count) at += b[i].n; }
+    for (int i = 0; i < count; i++) to = add(to, b[i]);
+    return to;
+}
+static void set_number(uint8_t *to, int64_t v) { *to = 29; set16(to + 1, (int)(v >> 16)); set16(to + 3, (int)v); }
+// The font, in memory of just its size
+static uint8_t *cff_font(Cff c, size_t *size) {
+    static uint8_t d[4096];
+    memset(d, 0, sizeof d);
+    static const char *const tags[] = {"CFF ", "cmap", "head", "hhea", "hmtx", "maxp"};
+    static const int at[] = {600, 108, 140, 200, 240, 250};
+    memcpy(d, "OTTO\0\6", 6);
+    for (int i = 0; i < 6; i++) { memcpy(d + 12 + 16 * i, tags[i], 4); set16(d + 12 + 16 * i + 10, at[i]); }
+    memcpy(d + 108, (const uint8_t[]){0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12, 0, 6, 0, 12, 0, 0, 0, 'O', 0, 1, 0, 1}, 24);
+    set16(d + 140 + 18, 1000);
+    set16(d + 250 + 4, 2);
+    uint8_t *cff = d + 600, top[24] = {0}, *p = add(cff, BYTES(1, 0, 4, 2));
+    p = add_index(p, 1, &BYTES('T'));
+    uint8_t *dict = p + 7;
+    p = add_index(p, 1, &(Bytes){top, sizeof top});
+    p = add_index(p, 0, NULL);
+    p = add_index(p, c.nall, c.all);
+    set_number(dict, p - cff);
+    dict[5] = 17;
+    p = add_index(p, 2, (Bytes[]){BYTES(14), c.glyph});
+    // (with sets: the glyph has the second one, and the first one's subroutine draws nothing)
+    uint8_t *own = p;
+    p = add(p, BYTES(N1(2), 19));
+    p = add_index(p, c.nown, c.own);
+    uint8_t set[2][11];
+    for (int i = 0; i < 2; i++) { set_number(set[i], 2); set_number(set[i] + 5, own - cff); set[i][10] = 18; }
+    if (c.kind == PLAIN) memcpy(dict + 6, set[1], 11);
+    else {
+        set_number(set[0] + 5, p - cff);
+        p = add(p, BYTES(N1(2), 19));
+        p = add_index(p, 1, &BYTES(14));
+        set_number(dict + 6, p - cff);
+        dict[11] = 12; dict[12] = 36;
+        p = add_index(p, 2, (Bytes[]){{set[0], 11}, {set[1], 11}});
+        set_number(dict + 13, p - cff);
+        dict[18] = 12; dict[19] = 37;
+        p = add(p, c.kind == CID_LIST ? BYTES(0, 0, 1) : BYTES(3, 0, 2, 0, 0, 0, 0, 1, 1, 0, 2));
+    }
+    *size = (size_t)(p - d);
+    uint8_t *font = malloc(*size);
+    memcpy(font, d, *size);
+    return font;
+}
+static int draw_cff(Cff c, const SharpGlyph *g, const uint8_t *px) {
+    size_t size;
+    uint32_t rows[2];
+    uint8_t *data = cff_font(c, &size);
+    SharpFont f;
+    assert(open_font(&f, data, size));
+    int how = draw(&f, g, px, rows);
+    free(data);
+    return how;
+}
+// A CFF font cut off anywhere, and with any bytes changed
+static void damaged_cff(const uint8_t *file, size_t size, const uint32_t *some, int n, size_t step, int rounds) {
+    static uint8_t px[4][128 * 128];
+    SharpGlyph g[4];
+    uint32_t rows[2], seed = 1;
+    uint8_t *data = malloc(size);
+    memcpy(data, file, size);
+    SharpFont f, bad;
+    assert(n <= 4 && open_font(&f, data, size));
+    for (int i = 0; i < n; i++) g[i] = hinted_glyph(&f, some[i], 60, 70, px[i], 0);
+    for (size_t cut = 0; cut < size; cut += step) {
+        uint8_t *part = malloc(cut ? cut : 1);
+        memcpy(part, file, cut);
+        if (open_font(&bad, part, cut))
+            for (int i = 0; i < n; i++) assert(draw(&bad, &g[i], px[i], rows) != SHARP_GLYPH_NONE);
+        free(part);
+    }
+    // (half of them in the CFF table's first part: the dicts, and where the glyphs and subroutines are)
+    size_t cff = stbtt__find_table(data, 0, "CFF "), first = size - cff < 2000 ? size - cff : 2000;
+    int outlines = 0;
+    for (int k = 0; k < rounds; k++) {
+        uint8_t *at[3], was[3];
+        for (int i = 0; i < 3; i++) {
+            seed = seed * 1664525 + 1013904223;
+            at[i] = seed >> 31 ? data + cff + (seed >> 8) % first : data + (seed >> 8) % size;
+            seed = seed * 1664525 + 1013904223;
+            was[i] = *at[i];
+            *at[i] = seed >> 30 ? (uint8_t)(seed >> 16) : 0xFF;
+        }
+        bool ok = open_font(&bad, data, size);
+        for (int i = 0; i < n; i++) {
+            if (ok) outlines += draw(&bad, &g[i], px[i], rows) == SHARP_GLYPH_OUTLINE;
+            assert(draw(&f, &g[i], px[i], rows) != SHARP_GLYPH_NONE);
+        }
+        for (int i = 2; i >= 0; i--) *at[i] = was[i];
+    }
+    assert(outlines > rounds / 10 && !memcmp(data, file, size));
+    free(data);
+}
+static void cff(const uint8_t *file, size_t size) {
+    SharpFont f;
+    static const uint32_t latin[][2] = {{0x21, 0x7F}};
+    assert(open_font(&f, file, size) && f.info.cff.size && characters(&f, latin, 1) > 60);
+    damaged_cff(file, size, (const uint32_t[]){'A', 'g', 'O', 'S'}, 4, size / 300, 5000);
+
+    // the same glyph with and without subroutines, and with the second of two sets of them
+    Cff c = {PLAIN, BYTES(UP(300), 22, OUTER, UP(150), 4, INNER, 14)};
+    static uint8_t px[128 * 128], first[sizeof copy];
+    uint32_t rows[2];
+    uint8_t *data = cff_font(c, &size);
+    assert(open_font(&f, data, size));
+    SharpGlyph g = hinted_glyph(&f, 'O', 60, 70, px, 0);
+    memset(copy, 0, sizeof copy);
+    assert(draw(&f, &g, px, rows) == SHARP_GLYPH_OUTLINE);
+    whole(&f, &g, true);
+    memcpy(first, copy, sizeof copy);
+    free(data);
+    // (hints: eight pairs, then one more before a mask of two bytes, which would be operators)
+    c.glyph = BYTES(N1(0), N1(9), N1(1), N1(9), N1(1), N1(9), N1(1), N1(9), N1(1), N1(9), N1(1), N1(9), N1(1), N1(9), N1(1), N1(9), 18,
+                    N1(0), N1(9), 19, 11, 11, UP(300), 22, SUBR, UP(150), 4, GSUBR, 14);
+    c.nown = c.nall = 1;
+    c.own = &BYTES(OUTER, 11);
+    c.all = &BYTES(INNER, 11);
+    for (int kind = PLAIN; kind <= CID_RANGES; kind++) {
+        c.kind = kind;
+        memset(copy, 0, sizeof copy);
+        assert(draw_cff(c, &g, px) == SHARP_GLYPH_OUTLINE && !memcmp(copy, first, sizeof copy));
+        data = cff_font(c, &size);
+        damaged_cff(data, size, (const uint32_t[]){'O'}, 1, 1, 20000);
+        // the first font of a collection
+        uint8_t *collection = malloc(16 + size);
+        memcpy(collection, "ttcf\0\1\0\0\0\0\0\1\0\0\0\20", 16);
+        memcpy(collection + 16, data, size);
+        for (int i = 0; i < 6; i++) set16(collection + 16 + 12 + 16 * i + 10, ttUSHORT(data + 12 + 16 * i + 10) + 16);
+        memset(copy, 0, sizeof copy);
+        assert(open_font(&f, collection, 16 + size) && draw(&f, &g, px, rows) == SHARP_GLYPH_OUTLINE && !memcmp(copy, first, sizeof copy));
+        free(collection);
+        free(data);
+    }
+
+    // a list that ends past any table
+    data = cff_font(c, &size);
+    memcpy(data + stbtt__find_table(data, 0, "CFF ") + 4, "\0\1\4\0\0\0\1\x7F\xFF\xFF\xFF", 11);
+    assert(!open_font(&f, data, size));
+    free(data);
+    // glyphs that can't be drawn: the font ends before they do, too many numbers, or a subroutine of itself
+    uint8_t many[100], calls[9][61];
+    memset(many, N1(1), sizeof many);
+    const Bytes glyphs[] = {
+        BYTES(UP(300), 22, OUTER), BYTES(UP(300), 22, OUTER, 11), BYTES(10), BYTES(29), BYTES(33, 10), BYTES(28), BYTES(255, 0),
+        BYTES(247), BYTES(12), BYTES(12, 35), BYTES(19), BYTES(2), BYTES(31), BYTES(8), BYTES(24), BYTES(25), BYTES(26), BYTES(21),
+        {many, sizeof many}, BYTES(SUBR, 14),
+    };
+    for (size_t k = 0; k < sizeof glyphs / sizeof *glyphs; k++)
+        assert(draw_cff((Cff){PLAIN, glyphs[k], 1, &BYTES(SUBR, 11)}, &g, px) == SHARP_GLYPH_ENLARGED);
+    // one that would take for good: nine subroutines, each with 30 calls of the next one
+    Bytes levels[10];
+    for (int l = 0; l < 9; l++) {
+        for (int i = 0; i < 60; i += 2) { calls[l][i] = (uint8_t)(33 + l); calls[l][i + 1] = 10; }
+        calls[l][60] = 11;
+        levels[l] = (Bytes){calls[l], 61};
+    }
+    levels[9] = BYTES(11);
+    c = (Cff){PLAIN, BYTES(UP(300), 22, OUTER, UP(150), 4, INNER, SUBR, 14), 10, levels};
+    assert(draw_cff(c, &g, px) == SHARP_GLYPH_ENLARGED);
+}
+
 struct Taken { int calls; uint32_t x, y, w, h; };
 static void taken(void *ctx, const uint8_t *p, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     struct Taken *t = ctx;
@@ -316,7 +502,7 @@ static void taken(void *ctx, const uint8_t *p, uint32_t x, uint32_t y, uint32_t 
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 3);
+    assert(argc == 4);
     SharpFont font, japanese;
     size_t size, size2;
     uint8_t *file = read_file(argv[1], &size), *file2 = read_file(argv[2], &size2);
@@ -326,6 +512,9 @@ int main(int argc, char **argv) {
     assert(characters(&font, latin, 4) > 450 && characters(&japanese, kana, 5) > 300);
 
     damaged(file, size);
+    uint8_t *file3 = read_file(argv[3], &size2);
+    cff(file3, size2);
+    free(file3);
 
     static uint8_t px[128 * 128], px2[128 * 128];
     uint32_t rows[2];

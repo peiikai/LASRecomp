@@ -29,24 +29,99 @@ struct SharpFont {
     stbtt_fontinfo info;
     uint64_t size;  // what can be read from info.data on
 };
-enum { MAX_POINTS = 20000 };  // in a glyph, with those of its parts
+enum {
+    MAX_POINTS = 20000,  // in a glyph, with those of its parts
+    MAX_STEPS = 60000,   // numbers and operators in a CFF glyph, with those of its subroutines
+    MAX_DICT = 0xFFFF,   // bytes in a CFF dict
+};
 
 static bool has(const SharpFont *f, int64_t at, int64_t n) { return at >= 0 && (uint64_t)at + (uint64_t)n <= f->size; }
 static int u16(const SharpFont *f, int64_t at) { return ttUSHORT(f->info.data + at); }
 
-// Everything stbtt_InitFont reads. TrueType outlines only: the game's font engine takes no others (hle/pl.c).
+// CFF outlines. stb_truetype's buffers stop at their end, but it takes the table to have 512 MB and adds up offsets
+// that may be too large for that. So these read what it will read, in a table that ends with the memory it is in.
+static bool read_index(stbtt__buf *b, stbtt__buf *index) {  // stbtt__cff_get_index
+    int start = b->cursor, count = (int)stbtt__buf_get16(b);
+    if (count) {
+        int width = stbtt__buf_get8(b);
+        stbtt__buf_skip(b, width * count);
+        uint32_t end = stbtt__buf_get(b, width);
+        if (!end || end - 1 > (uint32_t)(b->size - b->cursor)) return false;
+        stbtt__buf_skip(b, (int)end - 1);
+    }
+    *index = stbtt__buf_range(b, start, b->cursor - start);
+    return true;
+}
+static stbtt__buf index_item(stbtt__buf index, int i) {  // stbtt__cff_index_get; empty: there is none
+    int count = stbtt__cff_index_count(&index), width = stbtt__buf_get8(&index);
+    if (i < 0 || i >= count) return stbtt__new_buf(NULL, 0);
+    stbtt__buf_skip(&index, i * width);
+    uint32_t from = stbtt__buf_get(&index, width), to = stbtt__buf_get(&index, width);
+    return stbtt__buf_range(&index, (int)(2 + (uint32_t)((count + 1) * width) + from), (int)(to - from));
+}
+static bool own_subrs(stbtt__buf cff, stbtt__buf dict, stbtt__buf *subrs) {  // stbtt__get_subrs
+    uint32_t at = 0, private[2] = {0, 0};  // size, offset
+    *subrs = stbtt__new_buf(NULL, 0);
+    if (!dict.size || dict.size > MAX_DICT) return false;
+    stbtt__dict_get_ints(&dict, 18, 2, private);
+    if (!private[0] || !private[1]) return true;
+    if (private[0] > MAX_DICT || private[1] > (uint32_t)cff.size || private[0] > (uint32_t)cff.size - private[1]) return false;
+    stbtt__buf b = stbtt__buf_range(&cff, (int)private[1], (int)private[0]);
+    stbtt__dict_get_ints(&b, 19, 1, &at);
+    if (!at) return true;
+    stbtt__buf_seek(&cff, (int)(private[1] + at));
+    return read_index(&cff, subrs);
+}
+static bool open_cff(SharpFont *f, int64_t cff, int64_t cmap) {  // stbtt_InitFont
+    stbtt_fontinfo *o = &f->info;
+    if (!has(f, cff, 4)) return false;
+    uint64_t left = f->size - (uint64_t)cff;
+    stbtt__buf b = stbtt__new_buf(o->data + cff, left < 0x3FFFFFFF ? left : 0x3FFFFFFF), names, dicts, strings;
+    uint32_t kind = 2, charstrings = 0, fdarray = 0, fdselect = 0;
+    o->cff = b;
+    stbtt__buf_seek(&b, b.data[2]);  // (the header's size)
+    if (!read_index(&b, &names) || !read_index(&b, &dicts) || !read_index(&b, &strings) || !read_index(&b, &o->gsubrs)) return false;
+    stbtt__buf dict = index_item(dicts, 0);
+    if (!own_subrs(b, dict, &o->subrs)) return false;
+    stbtt__dict_get_ints(&dict, 17, 1, &charstrings);
+    stbtt__dict_get_ints(&dict, 0x100 | 6, 1, &kind);
+    stbtt__dict_get_ints(&dict, 0x100 | 36, 1, &fdarray);
+    stbtt__dict_get_ints(&dict, 0x100 | 37, 1, &fdselect);
+    if (kind != 2 || !charstrings) return false;
+    if (fdarray) {  // (CID: each glyph has one of several sets of subroutines)
+        if (!fdselect || fdselect >= (uint32_t)b.size) return false;
+        stbtt__buf_seek(&b, (int)fdarray);
+        if (!read_index(&b, &o->fontdicts)) return false;
+        o->fdselect = stbtt__buf_range(&b, (int)fdselect, b.size - (int)fdselect);
+    }
+    stbtt__buf_seek(&b, (int)charstrings);
+    if (!read_index(&b, &o->charstrings)) return false;
+    for (int i = 0; i < u16(f, cmap + 2); i++) {  // the last Unicode map
+        int64_t map = cmap + 4 + 8 * i;
+        int platform = u16(f, map), encoding = u16(f, map + 2);
+        if (platform == STBTT_PLATFORM_ID_UNICODE || (platform == STBTT_PLATFORM_ID_MICROSOFT &&
+                                                      (encoding == STBTT_MS_EID_UNICODE_BMP || encoding == STBTT_MS_EID_UNICODE_FULL)))
+            o->index_map = (int)((uint32_t)cmap + ttULONG(o->data + map + 4));
+    }
+    return o->index_map != 0;
+}
+
+// Everything stbtt_InitFont reads.
 static bool open_font(SharpFont *f, const uint8_t *data, uint64_t size) {
+    memset(f, 0, sizeof *f);
     f->info.data = (uint8_t *)data;
     f->size = size < INT32_MAX ? size : INT32_MAX;  // (stb_truetype's offsets are ints)
     if (!has(f, 0, 16)) return false;
     int64_t start = stbtt_GetFontOffsetForIndex(data, 0);  // (the first font of a collection)
     if (!has(f, start, 12) || !has(f, start + 12, 16 * u16(f, start + 4))) return false;
-    static const char *const tags[] = {"glyf", "cmap", "head", "maxp"};
-    int64_t at[4];
-    for (int i = 0; i < 4; i++) at[i] = stbtt__find_table(f->info.data, (uint32_t)start, tags[i]);
+    static const char *const tags[] = {"glyf", "cmap", "head", "maxp", "CFF "};
+    int64_t at[5];
+    for (int i = 0; i < 5; i++) at[i] = stbtt__find_table(f->info.data, (uint32_t)start, tags[i]);
     int64_t cmap = at[1], head = at[2], maxp = at[3];
-    if (!at[0] || !has(f, cmap, 4) || !has(f, cmap + 4, 8 * u16(f, cmap + 2)) || !has(f, head, 54) || !has(f, maxp, 6)) return false;
-    return stbtt_InitFont(&f->info, data, (int)start) && u16(f, head + 18) >= 16;  // (units per em: 16 at least, by the format)
+    if (!cmap || !head || !has(f, cmap, 4) || !has(f, cmap + 4, 8 * u16(f, cmap + 2)) || !has(f, head, 54) || !has(f, maxp, 6)) return false;
+    if (u16(f, head + 18) < 16) return false;  // (units per em: 16 at least, by the format)
+    f->info.head = (int)head;
+    return at[0] ? stbtt_InitFont(&f->info, data, (int)start) : at[4] && open_cff(f, at[4], cmap);
 }
 
 // The character's glyph, 0: none
@@ -71,8 +146,64 @@ static int find_glyph(const SharpFont *f, uint32_t code) {
     return has(f, map, size) ? stbtt_FindGlyphIndex(&f->info, (int)code) : 0;
 }
 
+static bool cid_subrs(const SharpFont *f, int index, stbtt__buf *subrs) {  // stbtt__cid_get_glyph_subrs
+    stbtt__buf b = f->info.fdselect;
+    int format = stbtt__buf_get8(&b), set = -1;
+    if (format == 0) {
+        stbtt__buf_skip(&b, index);
+        set = stbtt__buf_get8(&b);
+    } else if (format == 3) {
+        int n = (int)stbtt__buf_get16(&b), first = (int)stbtt__buf_get16(&b);
+        for (int i = 0; i < n && set < 0; i++) {
+            int s = stbtt__buf_get8(&b), next = (int)stbtt__buf_get16(&b);
+            if (index >= first && index < next) set = s;
+            first = next;
+        }
+    }
+    return own_subrs(f->info.cff, index_item(f->info.fontdicts, set), subrs);
+}
+
+// Does stb_truetype come to the end of a CFF glyph? This goes the same way without drawing, up to a number of steps:
+// subroutines that call others many times could keep it busy for good.
+static bool charstring_ok(const SharpFont *f, int index) {  // stbtt__run_charstring
+    stbtt__buf b = index_item(f->info.charstrings, index), own = f->info.subrs, back[10];
+    bool header = true, found = !f->info.fdselect.size;
+    int sp = 0, depth = 0, hints = 0;
+    float stack[48];
+    for (int steps = 0; b.cursor < b.size && steps < MAX_STEPS; steps++) {
+        int op = stbtt__buf_get8(&b);
+        if (op >= 32 || op == 28) {  // a number
+            if (sp == 48) return false;
+            if (op != 255) stbtt__buf_skip(&b, -1);
+            stack[sp++] = op == 255 ? (float)(int32_t)stbtt__buf_get32(&b) / 0x10000 : (float)(int16_t)stbtt__cff_int(&b);
+        } else if (op == 10 || op == 29) {  // a subroutine: the glyph's own, or one for all
+            if (op == 10 && !found && !cid_subrs(f, index, &own)) return false;
+            if (op == 10) found = true;
+            if (!sp || depth == 10) return false;
+            stbtt__buf from = op == 10 ? own : f->info.gsubrs;
+            int count = stbtt__cff_index_count(&from);
+            back[depth++] = b;
+            b = index_item(from, (int)stack[--sp] + (count >= 33900 ? 32768 : count >= 1240 ? 1131 : 107));
+        } else if (op == 11) {  // return
+            if (!depth) return false;
+            b = back[--depth];
+        } else if (op == 14) {  // the end
+            return true;
+        } else {
+            bool mask = op == 19 || op == 20;
+            if (op == 1 || op == 3 || op == 18 || op == 23 || (mask && header)) hints += sp / 2;
+            if (mask) stbtt__buf_skip(&b, (hints + 7) / 8);
+            if (op == 12) stbtt__buf_get8(&b);
+            if (mask || op == 4 || op == 21 || op == 22) header = false;
+            sp = 0;
+        }
+    }
+    return false;
+}
+
 // Can stb_truetype load the glyph's outline? points: how many it has so far
 static bool outline_ok(const SharpFont *f, int index, int depth, int *points) {
+    if (f->info.cff.size) return charstring_ok(f, index);
     int entry = f->info.indexToLocFormat ? 4 : 2;
     if (index >= f->info.numGlyphs || !has(f, f->info.loca + (int64_t)index * entry, 2 * entry)) return false;
     int64_t p = stbtt__GetGlyfOffset(&f->info, index);
