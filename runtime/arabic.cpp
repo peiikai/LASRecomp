@@ -429,24 +429,29 @@ static void register_forms(Cpu* c, uint64_t target) {
 static const int kStickySlots = 512;
 static thread_local const TextBox* g_sticky[kStickySlots];
 
-static bool is_sticky(const TextBox* tb) {
-    u32 h = (u32)(((u64)tb >> 4) ^ ((u64)tb >> 14)) & (kStickySlots - 1);
-    for (int i = 0; i < 8; ++i) {
-        const TextBox* v = g_sticky[(h + i) & (kStickySlots - 1)];
-        if (v == tb) return true;
-        if (!v) return false;
-    }
-    return false;
+static u32 sticky_hash(const TextBox* tb) {
+    return (u32)(((u64)tb >> 4) ^ ((u64)tb >> 14)) & (kStickySlots - 1);
 }
 
-static void make_sticky(const TextBox* tb) {
-    u32 h = (u32)(((u64)tb >> 4) ^ ((u64)tb >> 14)) & (kStickySlots - 1);
-    for (int i = 0; i < 8; ++i) {
-        const TextBox*& v = g_sticky[(h + i) & (kStickySlots - 1)];
-        if (v == tb) return;
-        if (!v) { v = tb; return; }
+// The slot of tb that holds v (null: a free one).
+static const TextBox** sticky_slot(const TextBox* tb, const TextBox* v) {
+    for (u32 i = 0; i < 8; ++i) {
+        const TextBox** slot = &g_sticky[(sticky_hash(tb) + i) & (kStickySlots - 1)];
+        if (*slot == v) return slot;
     }
-    g_sticky[h] = tb;
+    return nullptr;
+}
+
+static bool is_sticky(const TextBox* tb) { return sticky_slot(tb, tb); }
+
+static void make_sticky(const TextBox* tb) {
+    if (is_sticky(tb)) return;
+    const TextBox** slot = sticky_slot(tb, nullptr);
+    *(slot ? slot : &g_sticky[sticky_hash(tb)]) = tb;
+}
+
+static void forget_sticky(const TextBox* tb) {
+    if (const TextBox** slot = sticky_slot(tb, tb)) *slot = nullptr;
 }
 
 // Sentence-like text: ends with . ! ? ؟ (not an ellipsis) or has five words.
@@ -513,6 +518,9 @@ extern "C" int rt_arabic(Cpu* c, uint64_t site) {
         auto& layout = current_layout();
         layout.tb = (const TextBox*)c->x[19];
         layout.has_rtl = 0;
+        // The buffer still counts the glyphs of the box's previous text here. None: the box or its buffer is new, so
+        // what is known about this address may be about another box.
+        if (!layout.tb->disp || !layout.tb->disp->count) forget_sticky(layout.tb);
         return 0;
     }
     if (site == GA(ARABIC_END_SITE) || site == GA(ARABIC_END_LINES_SITE)) {

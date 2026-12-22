@@ -199,7 +199,7 @@ int main() {
         Writer writer = {};
         writer.buf = &buf;
         writer.width_limit = limit;
-        buf.count = passes = 0;
+        passes = 0;
         box.text = text;
         box.text_len = n;
         c.x[0] = (uintptr_t)&writer;
@@ -207,6 +207,7 @@ int main() {
         c.x[2] = n;
         c.x[19] = (uintptr_t)&box;
         assert(!rt_arabic(&c, GA(ARABIC_BEGIN_SITE)));
+        buf.count = 0;  // (the call at this site)
         assert(rt_arabic(&c, GA(ARABIC_PRINT_SITE)) == 1);
         assert(c.v[0] == (unsigned)passes);
         c.x[0] = (uintptr_t)&writer;
@@ -225,4 +226,17 @@ int main() {
     const u16 plain[] = {'a','b','c',0};
     draw(plain, 3, kNoLimit);
     assert(passes == 1 && attrs[0].x == 0 && attrs[2].x == 2);
+
+    // A short line after prose stays at the right edge of its box, but not in a new box at the same address
+    const u16 name[] = {0x628, 0x628, 0};
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 4 && attrs[1].x == 3);
+    buf.count = 0;
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 1 && attrs[1].x == 0);
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 1 && attrs[1].x == 0);
+    draw(wrap, 6, 5);
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 4 && attrs[1].x == 3);
 }
