@@ -4,7 +4,8 @@ The game draws its text with the Switch's built-in system font, which isn't part
 Without it, ReAwakening uses a system font on macOS and Windows (Hiragino Sans, Yu Gothic, Arial). On Linux it uses
 the bundled BIZ UDPGothic (Morisawa's free font from the same universal-design gothic family as the Switch's UD Shin Go,
 `third_party/fonts/BIZUDPGothic`), then DejaVu Sans; there any substitute is given the Switch font's vertical metrics,
-so its text comes out the same size as on the console.
+so its text comes out the same size as on the console. In the languages written in Latin letters the bundled font's
+Latin letters are also narrowed to the Switch font's widths, so long lines fit their boxes as on the console.
 
 For the exact look, put your own copies of the system fonts here:
 
