@@ -538,8 +538,15 @@ static bool add_local_seed_files(ZipWriter *w, const char *seed) {
 
 static const char *game_version_shown(void);
 
-// only_seed NULL: every save; else only slot only_slot of that game
-static bool build(const char *out, const char *app, const char *only_seed, int only_slot, char *err, size_t n) {
+// What goes in: seeds NULL every game, else only the nseeds games named ("" vanilla); slot -1 every slot, else that one
+typedef struct { const char *const *seeds; int nseeds, slot; } Pick;
+static bool picked(const Pick *k, const char *seed) {
+    if (!k->seeds) return true;
+    for (int i = 0; i < k->nseeds; i++)
+        if (!strcmp(k->seeds[i] ? k->seeds[i] : "", seed)) return true;
+    return false;
+}
+static bool build(const char *out, const char *app, const Pick *k, char *err, size_t n) {
     Local lg, *l = &lg;
     if (!local_scan(l)) { say(err, n, LN("Couldn't write the saves file.")); return false; }
     char why[200];
@@ -558,11 +565,11 @@ static bool build(const char *out, const char *app, const char *only_seed, int o
     bool any_save = false;
     for (int i = 0; i < l->n && ok; i++) {
         const char *seed = l->g[i].seed;
-        if (only_seed && strcmp(seed, only_seed)) continue;
+        if (!picked(k, seed)) continue;
         bool any = false;
         for (int s = 0; s < SAVES_SLOTS && ok; s++) {
             long long lt = l->g[i].mtime[s];
-            if (!lt || (only_seed && s != only_slot)) continue;
+            if (!lt || (k->slot >= 0 && s != k->slot)) continue;
             // a save that doesn't check out stays out
             char p[500];
             char d[400];
@@ -595,10 +602,10 @@ static bool build(const char *out, const char *app, const char *only_seed, int o
 
 static const char *g_app_version = "";
 void saves_app_version(const char *v) { g_app_version = v ? v : ""; }
-static bool export_to(const char *zip, const char *only_seed, int only_slot, char *err, size_t n) {
+static bool export_to(const char *zip, const Pick *k, char *err, size_t n) {
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.part", zip);
-    if (!build(tmp, g_app_version, only_seed, only_slot, err, n)) return false;
+    if (!build(tmp, g_app_version, k, err, n)) return false;
     if (!replace_file(tmp, zip)) {
         remove(tmp);
         say(err, n, LN("Couldn't write the saves file."));
@@ -610,10 +617,17 @@ static bool export_to(const char *zip, const char *only_seed, int only_slot, cha
 }
 bool saves_export(const char *zip, const char *app, char *err, size_t n) {
     if (app) g_app_version = app;
-    return export_to(zip, NULL, 0, err, n);
+    Pick k = {NULL, 0, -1};
+    return export_to(zip, &k, err, n);
 }
 bool saves_export_one(const char *zip, const char *seed, int slot, char *err, size_t n) {
-    return export_to(zip, seed ? seed : "", slot, err, n);
+    const char *one[1] = {seed ? seed : ""};
+    Pick k = {one, 1, slot};
+    return export_to(zip, &k, err, n);
+}
+bool saves_export_games(const char *zip, const char *const *seeds, int nseeds, char *err, size_t n) {
+    Pick k = {seeds, nseeds, -1};
+    return export_to(zip, &k, err, n);
 }
 
 // ---- import

@@ -338,6 +338,20 @@ int main(void) {
     }
     CHECK(saves_is_bundle(one));
     CHECK(!saves_export_one(one, "", 1, err, sizeof err) && strstr(err, "no saves"));
+    // some games: every slot of each ticked one with its seed, nothing of the others
+    const char *some[2] = {"", "Zora1"};
+    CHECK(saves_export_games(one, some, 2, err, sizeof err));
+    z = zip_open(one, err, sizeof err);
+    CHECK(z != NULL);
+    if (z) {
+        CHECK(zip_find(z, "save/save_0/savedata0.bin") >= 0 && zip_find(z, "save/save_0/savedata3.bin") >= 0);
+        CHECK(zip_find(z, "rando/Zora1/save/save_0/savedata0.bin") >= 0 && zip_find(z, "rando/Zora1/save/save_0/savedata1.bin") >= 0);
+        CHECK(zip_find(z, "rando/Zora1/seed.json") >= 0);
+        CHECK(zip_find(z, "rando/Old2/save/save_0/savedata2.bin") < 0);
+        zip_close(z);
+    }
+    const char *none[1] = {"NoSuchSeed"};
+    CHECK(!saves_export_games(one, none, 1, err, sizeof err) && strstr(err, "no saves"));
     // the games here: with saves only, vanilla first and the seeds by name; all: every seed folder
     CHECK(saves_here(&info, false));
     CHECK(info.n == 3 && !*info.g[0].seed && !strcmp(info.g[1].seed, "Old2") && !strcmp(info.g[2].seed, "Zora1"));

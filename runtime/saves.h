@@ -48,6 +48,8 @@ bool saves_export(const char *zip, const char *app, char *err, size_t n);
 // One save (slot of the game seed, "" vanilla) into a new bundle at zip, with its seed: the same format, for Import
 // saves elsewhere. false: err says why.
 bool saves_export_one(const char *zip, const char *seed, int slot, char *err, size_t n);
+// Every save of the nseeds games seeds ("" vanilla), with their seeds, into a new bundle at zip. false: err says why.
+bool saves_export_games(const char *zip, const char *const *seeds, int nseeds, char *err, size_t n);
 // The games here: vanilla and the seeds with a save (each with its slots and times). all: every seed folder too, even
 // without a save (where loose saves can go; on Windows not one named like a device). false: out of memory.
 bool saves_here(SavesInfo *info, bool all);

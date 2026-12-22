@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -35,10 +36,12 @@ static std::vector<char> g_take;         // the import's ticks, one per game of 
 static std::string g_import_path;        // the bundle being imported
 static SavesLooseList g_loose;           // loose saves being imported (S_LOOSE_ASK)
 static SavesInfo g_dest;                 // where they can go: vanilla and every seed here
+static int g_dest_game;                  // the game of g_dest they all go into (the player's pick; vanilla first)
+static std::vector<int> g_moved;         // per loose save: the slot it wanted and found taken (it went to the next free one); -1 not
+static std::vector<char> g_full;         // per loose save: no slot was free for it (left unticked)
 static SavesInfo g_here;                 // Export's games with a save (S_EXPORT_ASK)
-static bool g_export_one;                // Export: one save (g_export_seed's g_export_slot), else all
-static std::string g_export_seed;
-static int g_export_slot, g_export_game;
+static std::vector<char> g_export_take;  // Export's ticks, one per game of g_here (all on to start)
+static std::vector<std::string> g_export_seeds;  // the ticked games' seeds as Export started ("" vanilla); empty: all
 static std::string g_msg;                // S_MESSAGE's text (English, for L_line)
 static bool g_msg_bad;
 
@@ -88,14 +91,17 @@ static std::string export_name(void) {
     localtime_r(&now, &tm);
 #endif
     char b[300];
-    if (g_export_one)
-        snprintf(b, sizeof b, "ReAwakening %s %s %04d-%02d-%02d.zip", g_export_seed.empty() ? L("Vanilla") : g_export_seed.c_str(),
-                 L(saves_slot_name(g_export_slot)), tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    if (g_export_seeds.size() == 1)  // (one game: named after it)
+        snprintf(b, sizeof b, "ReAwakening %s %04d-%02d-%02d.zip", g_export_seeds[0].empty() ? L("Vanilla") : g_export_seeds[0].c_str(),
+                 tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
     else snprintf(b, sizeof b, "ReAwakening saves %04d-%02d-%02d.zip", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
     return b;
 }
 static bool export_now(const char *to, char *err, size_t n) {
-    return g_export_one ? saves_export_one(to, g_export_seed.c_str(), g_export_slot, err, n) : saves_export(to, NULL, err, n);
+    if (g_export_seeds.empty()) return saves_export(to, NULL, err, n);
+    std::vector<const char *> seeds;
+    for (const std::string &x : g_export_seeds) seeds.push_back(x.c_str());
+    return saves_export_games(to, seeds.data(), (int)seeds.size(), err, n);
 }
 #if defined(__ANDROID__) || PLAT_IOS
 // Mobile: written in the cache first, then the system's own picker puts a copy where the player chooses
@@ -206,6 +212,47 @@ static void *loose_thread(void *) {
     finish(ok ? LN("Saves imported.") : err, !ok);
     return NULL;
 }
+// Loose saves in a steady order: files picked on their own first, then each zip's, by name (a zip lists them in any order)
+static const char *base_of(const char *p) {
+    const char *a = strrchr(p, '/'), *b = strrchr(p, '\\');
+    if (b && (!a || b > a)) a = b;
+    return a ? a + 1 : p;
+}
+static const char *loose_label(const SavesLoose &f) { return *f.entry ? base_of(f.entry) : f.name; }
+// Each save into its own slot (savedataN.bin: N), the first of the list where two want the same one; then the others
+// into the slots left free, and with none free they are left unticked
+static void loose_sort_and_place(void) {
+    std::stable_sort(g_loose.f, g_loose.f + g_loose.n, [](const SavesLoose &a, const SavesLoose &b) {
+        if (!*a.entry != !*b.entry) return !*a.entry;
+        if (*a.entry) {
+            int c = SDL_strcasecmp(a.path, b.path);
+            if (c) return c < 0;
+            c = SDL_strcasecmp(base_of(a.entry), base_of(b.entry));
+            if (c) return c < 0;
+            return SDL_strcasecmp(a.entry, b.entry) < 0;
+        }
+        return SDL_strcasecmp(a.name, b.name) < 0;
+    });
+    g_dest_game = 0;
+    g_moved.assign(g_loose.n, -1), g_full.assign(g_loose.n, 0);
+    unsigned used = 0;
+    std::vector<char> placed(g_loose.n, 0);
+    for (int i = 0; i < g_loose.n; i++) {
+        SavesLoose &f = g_loose.f[i];
+        snprintf(f.to_seed, sizeof f.to_seed, "%s", g_dest.n ? g_dest.g[0].seed : "");
+        if (f.problem || !f.take || used >> f.to_slot & 1) continue;
+        used |= 1u << f.to_slot, placed[i] = 1;
+    }
+    for (int i = 0; i < g_loose.n; i++) {
+        SavesLoose &f = g_loose.f[i];
+        if (f.problem || !f.take || placed[i]) continue;
+        int want = f.to_slot, s = 0;
+        while (s < SAVES_SLOTS && used >> s & 1) s++;
+        if (s == SAVES_SLOTS) { f.take = false, g_full[i] = 1; continue; }
+        g_moved[i] = want, f.to_slot = s, used |= 1u << s;
+    }
+}
+
 // What was picked: a saves file from Export saves (alone), else loose saves
 static void open_picked(const std::vector<std::string> &picked) {
     char err[200];
@@ -227,17 +274,17 @@ static void open_picked(const std::vector<std::string> &picked) {
     }
     bool any = false;
     for (int i = 0; i < g_loose.n; i++) any |= !g_loose.f[i].problem;
-    if (!any && g_loose.n == 1) {  // (one file, no save in it: just why)
-        g_msg = g_loose.f[0].problem, g_msg_bad = true, g_state = S_MESSAGE, drop_picked();
+    if (!any) {  // (no save in any of them: just why)  // (one file, no save in it: just why)
+        g_msg = g_loose.n == 1 ? g_loose.f[0].problem : LN("There are no saves of this game in those files."), g_msg_bad = true;
+        g_state = S_MESSAGE, drop_picked();
         return;
     }
+    loose_sort_and_place();
     g_state = S_LOOSE_ASK;
 }
 static void start_export_ask(void) {
     if (!saves_here(&g_here, false) || !g_here.n) { g_msg = LN("There are no saves to export."), g_msg_bad = true, g_state = S_MESSAGE; return; }
-    g_export_one = false, g_export_game = 0, g_export_slot = 0;
-    for (int s = 0; s < SAVES_SLOTS; s++)
-        if (g_here.g[0].slots >> s & 1) { g_export_slot = s; break; }
+    g_export_take.assign(g_here.n, 1);
     g_state = S_EXPORT_ASK;
 }
 
@@ -251,7 +298,7 @@ void saves_rows(bool busy) {
     static Uint64 any_at;
     if (!any_at || SDL_GetTicks() - any_at > 1000) any = saves_any(), any_at = SDL_GetTicks();
     if (off || !any) opt_disable_next();
-    if (opt_action("Export saves", "Export...", "All your saves or just one, with the seeds they use, in one file."))
+    if (opt_action("Export saves", "Export...", "Your saves, with the seeds they use, in one file."))
         start_export_ask();
     if (off) opt_disable_next();
     if (opt_action("Import saves", "Import...", "A file from Export saves, or save files from elsewhere. The saves it "
@@ -304,6 +351,37 @@ static float widest_slot(void) {
     float w = 0;
     for (int i = 0; i < SAVES_SLOTS; i++) w = SDL_max(w, ImGui::CalcTextSize(L(saves_slot_name(i))).x);
     return w;
+}
+// A ticked list of games with their slots (Export, and Import's saves file): the list scrolls past the screen's room, so
+// the buttons stay on it. A game with a problem shows why and can't be ticked. true: one is ticked
+static bool game_list(const SavesInfo &info, std::vector<char> &take, float sc) {
+    const ImGuiStyle &st = ImGui::GetStyle();
+    const ImVec4 red = plastic_col(plastic_theme().warn);
+    bool any = false;
+    float list_w = 0, list_h = SDL_min(info.n * ImGui::GetFrameHeightWithSpacing(), 420 * sc);
+    for (int i = 0; i < info.n; i++) {
+        const SavesGame &g = info.g[i];
+        const char *what = g.problem ? L(g.problem) : NULL;
+        std::string slots = what ? "" : slot_list(g.slots);
+        list_w = SDL_max(list_w, ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(game_name(g)).x +
+                                     st.ItemSpacing.x + ImGui::CalcTextSize(what ? what : slots.c_str()).x);
+    }
+    ImGui::BeginChild("##games", ImVec2(list_w + st.ScrollbarSize + st.ItemSpacing.x, list_h));
+    for (int i = 0; i < info.n; i++) {
+        const SavesGame &g = info.g[i];
+        ImGui::PushID(i);
+        ImGui::BeginDisabled(g.problem != NULL);
+        bool on = take[i];
+        if (ImGui::Checkbox(game_name(g), &on)) take[i] = on;
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (g.problem) ImGui::TextColored(red, "%s", L(g.problem));
+        else ImGui::TextDisabled("%s", slot_list(g.slots).c_str());
+        ImGui::PopID();
+        any |= take[i] && !g.problem;
+    }
+    ImGui::EndChild();
+    return any;
 }
 
 void saves_popups(float s) {
@@ -359,32 +437,7 @@ void saves_popups(float s) {
         if (ImGui::Button(L("OK"), bw) || esc) next = S_NONE;
     } else if (g_state == S_IMPORT_ASK) {
         title(L("Import saves"));
-        bool any = false;
-        // (many seeds: the list scrolls, so the buttons stay on screen)
-        const ImGuiStyle &st = ImGui::GetStyle();
-        float list_w = 0, list_h = SDL_min(g_info.n * ImGui::GetFrameHeightWithSpacing(), 420 * sc);
-        for (int i = 0; i < g_info.n; i++) {
-            const SavesGame &g = g_info.g[i];
-            const char *what = g.problem ? L(g.problem) : NULL;
-            std::string slots = what ? "" : slot_list(g.slots);
-            list_w = SDL_max(list_w, ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(game_name(g)).x +
-                                         st.ItemSpacing.x + ImGui::CalcTextSize(what ? what : slots.c_str()).x);
-        }
-        ImGui::BeginChild("##games", ImVec2(list_w + st.ScrollbarSize + st.ItemSpacing.x, list_h));
-        for (int i = 0; i < g_info.n; i++) {
-            const SavesGame &g = g_info.g[i];
-            ImGui::PushID(i);
-            ImGui::BeginDisabled(g.problem != NULL);
-            bool on = g_take[i];
-            if (ImGui::Checkbox(game_name(g), &on)) g_take[i] = on;
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (g.problem) ImGui::TextColored(red, "%s", L(g.problem));
-            else ImGui::TextDisabled("%s", slot_list(g.slots).c_str());
-            ImGui::PopID();
-            any |= g_take[i] && !g.problem;
-        }
-        ImGui::EndChild();
+        bool any = game_list(g_info, g_take, sc);
         ImGui::Spacing();
         ImGui::TextUnformatted(L("These saves replace the ones you have. A backup goes to the backups folder."));
         ImGui::Spacing();
@@ -397,92 +450,137 @@ void saves_popups(float s) {
     } else if (g_state == S_LOOSE_ASK) {
         title(L("Import saves"));
         const ImGuiStyle &st = ImGui::GetStyle();
-        float name_w = 0, game_w = 0, slot_w = widest_slot(), arrow = ImGui::GetFrameHeight() + st.ItemInnerSpacing.x;
+        const ImVec4 dim = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+        float arrow = ImGui::GetFrameHeight() + st.ItemInnerSpacing.x, slot_w = widest_slot();
+        // one game for them all: vanilla, or a seed here (shown only when there are seeds)
+        if (g_dest.n > 1) {
+            float game_w = 0;
+            for (int i = 0; i < g_dest.n; i++) game_w = SDL_max(game_w, ImGui::CalcTextSize(game_name(g_dest.g[i])).x);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(L("Seed"));
+            ImGui::SameLine(0, 16 * sc);
+            if (arrows("game", &g_dest_game, g_dest.n, [](int k) { return std::string(game_name(g_dest.g[k])); },
+                       SDL_min(game_w, 360 * sc)))
+                for (int i = 0; i < g_loose.n; i++) snprintf(g_loose.f[i].to_seed, sizeof g_loose.f[i].to_seed, "%s", g_dest.g[g_dest_game].seed);
+            ImGui::Spacing();
+        }
+        unsigned have = g_dest.n ? g_dest.g[g_dest_game].slots : 0;  // (the slots that game has a save in)
+        float name_w = 0, note_w = 0;
+        char moved[200];
+        for (int i = 0; i < g_loose.n; i++) {
+            const SavesLoose &f = g_loose.f[i];
+            if (f.problem) continue;
+            name_w = SDL_max(name_w, (*f.entry ? 12 * sc : 0) + ImGui::GetFrameHeight() + st.ItemInnerSpacing.x +
+                                         ImGui::CalcTextSize(loose_label(f)).x);
+            if (*f.entry) name_w = SDL_max(name_w, ImGui::CalcTextSize(base_of(f.path)).x);
+        }
+        for (const char *t : {L("Replaces a save"), L("Empty slot"), L("No free slot")}) note_w = SDL_max(note_w, ImGui::CalcTextSize(t).x);
         for (int i = 0; i < g_loose.n; i++)
-            name_w = SDL_max(name_w, ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(g_loose.f[i].name).x);
-        for (int i = 0; i < g_dest.n; i++) game_w = SDL_max(game_w, ImGui::CalcTextSize(game_name(g_dest.g[i])).x);
-        // (a long path in a zip: as much of it as the screen has room for)
-        name_w = SDL_min(name_w, SDL_max(560 * sc, ds.x * 0.42f)), game_w = SDL_min(game_w, 360 * sc);
-        float game_col = game_w + 2 * arrow + st.ItemInnerSpacing.x * 2, slot_col = slot_w + 2 * arrow + st.ItemInnerSpacing.x * 2;
-        for (int i = 0; i < g_loose.n; i++)  // (a problem is shown in the game column: a cell clips to its own column)
-            if (g_loose.f[i].problem) game_col = SDL_max(game_col, ImGui::CalcTextSize(L(g_loose.f[i].problem)).x);
+            if (g_moved[i] >= 0) {
+                snprintf(moved, sizeof moved, L("%s was taken"), L(saves_slot_name(g_moved[i])));
+                note_w = SDL_max(note_w, ImGui::CalcTextSize(moved).x);
+            }
+        name_w = SDL_min(name_w, SDL_max(420 * sc, ds.x * 0.3f));
+        float slot_col = slot_w + 2 * arrow + st.ItemInnerSpacing.x * 2;
+        int rows = 0;
+        const char *group = NULL;
+        for (int i = 0; i < g_loose.n; i++) {
+            if (g_loose.f[i].problem) continue;
+            if (*g_loose.f[i].entry && (!group || strcmp(group, g_loose.f[i].path))) rows++, group = g_loose.f[i].path;
+            rows++;
+        }
         float row_h = ImGui::GetFrameHeight() + st.CellPadding.y * 2;
-        float list_h = SDL_min(g_loose.n * row_h, 420 * sc) + 1;
-        float list_w = name_w + game_col + slot_col + st.CellPadding.x * 6 + st.ScrollbarSize;
-        bool any = false, clash = false;
+        float list_h = SDL_min(rows * row_h, 420 * sc) + 1;
+        float list_w = name_w + slot_col + note_w + st.CellPadding.x * 6 + st.ScrollbarSize;
+        bool any = false;
+        int clash = -1;
+        unsigned took = 0;
         if (ImGui::BeginTable("##loose", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(list_w, list_h))) {
             ImGui::TableSetupColumn("##file", ImGuiTableColumnFlags_WidthFixed, name_w);
-            ImGui::TableSetupColumn("##game", ImGuiTableColumnFlags_WidthFixed, game_col);
             ImGui::TableSetupColumn("##slot", ImGuiTableColumnFlags_WidthFixed, slot_col);
+            ImGui::TableSetupColumn("##note", ImGuiTableColumnFlags_WidthFixed, note_w);
+            group = NULL;
             for (int i = 0; i < g_loose.n; i++) {
                 SavesLoose &f = g_loose.f[i];
+                if (f.problem) continue;
+                if (*f.entry && (!group || strcmp(group, f.path))) {  // a zip's saves: under its name
+                    group = f.path;
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextColored(dim, "%s", base_of(f.path));
+                }
                 ImGui::PushID(i);
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::BeginDisabled(f.problem != NULL);
-                ImGui::Checkbox(f.name, &f.take);
+                if (*f.entry) ImGui::Indent(12 * sc);
+                if (ImGui::Checkbox(loose_label(f), &f.take)) g_full[i] = 0;
+                if (*f.entry) ImGui::Unindent(12 * sc);
+                ImGui::TableNextColumn();
+                ImGui::BeginDisabled(!f.take);
+                if (arrows("slot", &f.to_slot, SAVES_SLOTS, [](int k) { return std::string(L(saves_slot_name(k))); }, slot_w))
+                    g_moved[i] = -1;
                 ImGui::EndDisabled();
                 ImGui::TableNextColumn();
-                if (f.problem) {
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextColored(red, "%s", L(f.problem));
-                } else {
-                    int g = 0;
-                    while (g < g_dest.n && strcmp(g_dest.g[g].seed, f.to_seed)) g++;
-                    if (g == g_dest.n) g = 0;
-                    if (arrows("game", &g, g_dest.n, [](int k) { return std::string(game_name(g_dest.g[k])); }, game_w))
-                        snprintf(f.to_seed, sizeof f.to_seed, "%s", g_dest.g[g].seed);
-                    ImGui::TableNextColumn();
-                    arrows("slot", &f.to_slot, SAVES_SLOTS, [](int k) { return std::string(L(saves_slot_name(k))); }, slot_w);
-                }
+                ImGui::AlignTextToFramePadding();
+                if (g_full[i]) ImGui::TextColored(red, "%s", L("No free slot"));
+                else if (!f.take) ImGui::TextUnformatted("");
+                else if (g_moved[i] >= 0) {
+                    snprintf(moved, sizeof moved, L("%s was taken"), L(saves_slot_name(g_moved[i])));
+                    ImGui::TextColored(gold, "%s", moved);
+                } else ImGui::TextColored(dim, "%s", L(have >> f.to_slot & 1 ? "Replaces a save" : "Empty slot"));
                 ImGui::PopID();
-                any |= f.take && !f.problem;
-                for (int j = 0; j < i; j++)
-                    clash |= f.take && g_loose.f[j].take && f.to_slot == g_loose.f[j].to_slot &&
-                             !strcmp(f.to_seed, g_loose.f[j].to_seed);
+                if (f.take) {
+                    any = true;
+                    if (took >> f.to_slot & 1 && clash < 0) clash = f.to_slot;
+                    took |= 1u << f.to_slot;
+                }
             }
             ImGui::EndTable();
         }
+        // the files with no save of this game: one line for each reason, naming them
+        for (const char *why : {LN("Not a save of this game."), LN("This save is damaged."), LN("There are no saves in that file.")}) {
+            std::string names;
+            for (int i = 0; i < g_loose.n; i++)
+                if (g_loose.f[i].problem && !strcmp(g_loose.f[i].problem, why))
+                    names += (names.empty() ? "" : ", ") + std::string(loose_label(g_loose.f[i]));
+            if (names.empty()) continue;
+            char line[600];
+            snprintf(line, sizeof line, L("Skipped %s: %s"), names.c_str(), L(why));
+            ImGui::TextColored(dim, "%s", line);
+        }
         ImGui::Spacing();
-        if (clash) ImGui::TextColored(red, "%s", L("Two saves go to the same slot."));
-        ImGui::TextUnformatted(L("Pick where each save goes. The saves it replaces are backed up first."));
+        if (clash >= 0) {
+            char line[200];
+            snprintf(line, sizeof line, L("Two saves go to %s."), L(saves_slot_name(clash)));
+            ImGui::TextColored(red, "%s", line);
+        }
+        ImGui::TextUnformatted(L("Any save it replaces is backed up first."));
         ImGui::Spacing();
-        ImGui::BeginDisabled(!any || clash);
-        if (ImGui::Button(L("Import"), bw) && any && !clash) next = S_WORKING, run(loose_thread);
+        ImGui::BeginDisabled(!any || clash >= 0);
+        if (ImGui::Button(L("Import"), bw) && any && clash < 0) next = S_WORKING, run(loose_thread);
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::SetItemDefaultFocus();
         if (ImGui::Button(L("Cancel"), bw) || esc) next = S_NONE, drop_picked();
     } else if (g_state == S_EXPORT_ASK) {
         title(L("Export saves"));
-        static const char *const what[2] = {LN("All saves"), LN("One save")};
-        int one = g_export_one;
-        float what_w = SDL_max(ImGui::CalcTextSize(L(what[0])).x, ImGui::CalcTextSize(L(what[1])).x);
-        if (arrows("what", &one, 2, [](int k) { return std::string(L(what[k])); }, what_w)) g_export_one = one;
-        if (g_export_one) {
-            float game_w = 0;
-            for (int i = 0; i < g_here.n; i++) game_w = SDL_max(game_w, ImGui::CalcTextSize(game_name(g_here.g[i])).x);
-            game_w = SDL_min(game_w, 360 * sc);
-            ImGui::Spacing();
-            if (arrows("game", &g_export_game, g_here.n, [](int k) { return std::string(game_name(g_here.g[k])); }, game_w))
-                for (int t = 0; t < SAVES_SLOTS; t++)
-                    if (g_here.g[g_export_game].slots >> t & 1) { g_export_slot = t; break; }
-            ImGui::SameLine(0, 20 * sc);
-            std::vector<int> have;  // (only the slots this game has)
-            for (int t = 0; t < SAVES_SLOTS; t++)
-                if (g_here.g[g_export_game].slots >> t & 1) have.push_back(t);
-            int k = 0;
-            while (k < (int)have.size() && have[k] != g_export_slot) k++;
-            if (k == (int)have.size()) k = 0;
-            arrows("slot", &k, (int)have.size(), [&](int j) { return std::string(L(saves_slot_name(have[j]))); }, widest_slot());
-            g_export_slot = have.empty() ? 0 : have[k];
-        }
+        bool any = game_list(g_here, g_export_take, sc);
         ImGui::Spacing();
-        if (ImGui::Button(L("Export"), bw)) {
-            g_export_seed = g_export_one ? g_here.g[g_export_game].seed : "";
+        ImGui::TextUnformatted(L("The seeds go in too, so they play anywhere."));
+        ImGui::Spacing();
+        ImGui::BeginDisabled(!any);
+        if (ImGui::Button(L("Export"), bw) && any) {
+            bool all = true;
+            g_export_seeds.clear();
+            for (int i = 0; i < g_here.n; i++)
+                if (g_export_take[i]) g_export_seeds.push_back(g_here.g[i].seed);
+                else all = false;
+            if (all) g_export_seeds.clear();
             next = S_NONE;
             start_export();
         }
+        ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::SetItemDefaultFocus();
         if (ImGui::Button(L("Cancel"), bw) || esc) next = S_NONE;
