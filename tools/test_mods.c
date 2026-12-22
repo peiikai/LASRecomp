@@ -26,6 +26,31 @@ void rt_log(const char *fmt, ...) {
     vfprintf(stderr, fmt, a);
     va_end(a);
 }
+#ifdef _WIN32  // (in UTF-16, as the app's own: mingw's readdir can't hold the 270-byte name below)
+#include <windows.h>
+static bool remove_tree_w(const wchar_t *dir) {
+    DWORD a = GetFileAttributesW(dir);
+    if (a == INVALID_FILE_ATTRIBUTES) return true;
+    if (!(a & FILE_ATTRIBUTE_DIRECTORY)) return DeleteFileW(dir);
+    wchar_t pat[2048];
+    _snwprintf(pat, 2048, L"%ls\\*", dir);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    while (h != INVALID_HANDLE_VALUE) {
+        if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) {
+            wchar_t p[2048];
+            _snwprintf(p, 2048, L"%ls\\%ls", dir, fd.cFileName);
+            remove_tree_w(p);
+        }
+        if (!FindNextFileW(h, &fd)) FindClose(h), h = INVALID_HANDLE_VALUE;
+    }
+    return RemoveDirectoryW(dir);
+}
+bool plat_remove_tree(const char *dir) {
+    wchar_t w[2048];
+    return MultiByteToWideChar(CP_UTF8, 0, dir, -1, w, 2048) > 1 && remove_tree_w(w);
+}
+#else
 bool plat_remove_tree(const char *dir) {
     struct stat sb;
     if (stat(dir, &sb)) return true;
@@ -41,6 +66,7 @@ bool plat_remove_tree(const char *dir) {
     if (d) closedir(d);
     return rmdir(dir) == 0;
 }
+#endif
 #ifdef _WIN32  // (mods.c's wait between tries of a rename)
 uint64_t plat_now_ns(void) { return 0; }
 void plat_sleep_until_ns(uint64_t t) { (void)t; }

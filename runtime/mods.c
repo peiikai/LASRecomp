@@ -16,10 +16,65 @@
 #if LARECOMP_IOSEXPORT
 #include "zipfile.h"
 #endif
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 static Mod *g_mods;
 static int g_nmods;
 static char g_game[32];  // the game's release ("1.0.1"); "" not known
+
+// A folder's names, one at a time ("." and ".." too). Windows: read in UTF-16 and given as UTF-8. mingw's readdir
+// holds a name in 260 bytes, and under the UTF-8 manifest a longer one (90 Japanese characters: 270 bytes, a name
+// Windows takes) made the C library end the program from inside readdir.
+typedef struct {
+#ifdef _WIN32
+    HANDLE h;
+    WIN32_FIND_DATAW fd;
+    bool more;
+#else
+    DIR *d;
+#endif
+    char name[1024];  // (a name is at most 255 UTF-16 units: 765 bytes)
+} ModDir;
+static bool dir_open(ModDir *d, const char *path) {
+#ifdef _WIN32
+    wchar_t w[2048];
+    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 2048 - 3);
+    if (n <= 1) return false;
+    wcscpy(w + n - 1, L"\\*");
+    d->h = FindFirstFileExW(w, FindExInfoBasic, &d->fd, FindExSearchNameMatch, NULL, 0);
+    d->more = d->h != INVALID_HANDLE_VALUE;
+    return d->more;
+#else
+    return (d->d = opendir(path)) != NULL;
+#endif
+}
+static const char *dir_next(ModDir *d) {
+#ifdef _WIN32
+    while (d->more) {
+        int ok = WideCharToMultiByte(CP_UTF8, 0, d->fd.cFileName, -1, d->name, sizeof d->name, NULL, NULL);
+        d->more = FindNextFileW(d->h, &d->fd);
+        if (ok > 1) return d->name;
+    }
+    return NULL;
+#else
+    struct dirent *e = readdir(d->d);
+    if (!e) return NULL;
+    snprintf(d->name, sizeof d->name, "%s", e->d_name);
+    return d->name;
+#endif
+}
+static void dir_close(ModDir *d) {
+#ifdef _WIN32
+    if (d->h != INVALID_HANDLE_VALUE) FindClose(d->h);
+#else
+    closedir(d->d);
+#endif
+}
 
 static bool is_dir(const char *p) {
     struct stat sb;
@@ -66,15 +121,14 @@ static bool names_has(const Names *s, const char *x) { return bsearch(&x, s->v, 
 static void walk(const char *root, const char *rel, Names *out, int depth) {
     char p[1400];
     snprintf(p, sizeof p, "%s%s%s", root, rel[0] ? "/" : "", rel);
-    DIR *d = opendir(p);
-    if (!d) return;
-    struct dirent *e;
-    while ((e = readdir(d))) {
-        if (e->d_name[0] == '.') continue;  // (".", "..", and the hidden files Finder and Explorer leave)
+    ModDir d;
+    if (!dir_open(&d, p)) return;
+    for (const char *nm; (nm = dir_next(&d));) {
+        if (nm[0] == '.') continue;  // (".", "..", and the hidden files Finder and Explorer leave)
         char r2[1024], h2[1400];
-        if ((size_t)snprintf(r2, sizeof r2, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name) >= sizeof r2 ||
+        if ((size_t)snprintf(r2, sizeof r2, "%s%s%s", rel, rel[0] ? "/" : "", nm) >= sizeof r2 ||
             (size_t)snprintf(h2, sizeof h2, "%s/%s", root, r2) >= sizeof h2) {
-            LOG("[mods] path too long, skipped: %s/%s/%s\n", root, rel, e->d_name);
+            LOG("[mods] path too long, skipped: %s/%s/%s\n", root, rel, nm);
             continue;
         }
         struct stat sb;
@@ -88,7 +142,7 @@ static void walk(const char *root, const char *rel, Names *out, int depth) {
         if (S_ISDIR(sb.st_mode)) { if (depth < 16) walk(root, r2, out, depth + 1); }
         else if (S_ISREG(sb.st_mode)) names_add(out, r2);
     }
-    closedir(d);
+    dir_close(&d);
 }
 static void mod_files(const Mod *m, Names *out) {
     memset(out, 0, sizeof *out);
@@ -106,18 +160,18 @@ static bool find_named(const char *dir, const char *name, char *out, size_t cap)
     for (int depth = 0; depth <= 4 && level.n && !found; depth++) {
         if (level.n > 1) qsort(level.v, level.n, sizeof *level.v, str_cmp);  // (the same pick in any readdir order)
         for (int i = 0; i < level.n && !found; i++) {
-            DIR *d = opendir(level.v[i]);
-            struct dirent *e;
+            ModDir d;
+            bool opened = dir_open(&d, level.v[i]);
             Names hits = {0};
-            while (d && (e = readdir(d))) {
-                if (e->d_name[0] == '.') continue;
+            for (const char *nm; opened && (nm = dir_next(&d));) {
+                if (nm[0] == '.') continue;
                 char p[1400];
-                if (!strcmp(e->d_name, "__MACOSX")) continue;  // (a Mac zip's ._ copies: every file there is skipped)
-                if ((size_t)snprintf(p, sizeof p, "%s/%s", level.v[i], e->d_name) >= sizeof p || !is_dir(p)) continue;
-                if (same_ci(e->d_name, name)) names_add(&hits, p);
+                if (!strcmp(nm, "__MACOSX")) continue;  // (a Mac zip's ._ copies: every file there is skipped)
+                if ((size_t)snprintf(p, sizeof p, "%s/%s", level.v[i], nm) >= sizeof p || !is_dir(p)) continue;
+                if (same_ci(nm, name)) names_add(&hits, p);
                 else if (depth < 4) names_add(&next, p);
             }
-            if (d) closedir(d);
+            if (opened) dir_close(&d);
             if (hits.n) {
                 qsort(hits.v, hits.n, sizeof *hits.v, str_cmp);
                 found = strlen(hits.v[0]) < cap;
@@ -234,20 +288,19 @@ static void find_overlaps(void) {
 void mods_scan(void) {
     free(g_mods), g_mods = NULL, g_nmods = 0;
     Names ids = {0};
-    DIR *d = opendir(MODS_DIR);
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d))) {
+    ModDir d;
+    if (dir_open(&d, MODS_DIR)) {
+        for (const char *nm; (nm = dir_next(&d));) {
             char p[1100];
-            if (e->d_name[0] == '.') continue;  // (".adding": a zip being unpacked)
-            if (strlen(e->d_name) >= sizeof g_mods->id) {  // (rebuilt from a cut name, its path would be another's)
-                LOG("[mods] folder name too long, skipped: %s\n", e->d_name);
+            if (nm[0] == '.') continue;  // (".adding": a zip being unpacked)
+            if (strlen(nm) >= sizeof g_mods->id) {  // (rebuilt from a cut name, its path would be another's)
+                LOG("[mods] folder name too long, skipped: %s\n", nm);
                 continue;
             }
-            snprintf(p, sizeof p, MODS_DIR "/%s", e->d_name);
-            if (is_dir(p)) names_add(&ids, e->d_name);
+            snprintf(p, sizeof p, MODS_DIR "/%s", nm);
+            if (is_dir(p)) names_add(&ids, nm);
         }
-        closedir(d);
+        dir_close(&d);
     }
     if (ids.n) qsort(ids.v, ids.n, sizeof *ids.v, str_cmp);
     g_mods = calloc(ids.n ? ids.n : 1, sizeof *g_mods);
@@ -361,12 +414,12 @@ static void safe_folder_name(const char *name, char *out, size_t cap) {
 // the longest path of anything under dir, relative to it ("romfs/region_common/..."; 0: empty)
 static size_t longest_rel(const char *dir, size_t base, int depth) {
     size_t most = 0;
-    DIR *d = opendir(dir);
-    struct dirent *e;
-    while (d && (e = readdir(d))) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    ModDir d;
+    bool opened = dir_open(&d, dir);
+    for (const char *nm; opened && (nm = dir_next(&d));) {
+        if (!strcmp(nm, ".") || !strcmp(nm, "..")) continue;
         char p[2048];
-        if ((size_t)snprintf(p, sizeof p, "%s/%s", dir, e->d_name) >= sizeof p) { most = sizeof p; continue; }
+        if ((size_t)snprintf(p, sizeof p, "%s/%s", dir, nm) >= sizeof p) { most = sizeof p; continue; }
         size_t l = strlen(p) - base;
         if (l > most) most = l;
         if (depth < 32 && is_dir(p)) {
@@ -374,7 +427,7 @@ static size_t longest_rel(const char *dir, size_t base, int depth) {
             if (sub > most) most = sub;
         }
     }
-    if (d) closedir(d);
+    if (opened) dir_close(&d);
     return most;
 }
 
@@ -412,18 +465,18 @@ bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t
     // a zip holding one folder (the mod's, by its name): that folder is the mod. Not when that folder is romfs or
     // an emulator's layout: the zip itself is the mod then.
     snprintf(from, sizeof from, "%s", ADDING);
-    DIR *d = opendir(ADDING);
+    ModDir d;
+    bool opened = dir_open(&d, ADDING);
     int n = 0;
     char only[1024] = "";
-    struct dirent *e;
-    while (d && (e = readdir(d))) {
-        if (e->d_name[0] == '.' || !strcmp(e->d_name, "__MACOSX")) continue;
+    for (const char *nm; opened && (nm = dir_next(&d));) {
+        if (nm[0] == '.' || !strcmp(nm, "__MACOSX")) continue;
         n++;
-        snprintf(p, sizeof p, ADDING "/%s", e->d_name);
-        if (is_dir(p)) snprintf(only, sizeof only, "%s", e->d_name);
+        snprintf(p, sizeof p, ADDING "/%s", nm);
+        if (is_dir(p)) snprintf(only, sizeof only, "%s", nm);
         else only[0] = 0, n += 100;  // (files at the top: the zip is the mod)
     }
-    if (d) closedir(d);
+    if (opened) dir_close(&d);
     if (n == 1 && only[0] && !same_ci(only, "romfs") && !same_ci(only, "exefs") && !same_ci(only, "atmosphere") &&
         !same_ci(only, "contents")) {
         snprintf(from, sizeof from, ADDING "/%s", only);
