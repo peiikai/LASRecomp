@@ -133,6 +133,10 @@ int main(int argc, char **argv) {
         CHECK(list_all(d, seen) == g_n, "count");
         for (int i = 0; i < g_n; i++) CHECK(seen[i] == 1, "name %d seen %d times", i, seen[i]);
         CHECK(!readdir(d), "readdir after the end gives NULL");
+        rewinddir(d);  // (the end of a folder leaves errno alone, as POSIX's readdir)
+        errno = 0;
+        while (readdir(d)) {}
+        CHECK(errno == 0, "errno %d after the last entry", errno);
 
         // rewinddir, then telldir / seekdir as fs.c's GetEntryCount uses them
         rewinddir(d);
