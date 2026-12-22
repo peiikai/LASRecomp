@@ -8766,7 +8766,8 @@ static void sharp_ui_cut(void) {
         post_pass(cb, "rcas.frag", ri_, 1, r, pr, false);
         up = r;
     } else {
-        float ps[8] = {(float)cw / b->width / w, (float)ch / b->height / h};
+        // (b.xy: the last texel centre of the composite's part, so the bilinear taps never reach past it)
+        float ps[8] = {(float)cw / b->width / w, (float)ch / b->height / h, 0, 0, (cw - 0.5f) / w, (ch - 0.5f) / h};
         VkImageView si[3] = {v};
         post_pass(cb, "scale.frag", si, 1, up, ps, false);
     }

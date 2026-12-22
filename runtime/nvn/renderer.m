@@ -5685,25 +5685,16 @@ static void sharp_ui_cut(void) {
         id<MTLBlitCommandEncoder> bl = [cb() blitCommandEncoder];
         [bl copyFromTexture:img sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(cw, ch, 1)
                   toTexture:lo destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-        // Its last column and row twice more past it (and the corner): SMAA's edges and blend and the bilinear scale read
-        // one or two pixels past the composite, where lo holds older frames.
-        for (NSUInteger k = 0; k < 2; k++) {
-            NSUInteger x = cw + k, y = ch + k;
-            if (x < img.width)
-                [bl copyFromTexture:img sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(cw - 1, 0, 0)
-                         sourceSize:MTLSizeMake(1, ch, 1) toTexture:lo destinationSlice:0 destinationLevel:0
-                  destinationOrigin:MTLOriginMake(x, 0, 0)];
-            if (y < img.height)
-                [bl copyFromTexture:img sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, ch - 1, 0)
-                         sourceSize:MTLSizeMake(cw, 1, 1) toTexture:lo destinationSlice:0 destinationLevel:0
-                  destinationOrigin:MTLOriginMake(0, y, 0)];
-            for (NSUInteger j = 0; j < 2; j++)
-                if (x < img.width && ch + j < img.height)
-                    [bl copyFromTexture:img sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(cw - 1, ch - 1, 0)
-                             sourceSize:MTLSizeMake(1, 1, 1) toTexture:lo destinationSlice:0 destinationLevel:0
-                      destinationOrigin:MTLOriginMake(x, ch + j, 0)];
-        }
         [bl endEncoding];
+        // Its last column and row repeated over the 64 pixels past it (and the corner), the part SMAA runs over (the
+        // present's area): the weight pass's edge searches read about 32 pixels past the composite, the blend and the
+        // bilinear scale one; there lo holds older frames, or nothing yet. Nearest draws of the one-pixel edge.
+        int mx = (int)MIN((NSUInteger)64, img.width - cw), my = (int)MIN((NSUInteger)64, img.height - ch);
+        tape_mute++;  // (inside this block's tape entry)
+        if (mx > 0) draw_copy(img, (int)cw - 1, 0, 1, (int)ch, lo, (int)cw, 0, mx, (int)ch, false, false);
+        if (my > 0) draw_copy(img, 0, (int)ch - 1, (int)cw, 1, lo, 0, (int)ch, (int)cw, my, false, false);
+        if (mx > 0 && my > 0) draw_copy(img, (int)cw - 1, (int)ch - 1, 1, 1, lo, (int)cw, (int)ch, mx, my, false, false);
+        tape_mute--;
         id<MTLTexture> aa = lo;
         id<MTLTexture> up = renderer_cut_post(cb(), lo, (float)cw / img.width, (float)ch / img.height, &aa);
         if (up) {
