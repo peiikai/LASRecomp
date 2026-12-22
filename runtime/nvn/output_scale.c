@@ -12,7 +12,8 @@
 //                  every screen-sized texture before: ~325 ms on an M3 Max, seconds at 4K on Vulkan, issue #100).
 // Test overrides: LARECOMP_SCALE=<f> (render height = 1080 x f), LARECOMP_WIDE_TEST=<f> (forced shape),
 // LARECOMP_DYN_TEST=<f> (Dynamic pinned at factor f of the allocation: shots at a fixed part), LARECOMP_DYN_START=<f>
-// (Dynamic starts at factor f).
+// (Dynamic starts at factor f), LARECOMP_DYN_FULL=<f> (Dynamic's full size f times the display's: a GPU that holds 60 at
+// the display's size made to work as a slower one does, for Dynamic's tests on a fast device).
 #include <math.h>
 #ifdef __APPLE__
 #include <TargetConditionals.h>
@@ -92,6 +93,17 @@ int rt_game_dynres(void) {
                             // 20 fps. The floor as close to 30 as it gets is the better trade (Retroid Pocket 5 in
                             // standard performance mode)
 #define DYN_MENU_SETTLE 1.0 // s after the menu closes before Dynamic decides again (its last frames, W settling)
+// The menu's hold and the frame pacer: Dynamic decides nothing while the menu holds it, so it tells the pacer it isn't
+// acting (output_scale_dynamic_state 3) and the pacer holds the game's 30 fps mode for frames that don't fit, as with
+// Dynamic off. It left them to Dynamic before (resolution first, Dynamic above its floor): a Retroid Pocket 5 loading into
+// a heavier area with the menu open ran 36-43 fps for ~6 s with nobody acting (the game's 60 fps mode at 40: slow
+// motion). A hold the pacer took behind the menu is the menu's: Dynamic ends it at its first decision after the settle
+// (pace_try_60) and the 60 rules take the frames from there - a step down if they don't fit (a paced GPU's time at 30
+// says nothing of 60, so a hold left to run waited the probe wait, 10 s, at 30). A hold from before the menu opened
+// goes on as ever.
+static bool g_menu_hold;  // the menu holds Dynamic: open, or its settle after it (until the first decision)
+static bool g_menu_pace;  // the pacer held the game at 30 as the menu opened
+static bool g_menu_try;   // the menu's hold ended the pacer's with a try at 60: its end is no return to 60 (dyn_went_up)
 #define DYN_CPU_FRAMES 6    // frames of the pacer's last 60 over by CPU time (pace.c pace_cpu_frames) from which the late
                             // frames are the CPU's: no step down for them (a lower resolution can't help, and a paced GPU
                             // reads inflated behind a slow CPU), and no probe for 60 from the pacer's hold of them
@@ -477,7 +489,12 @@ static void dyn_update(double now, double game_ms, double win_ms, double lines) 
         g_dyn_n = g_dyn_gpu_n = 0, g_dyn_gpu_sum = g_dyn_win_sum = 0, g_sum_ms = 0, g_sum_n = 0;
         memset(&g_split, 0, sizeof g_split), g_split_n = 0;
         if (menu_open) {
-            if (!menu_was_open) LOG("[dynres] menu open: held at %.2f\n", g_dyn);
+            if (!menu_was_open) {
+                extern bool pace_is_slow(void);
+                if (!g_menu_hold) g_menu_pace = pace_is_slow();  // (reopened before a decision: the first opening's)
+                g_menu_hold = true;
+                LOG("[dynres] menu open: held at %.2f\n", g_dyn);
+            }
             menu_was_open = true;
             return;
         }
@@ -558,7 +575,18 @@ static void dyn_update(double now, double game_ms, double win_ms, double lines) 
     // from that hold three steps further, to the floor)
     extern int pace_cpu_frames(void);
     bool cpu_frames = g_hold_dt == 0 && pace_cpu_frames() >= DYN_CPU_FRAMES;
-    if (pacer_hold && g_pace_hold_at < 0) g_pace_hold_at = now;
+    // the menu's hold is over (see g_menu_hold): a pacer's hold that began behind it ends now
+    if (g_menu_hold) {
+        g_menu_hold = false;
+        if (pacer_hold && !g_menu_pace && !cpu_frames) {
+            LOG("[dynres] the frame pacer held 30 fps behind the menu (game %.1f + window %.1f ms at %.2f): trying 60 at %.2f\n",
+                G, W, g_dyn, g_dyn);
+            pace_try_60();
+            g_menu_try = true;
+        }
+    }
+    if (!pacer_hold) g_menu_try = false;
+    if (pacer_hold && g_pace_hold_at < 0 && !g_menu_try) g_pace_hold_at = now;
     if (!pacer_hold && g_pace_hold_at >= 0) {  // (the hold's time wasn't time under the ceiling: its wait goes on after)
         if (g_pc_until > g_pace_hold_at) g_pc_until += now - g_pace_hold_at;
         g_pace_hold_at = -1;
@@ -664,7 +692,8 @@ static void dyn_update(double now, double game_ms, double win_ms, double lines) 
             g_probing = g_pace_probe = false;
             g_probe_at = now + g_probe_wait;
         }
-        if (pacer_hold && g_paced && !g_probing && now - g_pace_hold_at >= g_probe_wait && now >= g_probe_at && !cpu_frames) {
+        if (pacer_hold && g_paced && !g_probing && g_pace_hold_at >= 0 && now - g_pace_hold_at >= g_probe_wait && now >= g_probe_at &&
+            !cpu_frames) {
             double to = g_dyn;
             // (at heat: a step under the factor the hold had - the one whose clock was cut -, or the last factor that ran
             // 60 steady at this heat if that's lower, and under the heat ceiling; a probe that fails keeps its step)
@@ -915,7 +944,14 @@ static void dyn_update(double now, double game_ms, double win_ms, double lines) 
                 // them late, three with three quarters (a factor just over alternates late and on time - the game's 30
                 // fps mode gives the GPU a 33 ms frame to catch up in; one far over is late every frame). The step
                 // under then reads the fallout and holds by the fallout rule, never a jump)
-                if (paced && ok && fabs(g_pc_ok_f - g_dyn) < 1e-6 && nlate * 2 >= N && !g_t30_limits && now - g_up_at >= 4.0 && !g_hot) {
+                // (Also with no on-time measure at this factor - after a load, or late on at a factor under a failed raise -
+                // once the last step down and the ceiling are DYN_PC_FALLOUT behind: the lateness is this factor's own then,
+                // not a step's fallout. It wanted the on-time measure before, so those went a step a second: 0.90 -> 0.55 at
+                // 39-48 fps after a load, 0.70 -> 0.55 at 47-48 fps for ~8 s after a raise - a Retroid Pocket 5, 2026-11-14.
+                // Within DYN_PC_FALLOUT of a step it is one step at a time, as ever)
+                bool own = (ok && fabs(g_pc_ok_f - g_dyn) < 1e-6) ||
+                           (now - g_dyn_last_lower >= DYN_PC_FALLOUT && now - g_pc_set_at >= DYN_PC_FALLOUT);
+                if (paced && own && nlate * 2 >= N && !g_t30_limits && now - g_up_at >= 4.0 && !g_hot) {
                     double jump = dyn_fit(G / DYN_UP_FIT, dyn_w_at(g_dyn - DYN_STEP, w2), budget);
                     double most = DYN_STEP * (nlate * 4 >= 3 * N ? 3 : 2);
                     down = fmin(down, fmax(jump, dyn_grid(g_dyn - most)));
@@ -1086,7 +1122,7 @@ decided:
 
 double output_scale_dynamic_factor(void) { return g_dyn; }
 static bool g_dyn_active;  // (Dynamic is the resolution in use: output_scale, not pinned)
-int output_scale_dynamic_state(void) { return !g_dyn_active ? 0 : at_floor() || g_hold_dt > 0 ? 1 : 2; }
+int output_scale_dynamic_state(void) { return !g_dyn_active ? 0 : g_menu_hold ? 3 : at_floor() || g_hold_dt > 0 ? 1 : 2; }
 static volatile int g_render_w, g_render_h;  // (the last frame's render size: the FPS counter's, menu.mm)
 void output_scale_render_size(int *w, int *h) { *w = g_render_w, *h = g_render_h; }
 double output_scale_dynamic_hold_fps(void) { return g_hold_dt > 0 ? 1000 / g_hold_dt : 0; }
@@ -1230,6 +1266,9 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
     else {
         h = mode_height(mode, dw, dh, reshape, fit);
         if (mode == RES_DYNAMIC) {
+            static double full = -1;  // (LARECOMP_DYN_FULL: see the top)
+            if (full < 0) full = getenv("LARECOMP_DYN_FULL") && atof(getenv("LARECOMP_DYN_FULL")) > 0 ? atof(getenv("LARECOMP_DYN_FULL")) : 1;
+            h *= full;
             static double pinned = -1;
             if (pinned < 0) pinned = getenv("LARECOMP_DYN_TEST") ? atof(getenv("LARECOMP_DYN_TEST")) : 0;
             if (pinned > 0) dyn = pinned;

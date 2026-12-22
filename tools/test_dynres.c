@@ -99,6 +99,7 @@ typedef struct {
     double spike_every; // > 0: from then on, every this many seconds the scene is x spike_x for spike_s (a scene moment: one
                         // late decision at a factor that holds 60 otherwise - the iPhone's t=813 at 0.65, G 11.7 for a frame)
     double spike_s, spike_x;
+    double span_from, span_to;  // > 0: the frame rate and slow 2-s windows from span_from to span_to (s) are reported
 } Case;
 
 typedef struct {
@@ -128,6 +129,11 @@ typedef struct {
     double f_mean_late, f_min_late, f_max_late;  // the same from 120 s in, and the lowest / highest factor from then
     int jumps_past_cut;   // (power) steps up at serious / critical from a factor the clock was cut at, under 10 s there and
                           // never 10 s steady at 60 before: a climb back past a known cut without proving the factor first
+    int span_low, span_n;  // (span_from) 2-s windows under 57 fps in the span / all of them
+    int span_mo;           // ... of those under 57 fps, the ones the frame pacer held in no frame of: the game's 60 fps mode
+                           // at under 57 fps (slow motion)
+    double span_fps;       // ... frames per second over the span
+    int downs_to_low;     // (heavy_at) steps it took to get there (a slide: one per step)
     double down_t;        // (heavy_at) seconds from heavy_at until the factor first came within a step of the lowest it
                           // reached in the heavy stretch (how fast it got down; -1: never)
 } Result;
@@ -159,8 +165,10 @@ static Result run(const Case *c) {
     double pace_s = 0, pace_cur = 0, pace_longest = 0, f_min_run = 2, f_max_early = 0, f_cool = -1;
     double power_acc = 0, cut_at = 0; int power_cut = 0, thermal = c->thermal;  // (power: the budget's excess summed, s; the clock cut now, since)
     double f_sum = 0, f_sum_late = 0, t_late = 0, f_min_late = 2, f_max_late = 0, last_change_t = 1.0;
+    int downs_to_low = 0;
     double down_t = -1, step_t[64], step_f[64];  // (down_t: see Result; the factor changes after heavy_at, when and to what)
     int nstep = 0;
+    int span_frames = 0, span_wn = 0, span_low = 0, span_n = 0, span_mo = 0, span_held = 0; double span_t = 0, span_w0 = -1;  // (span_from: see Result)
     double floor_f = fmin(1.0, (c->min_lines ? c->min_lines : 540) / (double)(c->lines > 0 ? c->lines : 2160));
     bool cpu_bound = c->cpu > 16.2;  // (pacer: the CPU's frames hold at any factor, and its way back wants CPU headroom)
     g_pace_cpu = c->pacer && cpu_bound ? 60 : 0;
@@ -295,7 +303,9 @@ static Result run(const Case *c) {
                 // (resolution first: the GPU's late frames hold only with Dynamic at its floor - the floor at this window's size,
                 // as a resize moves it - or holding a frame rate itself; the CPU's at any factor)
                 double fl = c->resize_at > 0 && now > c->resize_at ? fmin(1.0, (c->min_lines ? c->min_lines : 540) / c->lines2) : floor_f;
-                if (pace_over >= 12 && quarters == 4 && (cpu_bound || f <= fl + 1e-6 || output_scale_dynamic_hold_fps() > 0)) {
+                // (or Dynamic held by the menu: output_scale_dynamic_state 3)
+                if (pace_over >= 12 && quarters == 4 && (cpu_bound || f <= fl + 1e-6 || output_scale_dynamic_hold_fps() > 0 ||
+                                                         output_scale_dynamic_state() == 3)) {
                     pace_held = 1, pace_fit = 0;
                     if (!g_t30) pace_holds++;  // (at the FPS target 30 the hold is the target's: pace.c hold_30)
                     printf(" | %.0fs pacer: 30", now);
@@ -332,6 +342,16 @@ static Result run(const Case *c) {
         p_last = p;
         f_sum += f * p / 1000;
         if (now >= 120) f_sum_late += f * p / 1000, t_late += p / 1000, f_min_late = fmin(f_min_late, f), f_max_late = fmax(f_max_late, f);
+        if (c->span_to > 0 && now >= c->span_from && now < c->span_to) span_frames++, span_t += p / 1000;
+        if (c->span_to > 0 && now >= c->span_from && now < c->span_to) {
+            span_wn++, span_held |= pace_held;
+            if (span_w0 < 0) span_w0 = now;
+            if (now - span_w0 >= 2.0) {
+                span_n++;
+                if (span_wn / (now - span_w0) < 57) span_low++, span_mo += !span_held;
+                span_w0 = now, span_wn = 0, span_held = 0;
+            }
+        }
         now += p / 1000;
         win_n++; if (now - win_t0 >= 2.0) { n_win++; if (win_n / (now - win_t0) < 57) low_win++; win_t0 = now, win_n = 0; }
         if (now > c->secs - 10) frames_end++, t_end += p / 1000;
@@ -339,7 +359,7 @@ static Result run(const Case *c) {
     if (c->heavy_at > 0) {  // (down_t: the first change after heavy_at within a step of the lowest the stretch reached)
         double low = 2;
         for (int i = 0; i < nstep; i++) if (c->heavy_until <= 0 || step_t[i] < c->heavy_until) low = fmin(low, step_f[i]);
-        for (int i = 0; i < nstep && down_t < 0; i++) if (step_f[i] <= low + 0.05 + 1e-6) down_t = step_t[i] - c->heavy_at;
+        for (int i = 0; i < nstep && down_t < 0; i++) if (step_f[i] <= low + 0.05 + 1e-6) down_t = step_t[i] - c->heavy_at, downs_to_low = i + 1;
     }
     // (by name: the fields' order once differed from this list, so f_min_last60 got hold_t, changes_settled f_min, ...)
     Result r = {.f_end = f, .fps_end = frames_end / t_end, .hold_end = last_hold, .changes_last60 = changes,
@@ -351,12 +371,19 @@ static Result run(const Case *c) {
                 .pace_holds = pace_holds, .f_max_early = f_max_early, .f_cool = f_cool, .f_mean = f_sum / (now - 1.0),
                 .f_before30 = f_before30, .f_back = f_back, .f_back_min = f_back_min,
                 .f_mean_late = t_late > 0 ? f_sum_late / t_late : -1, .f_min_late = f_min_late, .f_max_late = f_max_late,
-                .jumps_past_cut = jumps_past_cut, .down_t = down_t};
+                .jumps_past_cut = jumps_past_cut, .down_t = down_t, .downs_to_low = downs_to_low,
+                .span_low = span_low, .span_n = span_n, .span_mo = span_mo, .span_fps = span_t > 0 ? span_frames / span_t : 0};
     printf("\n  end: factor %.2f, %.1f fps over the last 10 s (holding %.0f), %d change%s in the last 60 s (%.2f-%.2f), %d after 20 s; %d of %d 2-s windows under 57 fps\n",
            r.f_end, r.fps_end, r.hold_end, changes, changes == 1 ? "" : "s", f_min, f_max, settled, low_win, n_win);
     if (c->pacer)
         printf("  the frame pacer held 30 fps for %.0f s in all (%d hold%s), %.0f s at most; the lowest factor %.2f, the highest 5-40 s in %.2f\n",
                pace_s, pace_holds, pace_holds == 1 ? "" : "s", pace_longest, f_min_run, f_max_early);
+    if (c->span_to > 0)
+        printf("  %.0f-%.0f s: %.1f fps, %d of %d 2-s windows under 57 fps, %d of them not held at 30 (slow motion)\n", c->span_from,
+               c->span_to, r.span_fps, span_low, span_n, span_mo);
+    if (c->heavy_at > 0 && down_t >= 0)
+        printf("  down within a step of the heavy stretch's lowest %.1f s after it began, in %d step%s\n", down_t, downs_to_low,
+               downs_to_low == 1 ? "" : "s");
     if (c->cool_at > 0) printf("  thermal fair from %.0f s: factor %.2f 60 s later\n", c->cool_at, f_cool);
     if (c->t30_from > 0)
         printf("  target 30 from %.0f s%s: factor %.2f before it, %.2f 1.5 s after the target went back to 60, %.2f at the lowest in 10 s\n",
@@ -732,6 +759,20 @@ int main(int argc, char **argv) {
         // a desktop GPU (not paced) through the same switches: the hold's G + W rule at 30, its factor kept at the switch back
         {.name = "target 60 -> 30 at 40 s -> 60 at 80 s, desktop (not paced): the factor is kept", .a = 2.5, .b = 10.5, .w = 1.5,
          .fifo = 1, .secs = 120, .lines = 1440, .pacer = 1, .t30_from = 40, .t30_until = 80},
+        // The RP5 after a load with the menu open (2026-11-14, #789's Android run): a load into a heavier area (x1.5 from
+        // 60 s: frames 400 ms apart 56-60 s, not measured) with the menu open 57-64 s. Dynamic held by the menu, the
+        // frame pacer left the late frames to it (resolution first): 36-43 fps for ~6 s with nobody acting, then a slide
+        // 0.90 -> 0.55 a step a second at 39-48 fps - the multi-step drop wanted an on-time measure at the factor, and
+        // there was none after the load
+        {.name = "Android RP5 + pacer: a load into a heavier area with the menu open", .a = 8.8, .b = 5.0, .w = 3.6, .wf = 0.6,
+         .fifo = 1, .secs = 120, .lines = 1080, .min_lines = 360, .paced = 1.3, .fill = 0.77, .gpu_read = 1.14, .noise = 0.06,
+         .jitter = 5, .miss_every = 150, .start_paced = 1, .pacer = 1, .heavy_at = 60, .heavy = 1.12, .stall_at = 56,
+         .stall_until = 60, .stall_ms = 400, .wmenu_at = 57, .wmenu_until = 64, .wmenu = 4.5, .span_from = 60, .span_to = 80},
+        // ... the same load with the menu closed: the slide after a load alone
+        {.name = "Android RP5 + pacer: a load into a heavier area", .a = 8.8, .b = 5.0, .w = 3.6, .wf = 0.6,
+         .fifo = 1, .secs = 120, .lines = 1080, .min_lines = 360, .paced = 1.3, .fill = 0.77, .gpu_read = 1.14, .noise = 0.06,
+         .jitter = 5, .miss_every = 150, .start_paced = 1, .pacer = 1, .heavy_at = 60, .heavy = 1.12, .stall_at = 56,
+         .stall_until = 60, .stall_ms = 400, .span_from = 60, .span_to = 80},
     };
     int n = sizeof cases / sizeof *cases;
     if (argc < 2) { printf("%d\n", n); return 0; }
@@ -867,6 +908,13 @@ int main(int argc, char **argv) {
     // (0.95 and 1.00 are cut, 0.90 holds: 0.90 steady, a probe of 0.95 every heat wait - 120 s - and back)
     case 82: check(r.fps_end > 29 && r.f_end >= 0.85 && r.f_end <= 0.9 + 1e-6 && r.jumps_past_cut == 0 && r.f_min_late >= 0.85 && r.f_max_late <= 0.95 + 1e-6 &&
                    r.changes_settled <= 12, "target 30 paced at serious: settles under the cut factor at 30"); break;
+    // (develop before the fix: 60-80 s 50.4 fps, 3 windows under 57 all unheld - the menu's 6 s with nobody acting -, then
+    // 0.75 -> 0.60 a step at a time)
+    case 87: check(r.span_mo <= 1 && r.down_t >= 0 && r.down_t <= 7 && r.downs_to_low == 1 && r.f_end >= 0.55 && r.fps_end > 58,
+                   "a load with the menu open: the pacer holds behind the menu, then down to the fit at once"); break;
+    // (before: 0.75 -> 0.70 -> 0.65 -> 0.60 a step a second)
+    case 88: check(r.span_mo <= 1 && r.down_t >= 0 && r.down_t <= 1.5 && r.downs_to_low == 1 && r.f_end >= 0.55 && r.fps_end > 58,
+                   "a load into a heavier area: down to the fit in one go, no slide"); break;
     case 31: check(near(r.hold_end, 30) && r.f_max_last60 <= 0.45 && r.hold_changes <= 2 && r.fps_end > 26,
                    "target 30, slow GPU: at the floor, held at 30 - never 20 and climbing"); break;
     }
