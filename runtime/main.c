@@ -18,6 +18,7 @@
 #include "paths.h"
 #include "settings.h"
 #include "language_pack.h"
+#include "arabic_pack.h"
 #include "rtl_layout.h"
 #include "hle.h"
 #include "kernel.h"
@@ -227,9 +228,9 @@ static void boot(const char *root) {
     rando_boot();  // the chosen seed's data patches go into the freshly loaded module
     settings_load();
     language_pack_select(settings_menu_language());
-    g_rtl_layout = language_pack_arabic();
+    g_rtl_layout = arabic_pack_check();
     if (g_settings.language == LANG_PACK_ARABIC && !language_pack_arabic())
-        LOG("[language] Missing or incomplete languages/ar pack, using English\n");
+        LOG("[language] No usable languages/ar pack, using English\n");
     discord_poke();  // (Discord Rich Presence: --play skips the start screen)
     discord_set_scene(rando_seed_dir() ? DISCORD_RANDO : DISCORD_VANILLA);
     kernel_init();

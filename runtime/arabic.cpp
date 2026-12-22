@@ -124,17 +124,8 @@ static u32 read_char(const void* reader, const u16* p, u32 c) {
     u64 key = (u64)reader;
     ReaderState& st = readers[((key >> 3) ^ (key >> 13)) & 255];
     if (st.key != reader || st.next != p) st = {reader, p, 0, 0, {}};
-    if (c == 0x0E || c == 0x0F) {
-        // The tag processor consumes the payload without calling the reader again.
-        st.next = p + (c == 0x0E ? 4 + (p[3] >> 1) : 3);
-        return c;
-    }
-    st.next = p + 1;
-    if (c < 0x0600 || (c > 0x06FF && c < 0xFB50) || c > 0xFEFC) {
-        st.prev_joins = st.skip_alef = 0;
-        return c == ' ' && planned_break(p) ? '\n' : c;
-    }
-    return shape_at(st, p, c, {1});
+    u32 shaped = read_shaped(st, p, c);
+    return c == ' ' && planned_break(p) ? '\n' : shaped;
 }
 
 static void print_glyph(Cpu* c, Writer* w) {

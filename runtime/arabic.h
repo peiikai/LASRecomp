@@ -362,6 +362,21 @@ inline u32 shape_at(ReaderState& st, const u16* p, u32 c, const ShapeOptions& op
     return r->iso;
 }
 
+// What the game's reader gets for the character at p: letters in their contextual form, anything else unchanged.
+inline u32 read_shaped(ReaderState& st, const u16* p, u32 c) {
+    if (c == 0x0E || c == 0x0F) {
+        // The tag processor consumes the payload without calling the reader again.
+        st.next = p + (c == 0x0E ? 4 + (p[3] >> 1) : 3);
+        return c;
+    }
+    st.next = p + 1;
+    if (c < 0x0600 || (c > 0x06FF && c < 0xFB50) || c > 0xFEFC) {
+        st.prev_joins = st.skip_alef = 0;
+        return c;
+    }
+    return shape_at(st, p, c, {1});
+}
+
 // ---------------------------------------------------------------- bidi
 
 enum Bidi : u8 { L, R, AL, EN, ES, ET, AN, CS, NSM, BN, B, S, WS, ON };
