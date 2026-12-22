@@ -87,11 +87,67 @@ std::vector<std::vector<u16>> read_messages() {
     return messages;
 }
 
-// The presentation forms the game gets to draw for a message, from the shaping it goes through (arabic.h).
-void add_drawn_forms(const std::vector<u16> &text, std::set<u32> &forms) {
+// Packs made for the console hold each line as it looks on screen: the letters already in their contextual forms, in
+// reverse. The forms themselves tell the order. Each says which side it joins on, so a word with any joined letters
+// fits together in one direction only: read forwards, "beh initial, yeh medial, teh final" does, and read backwards it
+// would start with a letter that joins to nothing. Plain letters (U+0620 on) next to each other that should join are
+// always text in reading order: on the console nothing would join them.
+struct WordCount { int reading = 0, reversed = 0; };
+
+class Word {
+    struct Letter { bool to_prev, to_next; };
+    std::vector<Letter> letters;
+    u32 last_plain = 0;
+    bool plain_join = false, unknown = false;
+
+public:
+    void add(u32 c) {
+        Letter l = {false, false};
+        if (c >= 0xFB50) {
+            if (!rtl::form_joins(c, &l.to_prev, &l.to_next)) unknown = true;
+            last_plain = 0;
+        } else {
+            if (c == rtl::kTatweel) l = {true, true};
+            if (rtl::join_type(last_plain) >= 2 && rtl::joins_to_prev(c)) plain_join = true;
+            last_plain = c;
+        }
+        letters.push_back(l);
+    }
+
+    void end(WordCount &count) {
+        size_t n = letters.size();
+        bool forwards = !unknown, backwards = !unknown;
+        for (size_t i = 0; i <= n; i++) {  // (the gaps between the letters, and both ends)
+            Letter a = i ? letters[i - 1] : Letter{}, b = i < n ? letters[i] : Letter{};
+            forwards &= a.to_next == b.to_prev;
+            backwards &= b.to_next == a.to_prev;
+        }
+        if (plain_join || (forwards && !backwards)) count.reading++;
+        else if (backwards && !forwards) count.reversed++;
+        *this = Word();
+    }
+};
+
+void count_words(const std::vector<u16> &text, WordCount &count) {
+    Word word;
+    rtl::ReaderState st = {};
+    for (const u16 *p = text.data(); *p; p = st.next) {
+        rtl::read_shaped(st, p, *p);  // (only to step over the tags)
+        u32 c = *p;
+        if (c == 0x0E || c == 0x0F || rtl::is_mark(c) || (c >= 0xFE70 && c <= 0xFE7F)) continue;  // (inside words)
+        if (rtl::row(c) || c == rtl::kTatweel || (c >= 0xFB50 && c <= 0xFEFC)) word.add(c);
+        else word.end(count);
+    }
+    word.end(count);
+}
+
+// The presentation forms the game gets to draw for a message: those in it, or from the shaping it goes through
+// (arabic.h).
+void add_drawn_forms(const std::vector<u16> &text, bool stored, std::set<u32> &forms) {
     rtl::ReaderState st = {};
     for (const u16 *p = text.data(); *p; p = st.next) {
         u32 c = rtl::read_shaped(st, p, *p);
+        if (stored) c = *p;
         if (c >= 0xFB50 && c <= 0xFEFC) forms.insert(c);
     }
 }
@@ -119,10 +175,18 @@ void check_font(const std::set<u32> &forms) {
 bool arabic_pack_check(void) {
     if (!language_pack_arabic()) return false;
     try {
+        auto messages = read_messages();
+        // One answer for the whole pack: its messages come from one tool. (A tie, or no joined words: the full layout.)
+        WordCount words;
+        for (auto &text : messages) count_words(text, words);
+        bool stored = words.reversed > words.reading;
         std::set<u32> forms;
-        for (auto &text : read_messages()) add_drawn_forms(text, forms);
+        for (auto &text : messages) add_drawn_forms(text, stored, forms);
         check_font(forms);
-        return true;
+        if (words.reversed)
+            LOG("[language] languages/ar: %d words stored shaped and reversed, %d in reading order: %s\n", words.reversed,
+                words.reading, stored ? "drawn as stored" : "laid out right to left");
+        return !stored;
     } catch (const std::exception &e) {
         LOG("[language] languages/ar: %s\n", e.what());
         language_pack_select("en-US");

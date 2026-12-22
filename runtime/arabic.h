@@ -295,6 +295,24 @@ inline u32 unshape(u32 c) {
     return map.base[c - 0xFB50];
 }
 
+// Which neighbours a presentation form is drawn joined to; false for one the shaping never makes.
+inline bool form_joins(u32 c, bool* to_prev, bool* to_next) {
+    if (u32 base = unshape(c)) {
+        const ShapeRow* r = row(base);
+        *to_prev = c == r->fin || c == r->med;
+        *to_next = c == r->ini || c == r->med;
+        return true;
+    }
+    for (u32 alef = 0x0622; alef <= 0x0627; ++alef) {
+        u16 iso, fin;
+        if (!lam_alef(alef, &iso, &fin)) continue;
+        *to_prev = c == fin;
+        *to_next = false;
+        if (c == iso || c == fin) return true;
+    }
+    return false;
+}
+
 // Next visible character after p, skipping MSBT tags (0x0E ... / 0x0F ...)
 // and transparent marks. Stops at 0 and at control characters.
 inline u32 peek_next(const u16* p) {

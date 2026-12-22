@@ -121,8 +121,60 @@ static void test_font() {
     for (u32 c : table) assert(!usable_with(without(table, c)));
 }
 
+// Which layout a pack with these messages gets
+static bool laid_out(const std::vector<std::u16string> &texts) {
+    std::vector<std::string> raw;
+    for (auto &t : texts) raw.push_back(utf8(t));
+    messages("System", raw);
+    language_pack_select("ar");
+    bool layout = arabic_pack_check();
+    assert(language_pack_arabic());
+    return layout;
+}
+
+static void test_stored_order() {
+    Chars all = {0x20, 0x25A1};
+    for (u32 c = 0x600; c < 0x700; c++) all.insert(c);
+    for (u32 c = 0xFB50; c < 0xFEFD; c++) all.insert(c);
+    put("font.ttf", font(all));
+    messages("Npc", {"OK"});
+
+    // Reading order: plain letters, the same words shaped, letters that never join, no Arabic at all
+    const std::u16string plain = u"\u0628\u064A\u062A", shaped = u"\uFE91\uFEF4\uFE96", reversed = u"\uFE96\uFEF4\uFE91";
+    assert(laid_out({plain}));
+    assert(laid_out({u"\u062A\u064A\u0628"}));  // (the letters of a word can't tell its order: only the forms do)
+    assert(laid_out({shaped}));
+    assert(laid_out({u"\u062F\u0627\u0631", u"\uFEA9\uFE8D\uFEAD"}));
+    assert(laid_out({u"OK"}));
+    // "بابا" in reading order: a final alef before an initial beh looks like a reversed pair, the ends of the word don't
+    assert(laid_out({u"\uFE91\uFE8E\uFE91\uFE8E"}));
+
+    // Stored for the console: with a line break, a mark, a lam-alef, a tatweel, digits and plain punctuation
+    assert(!laid_out({reversed}));
+    assert(!laid_out({u"\uFE8E\uFE91\uFE8E\uFE91"}));
+    assert(!laid_out({u"12 \uFEFC\uFE91\n\u061F\uFE96\u064E\uFEF4\uFE91", u"OK", u"\uFEAD\uFE8D\uFEA9"}));
+    assert(!laid_out({u"\uFE96\u0640\uFE91"}));
+    assert(!laid_out({u"\uFE96\uFEF4\uFE91\u0627"}));  // (an alef that joins to nothing left as a plain letter)
+    messages("System", {utf8(u"\uFE96\uFEF4") + std::string("\x0E\1\0\2\0\2\0\xD8\xA8", 9) + utf8(u"\uFE91")});
+    language_pack_select("ar");
+    assert(!arabic_pack_check() && language_pack_arabic());
+
+    // Both in one pack: what most of it is, the full layout when that doesn't settle it
+    assert(laid_out({plain, plain, reversed}));
+    assert(laid_out({plain, reversed}) && laid_out({shaped, reversed}));
+    assert(!laid_out({plain, reversed, reversed}));
+    messages("Npc", {utf8(reversed), utf8(reversed)});
+    assert(!laid_out({plain}));  // (every file counts)
+    messages("Npc", {"OK"});
+
+    // Text drawn as stored needs the forms it holds
+    laid_out({reversed});
+    assert(usable_with({0x20, 0x25A1, 0xFE96, 0xFEF4, 0xFE91}) && !usable_with({0x20, 0x25A1, 0xFE96, 0xFEF4}));
+}
+
 int main() {
     test_font();
+    test_stored_order();
     language_pack_select("en-US");
     assert(!arabic_pack_check());
 }

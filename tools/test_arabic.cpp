@@ -57,10 +57,11 @@ extern "C" void guest_call(Cpu *c, uint64_t target) {
 }
 
 // A zero result leaves the original instruction in charge. Check its inputs and the existing layout
-// byte for byte, including a colour tag, a button icon and an Arabic character in a player name.
+// byte for byte, including a colour tag, a button icon, a word stored shaped and
+// reversed and an Arabic character in a player name.
 static void check_passthrough() {
     assert(!g_rtl_layout);
-    const u16 original[] = {'P', 'l', 'a', 'y', ' ', 14, 0, 3, 2, 1, 0xe001, 15, 0, 3,
+    const u16 original[] = {0xfe96, 0xfef4, 0xfe91, 'P', 'l', 'a', 'y', ' ', 14, 0, 3, 2, 1, 0xe001, 15, 0, 3,
                             0x00e9, 0x65e5, 0x672c, '1', '2', 0x628, 0};
     u16 text[sizeof original / sizeof *original];
     memcpy(text, original, sizeof text);

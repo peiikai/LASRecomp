@@ -69,6 +69,7 @@ with the app; no Python is needed for it.
 - [docs/debug-hooks.md](docs/debug-hooks.md): the `LARECOMP_*` environment variables for testing and debugging
 - [docs/vulkan-gpu-defaults.md](docs/vulkan-gpu-defaults.md): Vulkan settings that differ per GPU, and their switches
 - [docs/save-format.md](docs/save-format.md): the save file layout and checksums
+- [docs/language-packs.md](docs/language-packs.md): what an Arabic language pack needs
 
 ## Project layout
 
