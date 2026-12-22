@@ -352,36 +352,75 @@ static float widest_slot(void) {
     for (int i = 0; i < SAVES_SLOTS; i++) w = SDL_max(w, ImGui::CalcTextSize(L(saves_slot_name(i))).x);
     return w;
 }
-// A ticked list of games with their slots (Export, and Import's saves file): the list scrolls past the screen's room, so
-// the buttons stay on it. A game with a problem shows why and can't be ticked. true: one is ticked
-static bool game_list(const SavesInfo &info, std::vector<char> &take, float sc) {
+// A recessed panel (the settings panes' well) around what is drawn next; inside: its content's size
+static float well_pad(float sc) { return 18 * sc; }
+static ImVec2 well_begin(ImVec2 inside, float sc) {
+    float m = well_pad(sc);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    plastic_well(ImGui::GetWindowDrawList(), p, ImVec2(p.x + inside.x + 2 * m, p.y + inside.y + 2 * m), sc);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + m, p.y + m));
+    return p;
+}
+static float well_end(ImVec2 p, ImVec2 inside, float sc) {  // the well's width
+    float m = well_pad(sc);
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(inside.x + 2 * m, inside.y + 2 * m));
+    return inside.x + 2 * m;
+}
+// A ticked list of games with their slots (Export, and Import's saves file), in a well: the names in one column, the
+// slots in the next; it scrolls past the screen's room, so the buttons stay on it. A game with a problem shows why and
+// can't be ticked. *w: the well's width. true: one is ticked
+static bool game_list(const SavesInfo &info, std::vector<char> &take, float sc, float *w) {
     const ImGuiStyle &st = ImGui::GetStyle();
-    const ImVec4 red = plastic_col(plastic_theme().warn);
+    const ImVec4 red = plastic_col(plastic_theme().warn), dim = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
     bool any = false;
-    float list_w = 0, list_h = SDL_min(info.n * ImGui::GetFrameHeightWithSpacing(), 420 * sc);
+    float name_w = 0, what_w = 0;
     for (int i = 0; i < info.n; i++) {
         const SavesGame &g = info.g[i];
-        const char *what = g.problem ? L(g.problem) : NULL;
-        std::string slots = what ? "" : slot_list(g.slots);
-        list_w = SDL_max(list_w, ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(game_name(g)).x +
-                                     st.ItemSpacing.x + ImGui::CalcTextSize(what ? what : slots.c_str()).x);
+        name_w = SDL_max(name_w, ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(game_name(g)).x);
+        what_w = SDL_max(what_w, ImGui::CalcTextSize(g.problem ? L(g.problem) : slot_list(g.slots).c_str()).x);
     }
-    ImGui::BeginChild("##games", ImVec2(list_w + st.ScrollbarSize + st.ItemSpacing.x, list_h));
-    for (int i = 0; i < info.n; i++) {
-        const SavesGame &g = info.g[i];
-        ImGui::PushID(i);
-        ImGui::BeginDisabled(g.problem != NULL);
-        bool on = take[i];
-        if (ImGui::Checkbox(game_name(g), &on)) take[i] = on;
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (g.problem) ImGui::TextColored(red, "%s", L(g.problem));
-        else ImGui::TextDisabled("%s", slot_list(g.slots).c_str());
-        ImGui::PopID();
-        any |= take[i] && !g.problem;
+    float row_h = ImGui::GetFrameHeight() + st.CellPadding.y * 2;
+    bool scroll = info.n * row_h > 420 * sc;
+    ImVec2 in(name_w + what_w + st.CellPadding.x * 4 + 24 * sc + (scroll ? st.ScrollbarSize : 0), SDL_min(info.n * row_h, 420 * sc));
+    ImVec2 at = well_begin(in, sc);
+    ImGui::PushTextWrapPos(-1.0f);  // (one line a row: the columns are sized to their text)
+    if (ImGui::BeginTable("##games", 2, ImGuiTableFlags_SizingFixedFit | (scroll ? ImGuiTableFlags_ScrollY : 0), in)) {
+        ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthFixed, name_w + 24 * sc);
+        ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthFixed, what_w);
+        for (int i = 0; i < info.n; i++) {
+            const SavesGame &g = info.g[i];
+            ImGui::PushID(i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::BeginDisabled(g.problem != NULL);
+            bool on = take[i];
+            if (ImGui::Checkbox(game_name(g), &on)) take[i] = on;
+            ImGui::EndDisabled();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            if (g.problem) ImGui::TextColored(red, "%s", L(g.problem));
+            else ImGui::TextColored(dim, "%s", slot_list(g.slots).c_str());
+            ImGui::PopID();
+            any |= take[i] && !g.problem;
+        }
+        ImGui::EndTable();
     }
-    ImGui::EndChild();
+    ImGui::PopTextWrapPos();
+    *w = well_end(at, in, sc);
     return any;
+}
+// Two buttons sharing width w (the list's): the first (ok) only when on. 1 first, 2 second (or Esc / B), 0 none
+static int two_buttons(const char *ok, const char *cancel, bool on, float w, bool esc) {
+    float bw = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    int r = 0;
+    ImGui::BeginDisabled(!on);
+    if (ImGui::Button(L(ok), ImVec2(bw, 0)) && on) r = 1;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::SetItemDefaultFocus();
+    if (ImGui::Button(L(cancel), ImVec2(bw, 0)) || esc) r = 2;
+    return r;
 }
 
 void saves_popups(float s) {
@@ -437,16 +476,16 @@ void saves_popups(float s) {
         if (ImGui::Button(L("OK"), bw) || esc) next = S_NONE;
     } else if (g_state == S_IMPORT_ASK) {
         title(L("Import saves"));
-        bool any = game_list(g_info, g_take, sc);
+        float w;
+        bool any = game_list(g_info, g_take, sc, &w);
         ImGui::Spacing();
-        ImGui::TextUnformatted(L("These saves replace the ones you have. A backup goes to the backups folder."));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+        ImGui::TextDisabled("%s", L("These saves replace the ones you have. A backup goes to the backups folder."));
+        ImGui::PopTextWrapPos();
         ImGui::Spacing();
-        ImGui::BeginDisabled(!any);
-        if (ImGui::Button(L("Import"), bw) && any) next = S_WORKING, run(import_thread);
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::SetItemDefaultFocus();
-        if (ImGui::Button(L("Cancel"), bw) || esc) next = S_NONE, drop_picked();
+        int r = two_buttons("Import", "Cancel", any, w, esc);
+        if (r == 1) next = S_WORKING, run(import_thread);
+        if (r == 2) next = S_NONE, drop_picked();
     } else if (g_state == S_LOOSE_ASK) {
         title(L("Import saves"));
         const ImGuiStyle &st = ImGui::GetStyle();
@@ -457,7 +496,7 @@ void saves_popups(float s) {
             float game_w = 0;
             for (int i = 0; i < g_dest.n; i++) game_w = SDL_max(game_w, ImGui::CalcTextSize(game_name(g_dest.g[i])).x);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(L("Seed"));
+            ImGui::TextColored(dim, "%s", L("Seed"));
             ImGui::SameLine(0, 16 * sc);
             if (arrows("game", &g_dest_game, g_dest.n, [](int k) { return std::string(game_name(g_dest.g[k])); },
                        SDL_min(game_w, 360 * sc)))
@@ -465,14 +504,17 @@ void saves_popups(float s) {
             ImGui::Spacing();
         }
         unsigned have = g_dest.n ? g_dest.g[g_dest_game].slots : 0;  // (the slots that game has a save in)
-        float name_w = 0, note_w = 0;
+        // columns: the tick and the save's name, the zip it is in (dim; none for a file picked on its own), where it goes,
+        // and a note
+        float name_w = 0, from_w = 0, note_w = 0;
         char moved[200];
+        int rows = 0;
         for (int i = 0; i < g_loose.n; i++) {
             const SavesLoose &f = g_loose.f[i];
             if (f.problem) continue;
-            name_w = SDL_max(name_w, (*f.entry ? 12 * sc : 0) + ImGui::GetFrameHeight() + st.ItemInnerSpacing.x +
-                                         ImGui::CalcTextSize(loose_label(f)).x);
-            if (*f.entry) name_w = SDL_max(name_w, ImGui::CalcTextSize(base_of(f.path)).x);
+            rows++;
+            name_w = SDL_max(name_w, ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(loose_label(f)).x);
+            if (*f.entry) from_w = SDL_max(from_w, ImGui::CalcTextSize(base_of(f.path)).x);
         }
         for (const char *t : {L("Replaces a save"), L("Empty slot"), L("No free slot")}) note_w = SDL_max(note_w, ImGui::CalcTextSize(t).x);
         for (int i = 0; i < g_loose.n; i++)
@@ -480,42 +522,36 @@ void saves_popups(float s) {
                 snprintf(moved, sizeof moved, L("%s was taken"), L(saves_slot_name(g_moved[i])));
                 note_w = SDL_max(note_w, ImGui::CalcTextSize(moved).x);
             }
-        name_w = SDL_min(name_w, SDL_max(420 * sc, ds.x * 0.3f));
-        float slot_col = slot_w + 2 * arrow + st.ItemInnerSpacing.x * 2;
-        int rows = 0;
-        const char *group = NULL;
-        for (int i = 0; i < g_loose.n; i++) {
-            if (g_loose.f[i].problem) continue;
-            if (*g_loose.f[i].entry && (!group || strcmp(group, g_loose.f[i].path))) rows++, group = g_loose.f[i].path;
-            rows++;
-        }
+        name_w = SDL_min(name_w, 360 * sc), from_w = SDL_min(from_w, 300 * sc);
+        float slot_col = slot_w + 2 * arrow + st.ItemInnerSpacing.x * 2, gap = 20 * sc;
+        int ncol = from_w > 0 ? 4 : 3;
         float row_h = ImGui::GetFrameHeight() + st.CellPadding.y * 2;
-        float list_h = SDL_min(rows * row_h, 420 * sc) + 1;
-        float list_w = name_w + slot_col + note_w + st.CellPadding.x * 6 + st.ScrollbarSize;
+        bool scroll = rows * row_h > 420 * sc;
+        ImVec2 in(name_w + (from_w > 0 ? from_w + gap : 0) + gap + slot_col + gap + note_w + st.CellPadding.x * 2 * ncol +
+                      (scroll ? st.ScrollbarSize : 0),
+                  SDL_min(rows * row_h, 420 * sc));
         bool any = false;
         int clash = -1;
         unsigned took = 0;
-        if (ImGui::BeginTable("##loose", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(list_w, list_h))) {
-            ImGui::TableSetupColumn("##file", ImGuiTableColumnFlags_WidthFixed, name_w);
-            ImGui::TableSetupColumn("##slot", ImGuiTableColumnFlags_WidthFixed, slot_col);
+        ImVec2 at = well_begin(in, sc);
+        ImGui::PushTextWrapPos(-1.0f);  // (one line a row: the columns are sized to their text)
+        if (ImGui::BeginTable("##loose", ncol, ImGuiTableFlags_SizingFixedFit | (scroll ? ImGuiTableFlags_ScrollY : 0), in)) {
+            ImGui::TableSetupColumn("##file", ImGuiTableColumnFlags_WidthFixed, name_w + gap);
+            if (from_w > 0) ImGui::TableSetupColumn("##from", ImGuiTableColumnFlags_WidthFixed, from_w + gap);
+            ImGui::TableSetupColumn("##slot", ImGuiTableColumnFlags_WidthFixed, slot_col + gap);
             ImGui::TableSetupColumn("##note", ImGuiTableColumnFlags_WidthFixed, note_w);
-            group = NULL;
             for (int i = 0; i < g_loose.n; i++) {
                 SavesLoose &f = g_loose.f[i];
                 if (f.problem) continue;
-                if (*f.entry && (!group || strcmp(group, f.path))) {  // a zip's saves: under its name
-                    group = f.path;
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextColored(dim, "%s", base_of(f.path));
-                }
                 ImGui::PushID(i);
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                if (*f.entry) ImGui::Indent(12 * sc);
                 if (ImGui::Checkbox(loose_label(f), &f.take)) g_full[i] = 0;
-                if (*f.entry) ImGui::Unindent(12 * sc);
+                if (from_w > 0) {
+                    ImGui::TableNextColumn();
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextColored(dim, "%s", *f.entry ? base_of(f.path) : "");
+                }
                 ImGui::TableNextColumn();
                 ImGui::BeginDisabled(!f.take);
                 if (arrows("slot", &f.to_slot, SAVES_SLOTS, [](int k) { return std::string(L(saves_slot_name(k))); }, slot_w))
@@ -538,6 +574,11 @@ void saves_popups(float s) {
             }
             ImGui::EndTable();
         }
+        ImGui::PopTextWrapPos();
+        float w = well_end(at, in, sc);
+        ImGui::Spacing();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(st.ItemSpacing.x, 4 * sc));  // (the notes: one block)
         // the files with no save of this game: one line for each reason, naming them
         for (const char *why : {LN("Not a save of this game."), LN("This save is damaged."), LN("There are no saves in that file.")}) {
             std::string names;
@@ -549,28 +590,29 @@ void saves_popups(float s) {
             snprintf(line, sizeof line, L("Skipped %s: %s"), names.c_str(), L(why));
             ImGui::TextColored(dim, "%s", line);
         }
-        ImGui::Spacing();
         if (clash >= 0) {
             char line[200];
             snprintf(line, sizeof line, L("Two saves go to %s."), L(saves_slot_name(clash)));
             ImGui::TextColored(red, "%s", line);
         }
-        ImGui::TextUnformatted(L("Any save it replaces is backed up first."));
+        ImGui::TextColored(dim, "%s", L("Any save it replaces is backed up first."));
+        ImGui::PopStyleVar();
+        ImGui::PopTextWrapPos();
         ImGui::Spacing();
-        ImGui::BeginDisabled(!any || clash >= 0);
-        if (ImGui::Button(L("Import"), bw) && any && clash < 0) next = S_WORKING, run(loose_thread);
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::SetItemDefaultFocus();
-        if (ImGui::Button(L("Cancel"), bw) || esc) next = S_NONE, drop_picked();
+        int r = two_buttons("Import", "Cancel", any && clash < 0, w, esc);
+        if (r == 1) next = S_WORKING, run(loose_thread);
+        if (r == 2) next = S_NONE, drop_picked();
     } else if (g_state == S_EXPORT_ASK) {
         title(L("Export saves"));
-        bool any = game_list(g_here, g_export_take, sc);
+        float w;
+        bool any = game_list(g_here, g_export_take, sc, &w);
         ImGui::Spacing();
-        ImGui::TextUnformatted(L("The seeds go in too, so they play anywhere."));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+        ImGui::TextDisabled("%s", L("The seeds go in too, so they play anywhere."));
+        ImGui::PopTextWrapPos();
         ImGui::Spacing();
-        ImGui::BeginDisabled(!any);
-        if (ImGui::Button(L("Export"), bw) && any) {
+        int r = two_buttons("Export", "Cancel", any, w, esc);
+        if (r == 1) {
             bool all = true;
             g_export_seeds.clear();
             for (int i = 0; i < g_here.n; i++)
@@ -580,10 +622,7 @@ void saves_popups(float s) {
             next = S_NONE;
             start_export();
         }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::SetItemDefaultFocus();
-        if (ImGui::Button(L("Cancel"), bw) || esc) next = S_NONE;
+        if (r == 2) next = S_NONE;
     }
     ImGui::PopTextWrapPos();
     ImGui::PopFont();
