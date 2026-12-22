@@ -420,6 +420,12 @@ int renderer_texpatch_of(NvnTexture *t) {
     const TexBackend *b = (const TexBackend *)t->backend;
     return b && b->tp > 0 ? b->tp - 1 : -1;
 }
+// `t` is still to be identified: that happens at its first upload, in the first draw that samples it (a render target
+// never is)
+bool renderer_texpatch_pending(NvnTexture *t) {
+    const TexBackend *b = (const TexBackend *)t->backend;
+    return t->addr && (!b || (!b->tp && !b->gpu_owned));
+}
 
 // A scalable render target starts cleared in full (Vulkan: textures.c create_image). Dynamic resolution draws into its
 // top-left part only, and the game's blurs (bloom, depth of field) sample a few texels past that part's edges, where a

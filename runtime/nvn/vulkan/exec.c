@@ -6872,8 +6872,11 @@ static uint32_t wx_scene_w, wx_scene_h;  // (the scene image the composite read:
 bool vk_snow_pass(VkImage color_img, VkImageView color, VkFormat fmt, uint32_t cw, uint32_t ch, VkImageView depth,
                   VkImageView stencil, VkImageView shadow, SnowFrame *sf);  // snow_vk.c
 
-static int tex_class(NvnTexture *t) {  // (recolour.c's class of a texture the draw samples; 0: none)
+// recolour.c's class of a texture the draw samples (0: none). A texture is identified at its first upload, which comes
+// after snow_cover_check in the first draw that samples it: until then *ready is cleared (a render target never is one)
+static int tex_class(NvnTexture *t, bool *ready) {
     const TexBackend *b = t ? (const TexBackend *)t->backend : NULL;
+    if (t && t->addr && (!b || (!b->tp && !b->gpu_owned))) *ready = false;
     return b && b->tp > 0 ? recolour_class_of(b->tp - 1) : 0;
 }
 
@@ -6961,12 +6964,12 @@ static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
         uint64_t key = ((uint64_t)(uintptr_t)pr * 0x9E3779B97F4A7C15ull ^ st.vbuf[0].addr) | 1;
         uint32_t k = (uint32_t)(key ^ key >> 29) & (WC - 1);
         if (wc[k].key != key) {
-            bool water = false, face = false;
+            bool water = false, face = false, ready = true;
             for (int i = 0; i < pr->fi->ntex && !water; i++) {
-                int c = tex_class(shader_texture_object(1, &pr->fi->tex[i]));
+                int c = tex_class(shader_texture_object(1, &pr->fi->tex[i]), &ready);
                 water |= c == 32, face |= c == 26;  // (W_WATER; S_FACE: the face trees)
             }
-            wc[k].key = key, wc[k].water = water, wc[k].face = face;
+            wc[k].key = ready ? key : 0, wc[k].water = water, wc[k].face = face;
         }
         level = !wc[k].water;
         if (wc[k].face) sc_tree = 7;
@@ -7009,15 +7012,15 @@ static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
             uint64_t key = ((uint64_t)(uintptr_t)pr * 0x9E3779B97F4A7C15ull ^ st.vbuf[0].addr) | 1;
             uint32_t k = (uint32_t)(key ^ key >> 29) & (FC - 1);
             if (fc[k].key != key) {
-                bool fol = false, tree = false, rock = false, face = false, bonk = false;
+                bool fol = false, tree = false, rock = false, face = false, bonk = false, ready = true;
                 for (int i = 0; i < pr->fi->ntex; i++) {
-                    int c = tex_class(shader_texture_object(1, &pr->fi->tex[i]));
+                    int c = tex_class(shader_texture_object(1, &pr->fi->tex[i]), &ready);
                     fol |= c == 18 || c == 23 || c == 24 || c == 29;  // (S_BUSH, S_LIME, S_LAWN, S_LIMETREE)
                     tree |= c == 16 || c == 17 || c == 22 || c == 28;  // (S_TREE, S_PALM, S_MYST, S_OBJTREE: canopies)
                     bonk |= c == 28;  // (S_OBJTREE: the trees Link can bonk - only they shake, weather.c)
                     rock |= c == 27, face |= c == 26;  // (S_ROCK, S_FACE)
                 }
-                fc[k].key = key, fc[k].fol = fol, fc[k].tree = tree, fc[k].rock = rock, fc[k].face = face, fc[k].bonk = bonk;
+                fc[k].key = ready ? key : 0, fc[k].fol = fol, fc[k].tree = tree, fc[k].rock = rock, fc[k].face = face, fc[k].bonk = bonk;
             }
             if (promoted && sc_mark == 4 && (fc[k].tree || fc[k].rock || fc[k].face)) sc_mark = 1;  // (scenery by its maps, even moving)
             if (fc[k].fol || (sc_mark == 1 && !fc[k].tree && !fc[k].rock && !fc[k].face)) sc_mark = 3;

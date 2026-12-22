@@ -4156,20 +4156,23 @@ static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
     uint64_t s4 = st.ubuf[0][4].addr ? st.ubuf[0][4].size : 0, inst = indexed ? r->x[6] : r->x[4];
     bool level = (s4 == 912 || s4 == 928) && inst <= 1 && st.ubuf[0][1].addr && st.ubuf[0][1].size == 1024;
     if (level && st.rt.ncolor) {  // (the water is part of the level's model: told by its maps, recolour_water.c -
-        // looked up once per program and mesh, then remembered: a mesh keeps its maps)
+        // looked up once per program and mesh, then remembered: a mesh keeps its maps. Only once they are all identified,
+        // which their first draw does after this check: remembered then, the tall grass took no snow for the session)
         enum { WC = 1024 };
         static struct { uint64_t key; bool water, face; } wc[WC];
         uint64_t key = ((uint64_t)(uintptr_t)pr * 0x9E3779B97F4A7C15ull ^ st.vbuf[0].addr) | 1;
         uint32_t k = (uint32_t)(key ^ key >> 29) & (WC - 1);
         if (wc[k].key != key) {
             extern int renderer_texpatch_of(NvnTexture *t);
-            bool water = false, face = false;
+            extern bool renderer_texpatch_pending(NvnTexture *t);
+            bool water = false, face = false, ready = true;
             for (int i = 0; i < pr->fi->ntex && !water; i++) {
                 NvnTexture *t = shader_texture_object(1, &pr->fi->tex[i]);
                 int c = t ? recolour_class_of(renderer_texpatch_of(t)) : 0;
+                if (t && renderer_texpatch_pending(t)) ready = false;
                 water |= c == 32, face |= c == 26;  // (W_WATER; S_FACE: the face trees)
             }
-            wc[k].key = key, wc[k].water = water, wc[k].face = face;
+            wc[k].key = ready ? key : 0, wc[k].water = water, wc[k].face = face;
         }
         level = !wc[k].water;
         if (wc[k].face) sc_tree = 7;  // (a face tree: no wall for the alcoves' test - stencil slot 7, sc_prep_fs)
@@ -4228,16 +4231,18 @@ static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
             uint32_t k = (uint32_t)(key ^ key >> 29) & (FC - 1);
             if (fc[k].key != key) {
                 extern int renderer_texpatch_of(NvnTexture *t);
-                bool fol = false, tree = false, rock = false, face = false, bonk = false;
+                extern bool renderer_texpatch_pending(NvnTexture *t);
+                bool fol = false, tree = false, rock = false, face = false, bonk = false, ready = true;
                 for (int i = 0; i < pr->fi->ntex; i++) {
                     NvnTexture *t = shader_texture_object(1, &pr->fi->tex[i]);
                     int c = t ? recolour_class_of(renderer_texpatch_of(t)) : 0;
+                    if (t && renderer_texpatch_pending(t)) ready = false;
                     fol |= c == 18 || c == 23 || c == 24 || c == 29;  // (S_BUSH, S_LIME, S_LAWN, S_LIMETREE)
                     tree |= c == 16 || c == 17 || c == 22 || c == 28;  // (S_TREE, S_PALM, S_MYST, S_OBJTREE: canopies)
                     bonk |= c == 28;  // (S_OBJTREE: the trees Link can bonk - only they shake, weather.c)
                     rock |= c == 27, face |= c == 26;  // (S_ROCK, S_FACE)
                 }
-                fc[k].key = key, fc[k].fol = fol, fc[k].tree = tree, fc[k].rock = rock, fc[k].face = face, fc[k].bonk = bonk;
+                fc[k].key = ready ? key : 0, fc[k].fol = fol, fc[k].tree = tree, fc[k].rock = rock, fc[k].face = face, fc[k].bonk = bonk;
             }
             // (and the scenery actors the rule above gives full snow unless they are trees: the village's big flower
             // plants and props carry no maps the recolours know - a dusting suits them better than a white blanket.
