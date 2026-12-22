@@ -31,6 +31,9 @@
 #define KEEP_BACKUPS 20
 enum { SAVE_SIZE = 0x5EE0, SAVE_VERSION = 0xE };
 enum { MAX_ENTRY = 64 << 20 };         // no file of a bundle is bigger (a seed.json is about 1 MB)
+enum { MAX_MANIFEST = 1 << 20 };       // lasrecomp-saves.txt: a line a slot (a few KB even with hundreds of seeds)
+enum { MAX_SEED_FILES = 4096 };        // the files of one seed in a bundle (a seed has a few dozen)
+enum { MAX_LOOSE = 256 };              // saves listed from the picked files (a save folder has 4)
 enum { NAME_MAX_SAVES = 96 };          // a file name in a save folder (savedataN.bin and its sidecars)
 
 // ---- small file helpers
@@ -61,6 +64,20 @@ static bool write_file(const char *path, const void *data, size_t n) {
 #endif
     ok &= fclose(f) == 0;
     if (!ok) remove(path);
+    return ok;
+}
+// A file another writer finished (a zip) flushed to the disk, so a rename of it - or what replaces the saves after it -
+// never leaves it short after a power cut
+static bool sync_file(const char *path) {
+#ifdef _WIN32
+    int fd = _open(path, _O_RDWR | _O_BINARY);
+    bool ok = fd >= 0 && _commit(fd) == 0;
+    if (fd >= 0) _close(fd);
+#else
+    int fd = open(path, O_RDONLY);
+    bool ok = fd >= 0 && fsync(fd) == 0;
+    if (fd >= 0) close(fd);
+#endif
     return ok;
 }
 static bool replace_file(const char *from, const char *to) {
@@ -347,7 +364,9 @@ static SavesGame *info_game(SavesInfo *info, const char *seed) {
 static bool read_manifest(ZipReader *z, SavesInfo *info, char *err, size_t n) {
     int i = zip_find(z, MANIFEST);
     size_t sz = 0;
-    char *t = i >= 0 ? zip_read(z, i, &sz) : NULL;
+    ZipEntry me;
+    char *t = i >= 0 && zip_entry_at(z, i, &me) && !me.is_dir && !me.is_symlink && me.size <= MAX_MANIFEST ? zip_read(z, i, &sz)
+                                                                                                         : NULL;
     if (!t) { say(err, n, LN("That file isn't a ReAwakening saves file.")); return false; }
     int fmt = 0;
     if (sscanf(t, "LAS Recomp saves %d", &fmt) != 1) {
@@ -606,7 +625,7 @@ static bool export_to(const char *zip, const Pick *k, char *err, size_t n) {
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.part", zip);
     if (!build(tmp, g_app_version, k, err, n)) return false;
-    if (!replace_file(tmp, zip)) {
+    if (!sync_file(tmp) || !replace_file(tmp, zip)) {
         remove(tmp);
         say(err, n, LN("Couldn't write the saves file."));
         return false;
@@ -640,18 +659,34 @@ static int backup_order(const void *a, const void *b) {
     int c = strncmp(a, b, 21);
     return c ? c : backup_number(a) - backup_number(b);
 }
-static void prune_backups(void) {
+// Only the names backup() makes: saves-YYYYMMDD-HHMMSS.zip or saves-YYYYMMDD-HHMMSS-N.zip (never a file of the player's)
+static bool backup_name(const char *n) {
+    if (strncmp(n, "saves-", 6)) return false;
+    for (int i = 6; i < 21; i++)
+        if (i == 14 ? n[i] != '-' : (n[i] < '0' || n[i] > '9')) return false;
+    const char *t = n + 21;
+    if (*t == '-') {
+        if (t[1] < '0' || t[1] > '9') return false;
+        for (t++; *t >= '0' && *t <= '9'; t++) {}
+    }
+    return !strcmp(t, ".zip");
+}
+// The oldest backups past KEEP_BACKUPS removed; never keep (the one just made, whatever the clock said when the
+// others were made)
+static void prune_backups(const char *keep) {
     DIR *d = opendir(BACKUPS);
     if (!d) return;
+    const char *keep_name = strrchr(keep, '/') ? strrchr(keep, '/') + 1 : keep;
     char names[256][64];
     int k = 0;
     struct dirent *e;
     while ((e = readdir(d)) && k < 256)
-        if (!strncmp(e->d_name, "saves-", 6) && strlen(e->d_name) < 64) snprintf(names[k++], 64, "%s", e->d_name);
+        if (backup_name(e->d_name) && strlen(e->d_name) < 64 && strcmp(e->d_name, keep_name))
+            snprintf(names[k++], 64, "%s", e->d_name);
     closedir(d);
-    if (k <= KEEP_BACKUPS) return;
+    if (k < KEEP_BACKUPS) return;  // (k: the others; with the new one, KEEP_BACKUPS stay)
     qsort(names, (size_t)k, 64, backup_order);
-    for (int i = 0; i < k - KEEP_BACKUPS; i++) {
+    for (int i = 0; i < k - (KEEP_BACKUPS - 1); i++) {
         char p[100];
         snprintf(p, sizeof p, BACKUPS "/%s", names[i]);
         remove(p);
@@ -704,10 +739,10 @@ static bool backup(const SavesInfo *info, const unsigned *take, char *made, size
     }
     ok = ok && zip_add_mem(w, MANIFEST, man, used);
     free(man);
-    if (!zip_finish(w) || !ok) { remove(p); LOG("[saves] backup %s failed\n", p); return false; }
+    if (!zip_finish(w) || !ok || !sync_file(p)) { remove(p); LOG("[saves] backup %s failed\n", p); return false; }
     sync_dir(BACKUPS);
     snprintf(made, made_n, "%s", p);
-    prune_backups();
+    prune_backups(p);
     return true;
 }
 
@@ -721,11 +756,13 @@ static bool import_seed(ZipReader *z, const char *seed) {
     if (is_dir(tmp)) plat_remove_tree(tmp);  // (an import cut off earlier)
     mkdirs(ex);
     bool ok = true;
+    int files = 0;
     for (int i = 0, k = zip_count(z); i < k && ok; i++) {
         ZipEntry ze;
         if (!zip_entry_at(z, i, &ze) || ze.is_dir) continue;
         Entry e = classify(ze.name);
         if (e.kind != E_SEED || strcmp(e.seed, seed)) continue;
+        if (++files > MAX_SEED_FILES) { ok = false; break; }
         char p[700];
         if ((size_t)snprintf(p, sizeof p, "%s/%s", tmp, e.file) >= sizeof p) { ok = false; break; }
         size_t sz = 0;
@@ -800,6 +837,8 @@ void saves_recover(void) {
     if (r) closedir(r);
 }
 
+int saves_test_cut;  // (tools/test_saves.c: import_slot stops dead after this many working copies, as if cut off)
+
 // One slot, in the order runtime/services/fs.c commits a save (its mount finishes a cut-off one the same way):
 // every file of it in the bundle written as a working copy (.pending), the old files the bundle doesn't have set
 // aside (<file>.import: a .flagsx of the old save must never pair with the new one, and the old save must never lose
@@ -811,7 +850,10 @@ static bool import_slot(ZipReader *z, const char *seed, int slot, long long mtim
     save_dir(seed, d, sizeof d);
     mkdirs(d);
     // working copies of this slot left behind (saves_finish_dir already finished a pair whose save was renamed): this
-    // import replaces the slot whole
+    // import replaces the slot whole. The save's own working copy goes last: while it is there, a sidecar's working copy
+    // means "not committed" (runtime/services/fs.c recover_save_flags, saves_finish_dir), never "the save is in place"
+    char data_pending[700];
+    snprintf(data_pending, sizeof data_pending, "%s/savedata%d.bin.pending", d, slot);
     DIR *dir = opendir(d);
     struct dirent *e;
     while (dir && (e = readdir(dir))) {
@@ -819,21 +861,26 @@ static bool import_slot(ZipReader *z, const char *seed, int slot, long long mtim
         size_t k = strlen(e->d_name);
         if (k <= 8 || k - 8 >= sizeof base || strcmp(e->d_name + k - 8, ".pending")) continue;
         snprintf(base, sizeof base, "%.*s", (int)(k - 8), e->d_name);
-        if (slot_of_file(base) != slot) continue;
+        if (slot_of_file(base) != slot || is_data_file(base)) continue;
         char p[700];
         snprintf(p, sizeof p, "%s/%s", d, e->d_name);
         remove(p);
     }
     if (dir) closedir(dir);
+    remove(data_pending);
 
     char files[MAX_FILES][NAME_MAX_SAVES], aside[MAX_FILES][NAME_MAX_SAVES];
     int nf = 0, na = 0;
     bool ok = true;
+    // the save's working copy first, then its sidecars' (whatever order the zip has them in): a cut-off import never
+    // leaves a sidecar's working copy without the save's, which would read as "the save is in place, finish its sidecar"
+    for (int pass = 0; pass < 2 && ok; pass++)
     for (int i = 0, k = zip_count(z); i < k && ok; i++) {
         ZipEntry ze;
         if (!zip_entry_at(z, i, &ze) || ze.is_dir) continue;
         Entry en = classify(ze.name);
         if (en.kind != E_SLOT || en.slot != slot || strcmp(en.seed, seed)) continue;
+        if (is_data_file(en.file) != (pass == 0)) continue;
         if (nf == MAX_FILES || strlen(en.file) + 8 >= NAME_MAX_SAVES) { ok = false; break; }
         size_t sz = 0;
         unsigned char *b = read_entry(z, i, &sz);
@@ -843,6 +890,7 @@ static bool import_slot(ZipReader *z, const char *seed, int slot, long long mtim
         snprintf(files[nf++], NAME_MAX_SAVES, "%s", en.file);
         ok = write_file(p, b, sz);
         free(b);
+        if (ok && saves_test_cut > 0 && --saves_test_cut == 0) return false;  // (tools/test_saves.c: cut off here)
     }
     int data = -1;
     for (int f = 0; f < nf; f++)
@@ -875,8 +923,13 @@ static bool import_slot(ZipReader *z, const char *seed, int slot, long long mtim
             snprintf(from, sizeof from, "%s.import", to);
             replace_file(from, to);
         }
-        for (int f = 0; f < nf; f++) {
+        for (int f = 0; f < nf; f++) {  // (the save's own working copy last, as above)
+            if (f == data) continue;
             snprintf(from, sizeof from, "%s/%s.pending", d, files[f]);
+            remove(from);
+        }
+        if (data >= 0) {
+            snprintf(from, sizeof from, "%s/%s.pending", d, files[data]);
             remove(from);
         }
         return false;
@@ -1015,6 +1068,7 @@ bool saves_loose_inspect(const char *const *paths, int n, SavesLooseList *list) 
                 if (!zip_entry_at(z, k, &ze) || ze.is_dir || ze.is_symlink) continue;
                 int slot = loose_slot_of(base_name(ze.name));
                 if (slot < 0 || strlen(ze.name) >= sizeof f->entry) continue;
+                if (list->n >= MAX_LOOSE) break;
                 if (!(f = loose_add(list, p))) { zip_close(z); goto no_memory; }
                 snprintf(f->name, sizeof f->name, "%s: %s", bn, ze.name);
                 snprintf(f->entry, sizeof f->entry, "%s", ze.name);
@@ -1034,6 +1088,7 @@ bool saves_loose_inspect(const char *const *paths, int n, SavesLooseList *list) 
             }
             continue;
         }
+        if (list->n >= MAX_LOOSE) break;
         if (!(f = loose_add(list, p))) goto no_memory;
         snprintf(f->name, sizeof f->name, "%s", bn);
         f->mtime = file_mtime(p);

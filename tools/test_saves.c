@@ -1,9 +1,8 @@
 // Save bundles (runtime/saves.c) on synthetic saves, without game data: export, inspect and import (backups,
 // sidecars, seeds, damaged saves, unsafe names, a different seed by the same name, many seeds, cut-off imports, loose
-// saves, the Android fork's export).
+// saves, the Android fork's export, imports cut off at every working copy, backups with the clock behind, size caps).
 //
-// make build/miniz/.fetched && cc -O1 -g -Iruntime -Ibuild/miniz $(pkg-config --cflags sdl3) tools/test_saves.c \
-//   runtime/saves.c runtime/zipfile.c build/miniz/miniz.c $(pkg-config --libs sdl3) -o build/test-saves && build/test-saves
+// python3 tools/test_saves.py (CI too)
 #include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -441,6 +440,102 @@ int main(void) {
         CHECK(!exists("backups") && !exists("cache/saves-loose.zip"));
     }
     saves_loose_free(&ll);
+
+    // ---- an import cut off after each working copy, from a bundle that lists the .flagsx before its save (as Export
+    // can, in a folder's order): once made whole (saves_recover, then the game's mount: runtime/services/fs.c finishes a
+    // .flagsx.pending only without the save's own .pending), the slot holds the old save with its own flags, or the new
+    // one with the new flags - never one with the other's
+    char cz[300];
+    snprintf(cz, sizeof cz, "%s/cut.zip", root);
+    {
+        ZipWriter *w = zip_create(cz, err, sizeof err);
+        static uint8_t nb[0x5EE0];
+        make_save(nb, 81);
+        const char *man = "LAS Recomp saves 1\napp x\ngame y\nslot - 1 5\n";
+        CHECK(w && zip_add_mem(w, "save/save_0/savedata1.bin.flagsx", "NEWFLAG", 7) &&
+              zip_add_mem(w, "save/save_0/savedata1.bin", nb, sizeof nb) &&
+              zip_add_mem(w, "save/save_0/savedata1.bin.season", "S", 1) &&
+              zip_add_mem(w, "lasrecomp-saves.txt", man, strlen(man)) && zip_finish(w));
+    }
+    for (int cut = 1; cut <= 4; cut++) {
+        char C[300];
+        snprintf(C, sizeof C, "%s/C%d", root, cut);
+        mkdirs(C);
+        chdir(C);
+        write_save("save/save_0/savedata1.bin", 80, t0);
+        write_bytes("save/save_0/savedata1.bin.flagsx", "OLDFLAG", 7, t0);
+        SavesInfo ci = {0};
+        CHECK(saves_inspect(cz, &ci, err, sizeof err) && ci.n == 1 && ci.g[0].slots == 0x2);
+        unsigned take[1] = {0x2};
+        saves_test_cut = cut;  // (4: more than the slot has - not cut off)
+        bool ok = saves_import(cz, &ci, take, err, sizeof err);
+        CHECK(ok == (cut == 4));
+        saves_test_cut = 0;
+        saves_recover();
+        bool data_pending = exists("save/save_0/savedata1.bin.pending");
+        if (exists("save/save_0/savedata1.bin.flagsx.pending")) {  // (the mount's recover_save_flags)
+            if (data_pending) remove("save/save_0/savedata1.bin.flagsx.pending");
+            else rename("save/save_0/savedata1.bin.flagsx.pending", "save/save_0/savedata1.bin.flagsx");
+        }
+        char fl[8] = "";
+        FILE *ff = fopen("save/save_0/savedata1.bin.flagsx", "rb");
+        if (ff) fread(fl, 1, 7, ff), fclose(ff);
+        int t = tag_of("save/save_0/savedata1.bin");
+        CHECK((t == 80 && !strcmp(fl, "OLDFLAG")) || (t == 81 && !strcmp(fl, "NEWFLAG")));
+        if (cut == 4) CHECK(t == 81);
+        // the next import finishes it
+        CHECK(saves_import(cz, &ci, take, err, sizeof err));
+        fl[0] = 0;
+        ff = fopen("save/save_0/savedata1.bin.flagsx", "rb");
+        if (ff) fread(fl, 1, 7, ff), fclose(ff);
+        CHECK(tag_of("save/save_0/savedata1.bin") == 81 && !strcmp(fl, "NEWFLAG"));
+        CHECK(!exists("save/save_0/savedata1.bin.pending") && !exists("save/save_0/savedata1.bin.flagsx.pending"));
+        saves_info_free(&ci);
+    }
+
+    // ---- backups with the clock behind them: the one just made stays, 20 in all; a player's own file never goes
+    {
+        char P[300];
+        snprintf(P, sizeof P, "%s/P", root);
+        mkdirs(P);
+        chdir(P);
+        write_save("save/save_0/savedata1.bin", 90, t0);
+        for (int i = 0; i < 25; i++) {
+            char b[100];
+            snprintf(b, sizeof b, "backups/saves-29991231-2359%02d.zip", i);
+            write_bytes(b, "old", 3, 0);
+        }
+        write_bytes("backups/saves-mine.zip", "mine", 4, 0);
+        SavesInfo ci = {0};
+        CHECK(saves_inspect(cz, &ci, err, sizeof err));
+        unsigned take[1] = {0x2};
+        CHECK(saves_import(cz, &ci, take, err, sizeof err));
+        saves_info_free(&ci);
+        CHECK(exists("backups/saves-mine.zip") && count_files("backups") == 21);
+        DIR *d = opendir("backups");
+        struct dirent *e;
+        int now = 0;
+        while (d && (e = readdir(d)))
+            now += !strncmp(e->d_name, "saves-2", 7) && strncmp(e->d_name, "saves-2999", 10);
+        if (d) closedir(d);
+        CHECK(now == 1);  // (the new backup, dated now, is kept even though it sorts first)
+    }
+
+    // ---- a manifest past its cap: not read (a crafted file never takes the memory)
+    {
+        char big[300];
+        snprintf(big, sizeof big, "%s/big.zip", root);
+        ZipWriter *w = zip_create(big, err, sizeof err);
+        size_t n = (2 << 20) + 10;
+        char *man = malloc(n);
+        memset(man, '\n', n);
+        memcpy(man, "LAS Recomp saves 1\n", 19);
+        CHECK(w && zip_add_mem(w, "lasrecomp-saves.txt", man, n) && zip_finish(w));
+        free(man);
+        SavesInfo bi = {0};
+        CHECK(!saves_inspect(big, &bi, err, sizeof err));
+        saves_info_free(&bi);
+    }
 
     char cmd[400];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);

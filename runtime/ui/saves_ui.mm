@@ -218,9 +218,38 @@ static const char *base_of(const char *p) {
     if (b && (!a || b > a)) a = b;
     return a ? a + 1 : p;
 }
-static const char *loose_label(const SavesLoose &f) { return *f.entry ? base_of(f.entry) : f.name; }
+static std::vector<char> g_same;  // per loose save: another has the same file name (shown with its path in the zip)
+static std::vector<int> g_want;   // per loose save: its own slot (savedataN.bin: N, else File 1)
+static const char *loose_label(int i) {
+    const SavesLoose &f = g_loose.f[i];
+    return !*f.entry ? f.name : g_same[i] ? f.entry : base_of(f.entry);
+}
 // Each save into its own slot (savedataN.bin: N), the first of the list where two want the same one; then the others
-// into the slots left free, and with none free they are left unticked
+// into the slots left free, an empty one of the game first (a moved save never replaces one without saying so), and
+// with none free they are left unticked. Again whenever the game changes: its saves are elsewhere.
+static void loose_place(void) {
+    unsigned have = g_dest.n ? g_dest.g[g_dest_game].slots : 0, used = 0;
+    g_moved.assign(g_loose.n, -1);
+    std::vector<char> placed(g_loose.n, 0);
+    for (int i = 0; i < g_loose.n; i++) {
+        SavesLoose &f = g_loose.f[i];
+        snprintf(f.to_seed, sizeof f.to_seed, "%s", g_dest.n ? g_dest.g[g_dest_game].seed : "");
+        if (g_full[i]) f.take = true, g_full[i] = 0;  // (left out for want of a slot: tried again)
+        f.to_slot = g_want[i];
+        if (f.problem || !f.take || used >> f.to_slot & 1) continue;
+        used |= 1u << f.to_slot, placed[i] = 1;
+    }
+    for (int i = 0; i < g_loose.n; i++) {
+        SavesLoose &f = g_loose.f[i];
+        if (f.problem || !f.take || placed[i]) continue;
+        int s = 0;
+        while (s < SAVES_SLOTS && (used >> s & 1 || have >> s & 1)) s++;  // an empty slot
+        if (s == SAVES_SLOTS)
+            for (s = 0; s < SAVES_SLOTS && used >> s & 1; s++) {}  // else one with a save (the note says so)
+        if (s == SAVES_SLOTS) { f.take = false, g_full[i] = 1; continue; }
+        g_moved[i] = g_want[i], f.to_slot = s, used |= 1u << s;
+    }
+}
 static void loose_sort_and_place(void) {
     std::stable_sort(g_loose.f, g_loose.f + g_loose.n, [](const SavesLoose &a, const SavesLoose &b) {
         if (!*a.entry != !*b.entry) return !*a.entry;
@@ -233,24 +262,16 @@ static void loose_sort_and_place(void) {
         }
         return SDL_strcasecmp(a.name, b.name) < 0;
     });
+    g_same.assign(g_loose.n, 0), g_want.assign(g_loose.n, 0), g_full.assign(g_loose.n, 0);
+    for (int i = 0; i < g_loose.n; i++) {
+        g_want[i] = g_loose.f[i].to_slot;
+        for (int j = 0; j < g_loose.n; j++)
+            if (j != i && *g_loose.f[i].entry && *g_loose.f[j].entry && !strcmp(g_loose.f[i].path, g_loose.f[j].path) &&
+                !SDL_strcasecmp(base_of(g_loose.f[i].entry), base_of(g_loose.f[j].entry)))
+                g_same[i] = 1;
+    }
     g_dest_game = 0;
-    g_moved.assign(g_loose.n, -1), g_full.assign(g_loose.n, 0);
-    unsigned used = 0;
-    std::vector<char> placed(g_loose.n, 0);
-    for (int i = 0; i < g_loose.n; i++) {
-        SavesLoose &f = g_loose.f[i];
-        snprintf(f.to_seed, sizeof f.to_seed, "%s", g_dest.n ? g_dest.g[0].seed : "");
-        if (f.problem || !f.take || used >> f.to_slot & 1) continue;
-        used |= 1u << f.to_slot, placed[i] = 1;
-    }
-    for (int i = 0; i < g_loose.n; i++) {
-        SavesLoose &f = g_loose.f[i];
-        if (f.problem || !f.take || placed[i]) continue;
-        int want = f.to_slot, s = 0;
-        while (s < SAVES_SLOTS && used >> s & 1) s++;
-        if (s == SAVES_SLOTS) { f.take = false, g_full[i] = 1; continue; }
-        g_moved[i] = want, f.to_slot = s, used |= 1u << s;
-    }
+    loose_place();
 }
 
 // What was picked: a saves file from Export saves (alone), else loose saves
@@ -500,7 +521,7 @@ void saves_popups(float s) {
             ImGui::SameLine(0, 16 * sc);
             if (arrows("game", &g_dest_game, g_dest.n, [](int k) { return std::string(game_name(g_dest.g[k])); },
                        SDL_min(game_w, 360 * sc)))
-                for (int i = 0; i < g_loose.n; i++) snprintf(g_loose.f[i].to_seed, sizeof g_loose.f[i].to_seed, "%s", g_dest.g[g_dest_game].seed);
+                loose_place();
             ImGui::Spacing();
         }
         unsigned have = g_dest.n ? g_dest.g[g_dest_game].slots : 0;  // (the slots that game has a save in)
@@ -513,7 +534,7 @@ void saves_popups(float s) {
             const SavesLoose &f = g_loose.f[i];
             if (f.problem) continue;
             rows++;
-            name_w = SDL_max(name_w, ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(loose_label(f)).x);
+            name_w = SDL_max(name_w, ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(loose_label(i)).x);
             if (*f.entry) from_w = SDL_max(from_w, ImGui::CalcTextSize(base_of(f.path)).x);
         }
         for (const char *t : {L("Replaces a save"), L("Empty slot"), L("No free slot")}) note_w = SDL_max(note_w, ImGui::CalcTextSize(t).x);
@@ -546,7 +567,7 @@ void saves_popups(float s) {
                 ImGui::PushID(i);
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                if (ImGui::Checkbox(loose_label(f), &f.take)) g_full[i] = 0;
+                if (ImGui::Checkbox(loose_label(i), &f.take)) g_full[i] = 0;
                 if (from_w > 0) {
                     ImGui::TableNextColumn();
                     ImGui::AlignTextToFramePadding();
@@ -559,12 +580,14 @@ void saves_popups(float s) {
                 ImGui::EndDisabled();
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
+                // (a save it replaces always says so; gold where it was moved there)
                 if (g_full[i]) ImGui::TextColored(red, "%s", L("No free slot"));
                 else if (!f.take) ImGui::TextUnformatted("");
+                else if (have >> f.to_slot & 1) ImGui::TextColored(g_moved[i] >= 0 ? gold : dim, "%s", L("Replaces a save"));
                 else if (g_moved[i] >= 0) {
                     snprintf(moved, sizeof moved, L("%s was taken"), L(saves_slot_name(g_moved[i])));
                     ImGui::TextColored(gold, "%s", moved);
-                } else ImGui::TextColored(dim, "%s", L(have >> f.to_slot & 1 ? "Replaces a save" : "Empty slot"));
+                } else ImGui::TextColored(dim, "%s", L("Empty slot"));
                 ImGui::PopID();
                 if (f.take) {
                     any = true;
@@ -584,11 +607,14 @@ void saves_popups(float s) {
             std::string names;
             for (int i = 0; i < g_loose.n; i++)
                 if (g_loose.f[i].problem && !strcmp(g_loose.f[i].problem, why))
-                    names += (names.empty() ? "" : ", ") + std::string(loose_label(g_loose.f[i]));
+                    names += (names.empty() ? "" : ", ") + std::string(loose_label(i));
             if (names.empty()) continue;
-            char line[600];
-            snprintf(line, sizeof line, L("Skipped %s: %s"), names.c_str(), L(why));
-            ImGui::TextColored(dim, "%s", line);
+            std::string line = L("Skipped %s: %s");  // (built whole: a long list is never cut mid-character)
+            size_t at = line.find("%s");
+            if (at != std::string::npos) line.replace(at, 2, names);
+            at = line.find("%s", at == std::string::npos ? 0 : at + names.size());
+            if (at != std::string::npos) line.replace(at, 2, L(why));
+            ImGui::TextColored(dim, "%s", line.c_str());
         }
         if (clash >= 0) {
             char line[200];
