@@ -9,6 +9,7 @@ const GameAddrs *g_ga = &sites;
 static std::vector<u32> requests;
 static u32 new_glyph;  // the one the font cache doesn't have yet
 static int passes;
+static int16_t italic;
 
 // PrintImpl's and CalcRect's readers and the end of the text in their stack frames.
 enum { PRINT_READER = 0xa0, PRINT_END = 0xc8, RECT_READER = 0xf8, RECT_END = 0x128 };
@@ -39,6 +40,7 @@ extern "C" void guest_call(Cpu *c, uint64_t target) {
         a.w = a.h = 1;
         a.u0 = 0;
         a.u1 = 1;
+        a.italic = italic;
         return;
     }
     assert(target == GA(ARABIC_PRINT_IMPL));
@@ -239,4 +241,39 @@ int main() {
     draw(wrap, 6, 5);
     draw(name, 2, kNoLimit);
     assert(attrs[0].x == 4 && attrs[1].x == 3);
+
+    // A pane with an effect cuts off what lies outside. Slanted glyphs, whose tops lean out by 1 and bottoms by 0.5
+    // here, stay inside; the line breaks and any other pane are as before.
+    italic = 1;
+    buf.line_height = 2;
+    for (int effect : {0, 2}) {
+        box.pane_flags = effect;
+        float edge = effect ? 4 : 5;
+        draw(wrap, 6, 5);
+        assert(passes == 2 && buf.count == 5 && attrs[2].y > attrs[1].y);
+        assert(attrs[0].x == edge - 1 && attrs[1].x == edge - 2);
+        assert(attrs[2].x == edge - 1 && attrs[3].x == edge - 2 && attrs[4].x == edge - 3);
+        box.flags2 = 0;  // centred, with room at both ends (the pen of these glyphs ends at the centre)
+        draw(wrap, 6, 5);
+        assert(attrs[0].x == -1 && attrs[1].x == -2 && attrs[4].x == -3);
+        box.flags2 = 1;
+    }
+    draw(plain, 3, kNoLimit);
+    assert(attrs[0].x == 0 && attrs[2].x == 2);
+    // A label in a new box stays where the game puts it, unless its ink is outside
+    for (float width : {4.0f, 2.5f}) {
+        buf.count = 0;
+        box.width = width;
+        draw(name, 2, kNoLimit);
+        assert(attrs[0].x == (width == 4 ? 1 : 0.5) && attrs[1].x == attrs[0].x - 1);
+    }
+    box.width = 5;
+    draw(wrap, 6, 5);
+    // No further than the left edge
+    box.width = 2;
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 0.5 && attrs[1].x == -0.5);
+    box.width = 1;
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 0 && attrs[1].x == -1);
 }

@@ -37,7 +37,9 @@ struct CharAttr {             // 0x38 bytes
     float w, h, x, y;         // 0x00
     u32 color0, color1;       // 0x10
     float u0, v0, u1, v1;     // 0x18
-    u8 rest[0x10];
+    u8 rest[0x08];
+    int16_t italic;           // 0x30 how far the top of the glyph leans to the right
+    u8 rest2[0x06];
 };
 static_assert(sizeof(CharAttr) == 0x38, "CharAttribute size");
 
@@ -46,14 +48,19 @@ struct DispBuf {
     s32 max_chars;            // 0x98
     s32 count;                // 0x9C
     CharAttr* attrs;          // 0xA0
+    u8 pad2[0xBC - 0xA8];
+    float line_height;        // 0xBC height that leans by a glyph's whole italic
 };
 static_assert(__builtin_offsetof(DispBuf, count) == 0x9C, "DispBuf::count");
 static_assert(__builtin_offsetof(DispBuf, attrs) == 0xA0, "DispBuf::attrs");
+static_assert(__builtin_offsetof(DispBuf, line_height) == 0xBC, "DispBuf::line_height");
 
 struct TextBox {
     u8 pad0[0x50];
     float width, height;      // 0x50 pane size
-    u8 pad1[0xD8 - 0x58];
+    u8 pad0b[0x62 - 0x58];
+    u8 pane_flags;            // 0x62 bit 1: the pane has an effect (shadow, mask) and is drawn into a texture first
+    u8 pad1[0xD8 - 0x63];
     const u16* text;          // 0xD8
     u8 pad2[0x112 - 0xE0];
     u16 text_len;             // 0x112
@@ -64,12 +71,13 @@ struct TextBox {
 };
 static_assert(__builtin_offsetof(TextBox, width) == 0x50, "TextBox::width");
 static_assert(__builtin_offsetof(TextBox, height) == 0x54, "TextBox::height");
+static_assert(__builtin_offsetof(TextBox, pane_flags) == 0x62, "TextBox::pane_flags");
 static_assert(__builtin_offsetof(TextBox, text) == 0xD8, "TextBox::text");
 static_assert(__builtin_offsetof(TextBox, text_len) == 0x112, "TextBox::text_len");
 static_assert(__builtin_offsetof(TextBox, flags2) == 0x116, "TextBox::flags2");
 static_assert(__builtin_offsetof(TextBox, disp) == 0x148, "TextBox::disp");
 static_assert(__builtin_offsetof(CharAttr, x) == 0x08 && __builtin_offsetof(CharAttr, u0) == 0x18 &&
-              __builtin_offsetof(CharAttr, u1) == 0x20, "CharAttribute fields");
+              __builtin_offsetof(CharAttr, u1) == 0x20 && __builtin_offsetof(CharAttr, italic) == 0x30, "CharAttribute fields");
 
 struct Glyph { u32 rec; u16 code; float x0, x1, y; const u16* at; };
 struct Line { u32 first, count; float left, right; };
@@ -477,14 +485,35 @@ static bool looks_like_prose(const u16* s, u32 len) {
     return last == '!' || last == '?' || last == 0x061F;
 }
 
+// How far to move a line to the left so that its ink stays inside the pane [left, right] when it is placed at dx.
+// The pen ends at the pane's right edge, but italic glyphs reach past it: the text shader moves the top of a glyph by
+// its italic, and the bottom by the part of it that its height leaves over.
+static float ink_overflow(const ThreadLog* L, const DispBuf* b, const Line& ln, float dx, float left, float right) {
+    float over = 0.0f, room = right - left;
+    if (!b->attrs || !(b->line_height > 0.0f)) return 0.0f;
+    for (u32 k = ln.first; k < ln.first + ln.count; ++k) {
+        u32 rec = L->g[k].rec;
+        if (rec == 0xFFFFFFFFu || (s32)rec >= b->count) continue;
+        const CharAttr& a = b->attrs[rec];
+        float top = a.italic, bottom = top - top * a.h / b->line_height;
+        float ink_left = a.x + dx + (top < bottom ? top : bottom);
+        float ink_right = a.x + a.w + dx + (top < bottom ? bottom : top);
+        if (ink_right - right > over) over = ink_right - right;
+        if (ink_left - left < room) room = ink_left - left;
+    }
+    return room <= 0.0f ? 0.0f : over < room ? over : room;
+}
+
 static void textbox_end(Writer* w, const TextBox* tb) {
     ThreadLog* L = &current_layout();
     L->tb = 0;
     if (L->depth != 0 || !L->has_rtl || L->nlines <= 0 || !w->buf) return;
 
     bool prose = L->nlines > 1 || looks_like_prose(tb->text, tb->text_len) || is_sticky(tb);
-    if (!prose) return;
-    make_sticky(tb);
+    // An effect draws the pane from a texture of its own size, which cuts off what lies outside.
+    bool cut_off = tb->pane_flags & 2;
+    if (!prose && !cut_off) return;
+    if (prose) make_sticky(tb);
 
     float width = tb->width;
     float sum;  // pane left + pane right in writer coordinates
@@ -495,7 +524,8 @@ static void textbox_end(Writer* w, const TextBox* tb) {
     }
     for (int li = 0; li < L->nlines; ++li) {
         Line& ln = L->lines[li];
-        float dx = sum - (ln.left + ln.right);
+        float dx = prose ? sum - (ln.left + ln.right) : 0.0f;
+        if (cut_off) dx -= ink_overflow(L, w->buf, ln, dx, (sum - width) * 0.5f, (sum + width) * 0.5f);
         for (u32 k = ln.first; k < ln.first + ln.count; ++k)
             move_record(w->buf, L->g[k].rec, dx, false);
     }
