@@ -412,7 +412,9 @@ void interface_draw(float scale) {
     }
     opt_split();
     opt_section("Notifications");
-    opt_list_begin();
+    // (room under it for 2 lines of description, not Crash reporting's whole list: its four rows without a scroll bar,
+    // user 2026-12-22)
+    opt_list_begin(true);
     if (focus_right > 0) focus_right = 0, opt_focus_next_row();
     opt_button_next();
     if (opt_action("Select All", "", "Turns every notification on.")) {

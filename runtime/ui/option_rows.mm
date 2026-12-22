@@ -713,7 +713,7 @@ void opt_split_end(void) {
 void opt_compact(void) { g_row_h = 1.4f; }
 void opt_pair_next(void) { g_half = 1; }
 
-void opt_list_begin(void) {
+void opt_list_begin(bool fit) {
     // room under the list for the page's longest description (as last frame measured it; 2 lines at least): a longer
     // list scrolls
     // The width the description wraps at, measured as if the pane had a scrollbar whether or not it has one now: a
@@ -723,7 +723,7 @@ void opt_list_begin(void) {
     g_desc_w = ImGui::GetContentRegionAvail().x - (win->ScrollbarY ? 0 : ImGui::GetStyle().ScrollbarSize), g_listed = true;
     float line = ImGui::GetFontSize() * 1.3f, avail = ImGui::GetContentRegionAvail().y;
     // (+ opt_list_end's groove and the spacing around it, so the pane itself never needs to scroll)
-    float desc = (g_desc_max_last > line * 2 ? g_desc_max_last : line * 2) + 14 * g_scale +
+    float desc = (!fit && g_desc_max_last > line * 2 ? g_desc_max_last : line * 2) + 14 * g_scale +
                  2 * ImGui::GetStyle().ItemSpacing.y + 4 * g_scale;
     float maxh = avail - desc > avail * 0.35f ? avail - desc : avail * 0.35f;
     if (PLAT_TOUCH) {  // (the descriptions are in the cards: the list has the whole pane)
