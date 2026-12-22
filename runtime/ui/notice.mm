@@ -382,32 +382,36 @@ void interface_draw(float scale) {
     if (focus_right < 0) focus_right = 0, opt_focus_item();
     if (open && !(ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left))) focus_right = 1;
     bool other_rows = false;  // (rows besides Notifications: each shows its own description on the right)
+    bool other_hov = false;  // (the mouse on one of them: its description alone, even with the cursor in the list)
     // (user 2026-12-06: the start screen skipped at launch, its shader step kept - launcher.mm g_prep_only)
     if (opt_toggle("Skip ReAwakening Menu", &g_settings.skip_menu, false,
                    "Goes straight into the game when you launch ReAwakening."))
         settings_save();
-    if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false;
+    if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false, other_hov |= ImGui::IsItemHovered();
     other_rows = true;
 #if !defined(__ANDROID__) && !PLAT_IOS
     // Discord Rich Presence (runtime/discord.c; user 2026-12-06, like Dusklight's): off clears it at once
     if (opt_toggle("Enable Discord Rich Presence", &g_settings.discord_presence, true,
                    "Shows on Discord that you're playing ReAwakening."))
         settings_save(), discord_poke();
-    if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false;
+    if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false, other_hov |= ImGui::IsItemHovered();
     other_rows = true;
 #endif
     if (crashreport_available()) {  // (builds with crash reports only: runtime/crashreport.h)
         bool on = g_settings.crash_reports > 0;
         if (opt_toggle("Crash reporting", &on, false, crash_report_text())) crashreport_set(on);
-        if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false;
+        if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false, other_hov |= ImGui::IsItemHovered();
         other_rows = true;
     }
     if (!other_rows) show_kinds = true;  // (Notifications the only row: as before)
-    if (!show_kinds && !in_right) {
+    // (the mouse leaving, the list comes back with the cursor on the row it was on: hidden, its rows lost the cursor)
+    static int right_row, back_row = -1;
+    if ((!show_kinds && !in_right) || other_hov) {
         opt_split();
         opt_desc_text();
         opt_split_end();
-        in_right = false;
+        if (other_hov && in_right) back_row = right_row;
+        else if (!other_hov) in_right = false;
         return;
     }
     opt_split();
@@ -416,23 +420,31 @@ void interface_draw(float scale) {
     // user 2026-12-22)
     opt_list_begin(true);
     if (focus_right > 0) focus_right = 0, opt_focus_next_row();
+    auto row_start = [&](int k) { if (back_row == k) back_row = -1, opt_focus_next_row(); };
+    auto row_end = [&](int k) { if (opt_item_nav_focused()) right_row = k; };
+    row_start(0);
     opt_button_next();
     if (opt_action("Select All", "", "Turns every notification on.")) {
         for (bool *k : kinds) *k = true;
         settings_save();
     }
+    row_end(0), row_start(1);
     opt_button_next();
     if (opt_action("Select None", "", "Turns every notification off.")) {
         for (bool *k : kinds) *k = false;
         settings_save();
     }
+    row_end(1);
     opt_section("Types");
+    row_start(2);
     if (opt_toggle("Device Notifications", &g_settings.notify_devices, true,
                    "A pop-up in the top right corner when a controller connects or disconnects."))
         settings_save();
+    row_end(2), row_start(3);
     if (opt_toggle("Achievement Notifications", &g_settings.achievement_popups, false,
                    "Shows a short popup when you earn an achievement."))
         settings_save();
+    row_end(3);
     opt_list_end();
     in_right = opt_in_right();
     opt_desc_text();
