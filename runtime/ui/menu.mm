@@ -1126,8 +1126,9 @@ static void notice_popup(float scale) {
 
 // Reset to vanilla (the round arrow beside the close X): the game as Nintendo made it - 16:9, the General and Gameplay
 // tabs (but the language, Hero Mode icon and LiveSplit address), Cheats and Cosmetics at their defaults; Video / Audio
-// otherwise and the controls stay. A seed being played ends: the game boots again without it (as the Randomizer tab's
-// Switch to vanilla). On the start screen (in_game false) nothing runs yet: its caller drops the seed PLAY would start
+// otherwise and the controls stay. (General's Remove tilt-shift blur and Pause on focus lost are part of it: #1102;
+// Allow background inputs is a controller setting and stays.) A seed being played ends: the game boots again without
+// it (as the Randomizer tab's Switch to vanilla). On the start screen (in_game false) nothing runs yet: its caller drops the seed PLAY would start
 // (menu_reset_corner).
 static void reset_to_vanilla(bool in_game) {
     Settings &s = g_settings;
@@ -1135,6 +1136,7 @@ static void reset_to_vanilla(bool in_game) {
     s.cheat_hookshot = s.no_buff_drops = s.mirror_mode = false;
     s.walk_speed = 1.0f, s.walk_speed_dungeons = false;
     s.text_speed = TEXT_SPEED_NORMAL;
+    s.blur_removal = false, s.pause_unfocused = false;
     s.diff_damage = 1.0f, s.diff_ohko = false;
     s.timer = false, s.timer_pos = TIMER_POS_LEFT;
     if (s.livesplit) s.livesplit = false, livesplit_poke();
