@@ -5,6 +5,7 @@
 
 #include <SDL3/SDL.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <string>
 
 #include "../i18n_mark.h"
@@ -63,7 +64,12 @@ static void *unpack_thread(void *arg) {
 
 // a pick starts its unpacking; a finished one goes into the list. True while one runs.
 static bool zip_step(void) {
+    // LARECOMP_MODS_ADD=<zip> (test): taken as picked in Add mod... the first time the page draws, so a launcher shot
+    // or a hand test can see "Working..." and the page held open without the file window (a big zip keeps it going)
+    static const char *test_zip = getenv("LARECOMP_MODS_ADD");
     pthread_mutex_lock(&g_pick_lock);
+    if (test_zip && *test_zip) g_picked = test_zip;
+    test_zip = NULL;
     std::string zip;
     if (!g_picked.empty() && !g_unpacking) zip.swap(g_picked), g_unpacking = true;
     bool done = g_unpacked, ok = g_unpack_ok, busy = g_unpacking;

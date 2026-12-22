@@ -4,6 +4,7 @@
 // romfs), evil.zip (a "../" name), drive0-2.zip (a "C:" name, a \\?\ path, an NTFS stream). No game data.
 #include <dirent.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

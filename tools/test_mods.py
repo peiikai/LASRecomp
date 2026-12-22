@@ -51,6 +51,12 @@ for export in (1, 0):
         srcs = ['runtime/mods.c', 'runtime/rando/json.c', 'tools/test_mods.c']
         if export:
             srcs += [f'-I{MINIZ}', 'runtime/zipfile.c', str(MINIZ / 'miniz.c')]
+        if os.name == 'nt':  # the game's manifest (UTF-8 paths), as the app links it: the test makes non-ASCII folders
+            (directory / 'manifest.rc').write_text('1 24 "windows.manifest"\n')
+            subprocess.run(shlex.split(os.environ.get('WINDRES', 'windres')) +
+                           ['-I', str(ROOT / 'runtime' / 'platform'), '-O', 'coff', str(directory / 'manifest.rc'),
+                            '-o', str(directory / 'manifest.o')], cwd=ROOT, check=True)
+            srcs += [str(directory / 'manifest.o')]
         subprocess.run(cc + ['-std=gnu11', f'-DLARECOMP_IOSEXPORT={export}', '-Iruntime'] + srcs +
                        ['-o', str(exe)] + extra, cwd=ROOT, check=True)
         scratch = directory / 'scratch'
