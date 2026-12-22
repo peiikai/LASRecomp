@@ -41,9 +41,11 @@ typedef struct {
     uint32_t x, y, w, h;
     uint8_t *pixels;               // malloc
 } SharpPlace;
-// OUTLINE: drawn from the font's whole outline. ENLARGED: the font has no outline for the character, or a different one
-// from the glyph the game drew, so that is the game's own bitmap at twice the size. NONE: outside the sheet.
-int sharp_text_draw(SharpPlace *out, int sheet_w, int sheet_h, const void *font_info, const SharpGlyph *g, const uint8_t *bitmap);
+// OUTLINE: drawn from the font's whole outline. ENLARGED: the font has no outline for the character, a damaged one, or
+// one that differs from the glyph the game drew, so that is the game's own bitmap at twice the size. NONE: outside the
+// sheet.
+typedef struct SharpFont SharpFont;
+int sharp_text_draw(SharpPlace *out, int sheet_w, int sheet_h, const SharpFont *font, const SharpGlyph *g, const uint8_t *bitmap);
 
 #ifdef __cplusplus
 }

@@ -9,6 +9,7 @@
 #include <string.h>
 
 #define STBTT_STATIC
+#define STBTT_assert(x) ((void)0)  // (they would end the game from the render thread: damaged fonts are found below)
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../third_party/imgui/imstb_truetype.h"
 
@@ -21,6 +22,105 @@ enum { S = SHARP_TEXT_SCALE };
 enum { MAX_GLYPH = 255 };  // a bitmap's largest width and height
 
 static bool size_ok(const SharpGlyph *g) { return g->w >= 1 && g->h >= 1 && g->w <= MAX_GLYPH && g->h <= MAX_GLYPH; }
+
+// ---- damaged fonts
+// stb_truetype reads wherever a font's own numbers point. The fonts come from the game, the system or a language mod, so
+// what it is about to read is checked first: a damaged font or glyph has no outline, and the game's bitmap is shown.
+struct SharpFont {
+    stbtt_fontinfo info;
+    uint64_t size;  // what can be read from info.data on
+};
+enum { MAX_POINTS = 20000 };  // in a glyph, with those of its parts
+
+static bool has(const SharpFont *f, int64_t at, int64_t n) { return at >= 0 && (uint64_t)at + (uint64_t)n <= f->size; }
+static int u16(const SharpFont *f, int64_t at) { return ttUSHORT(f->info.data + at); }
+
+// Everything stbtt_InitFont reads. TrueType outlines only: the game's font engine takes no others (hle/pl.c).
+static bool open_font(SharpFont *f, const uint8_t *data, uint64_t size) {
+    f->info.data = (uint8_t *)data;
+    f->size = size < INT32_MAX ? size : INT32_MAX;  // (stb_truetype's offsets are ints)
+    if (!has(f, 0, 16)) return false;
+    int64_t start = stbtt_GetFontOffsetForIndex(data, 0);  // (the first font of a collection)
+    if (!has(f, start, 12) || !has(f, start + 12, 16 * u16(f, start + 4))) return false;
+    static const char *const tags[] = {"glyf", "cmap", "head", "maxp"};
+    int64_t at[4];
+    for (int i = 0; i < 4; i++) at[i] = stbtt__find_table(f->info.data, (uint32_t)start, tags[i]);
+    int64_t cmap = at[1], head = at[2], maxp = at[3];
+    if (!at[0] || !has(f, cmap, 4) || !has(f, cmap + 4, 8 * u16(f, cmap + 2)) || !has(f, head, 54) || !has(f, maxp, 6)) return false;
+    return stbtt_InitFont(&f->info, data, (int)start) && u16(f, head + 18) >= 16;  // (units per em: 16 at least, by the format)
+}
+
+// The character's glyph, 0: none
+static int find_glyph(const SharpFont *f, uint32_t code) {
+    int64_t map = f->info.index_map, size = 0;
+    if (code > 0x10FFFF || !has(f, map, 16)) return 0;
+    int format = u16(f, map);
+    if (format == 0) size = u16(f, map + 2);
+    else if (format == 6) size = 10 + 2 * u16(f, map + 8);
+    else if (format == 12 || format == 13) size = 16 + 12 * (int64_t)ttULONG(f->info.data + map + 12);
+    else if (format == 4) {
+        // stb_truetype searches as many segments as the table's search fields say, and takes one that has the character
+        int n = u16(f, map + 6) / 2, range = u16(f, map + 8) / 2, shift = u16(f, map + 12) / 2, searched = shift + (range ? range : 1);
+        size = 16 + 6 * n + 2 * searched;
+        if (!has(f, map, size)) return 0;
+        for (int i = 0; i < searched; i++) {
+            int64_t last = map + 14 + 2 * i, first = last + 2 * n + 2, offset = first + 4 * n;
+            if (code < (uint32_t)u16(f, first) || code > (uint32_t)u16(f, last) || !u16(f, offset)) continue;
+            if (!has(f, offset + u16(f, offset) + 2 * (int64_t)(code - (uint32_t)u16(f, first)), 2)) return 0;
+        }
+    } else return 0;
+    return has(f, map, size) ? stbtt_FindGlyphIndex(&f->info, (int)code) : 0;
+}
+
+// Can stb_truetype load the glyph's outline? points: how many it has so far
+static bool outline_ok(const SharpFont *f, int index, int depth, int *points) {
+    int entry = f->info.indexToLocFormat ? 4 : 2;
+    if (index >= f->info.numGlyphs || !has(f, f->info.loca + (int64_t)index * entry, 2 * entry)) return false;
+    int64_t p = stbtt__GetGlyfOffset(&f->info, index);
+    if (p < 0) return true;  // (empty)
+    if (!has(f, p, 10)) return false;
+    int contours = ttSHORT(f->info.data + p);
+    p += 10;
+    if (contours < 0) {  // made of other glyphs
+        for (int flags = 0x20; flags & 0x20;) {
+            if (!has(f, p, 4)) return false;
+            flags = u16(f, p);
+            int part = u16(f, p + 2), rest = (flags & 1 ? 4 : 2) + (flags & 8 ? 2 : flags & 0x40 ? 4 : flags & 0x80 ? 8 : 0);
+            // (without 2: placed by matching points, which stb_truetype can't)
+            if (!(flags & 2) || !has(f, p + 4, rest) || depth == 8 || ++*points > MAX_POINTS || !outline_ok(f, part, depth + 1, points))
+                return false;
+            p += 4 + rest;
+        }
+        return true;
+    }
+    if (!contours) return true;
+    if (!has(f, p, 2 * contours + 2)) return false;
+    int n = 0, start = 0;
+    for (int i = 0; i < contours; i++, p += 2) {
+        int end = u16(f, p) + 1;
+        if (end <= n) return false;
+        start = n;
+        n = end;
+    }
+    if ((*points += n) > MAX_POINTS) return false;
+    p += 2 + u16(f, p);  // (the instructions)
+    int64_t coords = 0;
+    int flags = 0;
+    for (int i = 0; i < n;) {
+        if (!has(f, p, 1)) return false;
+        flags = f->info.data[p++];
+        int run = 1;
+        if (flags & 8) {
+            if (!has(f, p, 1)) return false;
+            run += f->info.data[p++];
+        }
+        if (run > n - i) run = n - i;
+        i += run;
+        coords += run * ((flags & 2 ? 1 : flags & 16 ? 0 : 2) + (flags & 4 ? 1 : flags & 32 ? 0 : 2));
+    }
+    // (stb_truetype looks at the point after a contour's first one if that is off the curve)
+    return has(f, p, coords) && (start < n - 1 || flags & 1);
+}
 
 static uint8_t low_at(const SharpGlyph *g, const uint8_t *px, int x, int y) {
     return x < 0 || y < 0 || x >= g->w || y >= g->h ? 0 : px[(size_t)y * g->w + x];
@@ -107,7 +207,7 @@ static bool same_glyph(const SharpGlyph *g, const uint8_t *px, const uint8_t *ou
     return off * 8 <= ink;
 }
 
-int sharp_text_draw(SharpPlace *r, int sheet_w, int sheet_h, const void *font_info, const SharpGlyph *g, const uint8_t *px) {
+int sharp_text_draw(SharpPlace *r, int sheet_w, int sheet_h, const SharpFont *font, const SharpGlyph *g, const uint8_t *px) {
     memset(r, 0, sizeof *r);
     int above = g->ascent - g->top;
     if (!size_ok(g) || above < -255 || above > 255 || above + g->h < 0 || g->x + g->w + 2 > sheet_w || g->y >= sheet_h)
@@ -116,9 +216,8 @@ int sharp_text_draw(SharpPlace *r, int sheet_w, int sheet_h, const void *font_in
     int how = SHARP_GLYPH_ENLARGED;
     uint8_t *out = calloc((size_t)p.w * p.h, 1);
     if (!out) return SHARP_GLYPH_NONE;
-    const stbtt_fontinfo *font = font_info;
-    int index = font ? stbtt_FindGlyphIndex(font, (int)g->code) : 0;
-    if (index && draw_outline(out, p, font, index, g) && same_glyph(g, px, out, p)) {
+    int index = font ? find_glyph(font, g->code) : 0, points = 0;
+    if (index && outline_ok(font, index, 0, &points) && draw_outline(out, p, &font->info, index, g) && same_glyph(g, px, out, p)) {
         how = SHARP_GLYPH_OUTLINE;
     } else {
         memset(out, 0, (size_t)p.w * p.h);
@@ -146,7 +245,7 @@ typedef struct {
 } Entry;
 enum { MAX_FACES = 16 };
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-typedef struct { uint64_t name; const void *data; bool ok; stbtt_fontinfo info; } Face;
+typedef struct { uint64_t name, data; bool ok; SharpFont font; } Face;
 static Face faces[MAX_FACES];
 static Entry *entries;
 static int nfaces, nentries, cap_entries;
@@ -216,7 +315,7 @@ bool sharp_text_update(uint64_t *seen, SharpTextCopy copy, void *ctx) {
         int how = SHARP_GLYPH_NONE;
         if (size_ok(&e->g)) {
             read_bitmap(bitmap, sheet, &e->g);
-            how = sharp_text_draw(&r, (int)sheet_w, (int)sheet_h, e->face >= 0 && fonts[e->face].ok ? &fonts[e->face].info : NULL,
+            how = sharp_text_draw(&r, (int)sheet_w, (int)sheet_h, e->face >= 0 && fonts[e->face].ok ? &fonts[e->face].font : NULL,
                                   &e->g, bitmap);
         }
         static int nlog;
@@ -283,11 +382,11 @@ HLE_FUNC("_ZN2nn6fontll18ScalableFontEngine8LoadFontEPcPKvjj", font_load) {
     pthread_mutex_lock(&lock);
     int i = 0;
     while (i < nfaces && faces[i].name != name) i++;
-    if (i < MAX_FACES && (i == nfaces || faces[i].data != (const void *)(uintptr_t)data)) {
+    if (i < MAX_FACES && (i == nfaces || faces[i].data != data)) {
         faces[i].name = name;
-        faces[i].data = (const void *)(uintptr_t)data;
-        int start = stbtt_GetFontOffsetForIndex(faces[i].data, 0);  // (the first font of a collection)
-        faces[i].ok = start >= 0 && stbtt_InitFont(&faces[i].info, faces[i].data, start);
+        faces[i].data = data;
+        // (the function isn't told the font's size: up to the end of guest memory)
+        faces[i].ok = open_font(&faces[i].font, (const uint8_t *)(uintptr_t)data, GUEST_HI - data);
         if (i == nfaces) nfaces++;
     }
     pthread_mutex_unlock(&lock);

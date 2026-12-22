@@ -1,5 +1,5 @@
 // The glyph sheet at twice the size (runtime/sharp_text.c): places, limits, the check against the game's bitmap, what
-// the renderer gets, and which textures are a pane's own.
+// the renderer gets, damaged fonts, and which textures are a pane's own.
 #include <stdint.h>
 #include <stdio.h>
 
@@ -14,7 +14,13 @@
 static uint64_t guest[64];
 #define GUEST_LO ((uint64_t)(uintptr_t)guest)
 #define GUEST_HI ((uint64_t)(uintptr_t)(guest + 64))
+#ifdef __clang__  // (stb_truetype on a damaged font: bytes shifted into the sign bit, coordinates too large for their type)
+#pragma clang attribute push(__attribute__((no_sanitize("shift", "float-cast-overflow"))), apply_to = function)
+#endif
 #include "../runtime/sharp_text.c"
+#ifdef __clang__
+#pragma clang attribute pop
+#endif
 
 #undef NDEBUG
 #include <assert.h>
@@ -22,7 +28,7 @@ static uint64_t guest[64];
 enum { W = 256, H = 256, SIZE = 42, ASCENT = 45 };
 static uint8_t copy[W * S * H * S], sheet[W * H];
 
-static uint8_t *read_file(const char *path) {
+static uint8_t *read_file(const char *path, size_t *size) {
     FILE *f = fopen(path, "rb");
     assert(f);
     fseek(f, 0, SEEK_END);
@@ -31,12 +37,14 @@ static uint8_t *read_file(const char *path) {
     uint8_t *d = malloc((size_t)n);
     assert(d && fread(d, 1, (size_t)n, f) == (size_t)n);
     fclose(f);
+    *size = (size_t)n;
     return d;
 }
 
 // The bitmap the game would have for a character, and where it is from the pen. lower: how many pixels its hinting takes
 // off the height (about 1.1 for round letters, whose tops are then as high as straight ones, or lower).
-static SharpGlyph hinted_glyph(const stbtt_fontinfo *f, uint32_t code, int x, int y, uint8_t *px, float lower) {
+static SharpGlyph hinted_glyph(const SharpFont *font, uint32_t code, int x, int y, uint8_t *px, float lower) {
+    const stbtt_fontinfo *f = &font->info;
     int g = stbtt_FindGlyphIndex(f, (int)code), x0, y0, x1, y1;
     float scale = stbtt_ScaleForMappingEmToPixels(f, SIZE), sy = scale;
     if (stbtt_GetGlyphBox(f, g, &x0, &y0, &x1, &y1) && lower > 0) sy *= 1 - lower / ((float)(y1 > -y0 ? y1 : -y0) * scale);
@@ -52,7 +60,7 @@ static void put(const SharpPlace *r) {
     assert(r->x + r->w <= W * S && r->y + r->h <= H * S);
     for (uint32_t y = 0; y < r->h; y++) memcpy(copy + (size_t)(r->y + y) * W * S + r->x, r->pixels + (size_t)y * r->w, r->w);
 }
-static int draw(const stbtt_fontinfo *f, const SharpGlyph *g, const uint8_t *px, uint32_t rows[2]) {
+static int draw(const SharpFont *f, const SharpGlyph *g, const uint8_t *px, uint32_t rows[2]) {
     SharpPlace r;
     int how = sharp_text_draw(&r, W, H, f, g, px);
     assert((how == SHARP_GLYPH_NONE) == !r.pixels);
@@ -103,7 +111,8 @@ static int edge(const SharpGlyph *g, bool last) {
 
 // A glyph in the copy against its whole outline. exact: the same pixels. Otherwise it was made to fit, by a pixel at
 // most, and a round letter still has a round side: a straight cut would leave a long edge.
-static void whole(const stbtt_fontinfo *f, const SharpGlyph *g, bool exact) {
+static void whole(const SharpFont *font, const SharpGlyph *g, bool exact) {
+    const stbtt_fontinfo *f = &font->info;
     int gi = stbtt_FindGlyphIndex(f, (int)g->code), a0, b0, a1, b1;
     float scale = stbtt_ScaleForMappingEmToPixels(f, SIZE * S);
     stbtt_GetGlyphBitmapBox(f, gi, scale, scale, &a0, &b0, &a1, &b1);
@@ -131,13 +140,13 @@ static void whole(const stbtt_fontinfo *f, const SharpGlyph *g, bool exact) {
 }
 
 // Every character of some ranges, from the bitmap the game would have, and from ones its hinting made smaller
-static int characters(const stbtt_fontinfo *font, const uint32_t (*ranges)[2], int n) {
+static int characters(const SharpFont *font, const uint32_t (*ranges)[2], int n) {
     static uint8_t px[128 * 128], low[128 * 128], part[128 * 128];
     uint32_t rows[2];
     int tried = 0;
     for (int r = 0; r < n; r++)
         for (uint32_t code = ranges[r][0]; code < ranges[r][1]; code++) {
-            if (!stbtt_FindGlyphIndex(font, (int)code)) continue;
+            if (!stbtt_FindGlyphIndex(&font->info, (int)code)) continue;
             SharpGlyph g = hinted_glyph(font, code, 60, 70, px, 0);
             if (!g.w || !g.h) continue;
             tried++;
@@ -171,6 +180,134 @@ static void in_sheet(const SharpGlyph *g, const uint8_t *px) {
     for (int y = 0; y < g->h; y++) memcpy(sheet + (H - 1 - (g->y + g->ascent - g->top + y)) * W + g->x + 1, px + y * g->w, (size_t)g->w);
 }
 
+// ---- damaged fonts: the game's bitmap or an outline, and no read outside the file (run with a sanitizer)
+static void set16(uint8_t *p, int v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
+static uint8_t *glyph_data(const SharpFont *f, uint32_t code) {
+    return f->info.data + stbtt__GetGlyfOffset(&f->info, stbtt_FindGlyphIndex(&f->info, (int)code));
+}
+// Draws a character from a font where n bytes at `at` are others
+static int with(SharpFont *f, uint32_t code, uint8_t *at, const void *bytes, size_t n) {
+    static uint8_t px[128 * 128], was[64];
+    uint32_t rows[2];
+    SharpGlyph g = hinted_glyph(f, code, 60, 70, px, 0);
+    assert(n <= sizeof was && draw(f, &g, px, rows) == SHARP_GLYPH_OUTLINE);
+    memcpy(was, at, n);
+    memcpy(at, bytes, n);
+    int how = draw(f, &g, px, rows);
+    memcpy(at, was, n);
+    return how;
+}
+static void damaged(const uint8_t *file, size_t size) {
+    static const uint32_t some[] = {'A', 'j', '@', 0xC5, 0xE9, 0x15E, 0x3A9, 0x416};
+    enum { N = sizeof some / sizeof *some };
+    static uint8_t px[N][128 * 128];
+    SharpGlyph g[N];
+    uint32_t rows[2];
+    uint8_t *data = malloc(size), b[64];
+    memcpy(data, file, size);
+    SharpFont f;
+    assert(open_font(&f, data, size));
+    for (int i = 0; i < N; i++) g[i] = hinted_glyph(&f, some[i], 60, 70, px[i], 0);
+
+    // one thing at a time
+    uint8_t *a = glyph_data(&f, 'A'), *e = glyph_data(&f, 0xE9), *map = data + f.info.index_map;
+    uint8_t *loca = data + f.info.loca + stbtt_FindGlyphIndex(&f.info, 'A') * 4;
+    assert(ttSHORT(a) > 0 && ttSHORT(e) < 0 && f.info.indexToLocFormat == 1);
+    memset(b, 0xFF, sizeof b);
+    assert(with(&f, 'A', loca, b, 4) == SHARP_GLYPH_ENLARGED);  // nowhere in the file
+    assert(with(&f, 'A', loca, "\x7F\xFF\xFF\xFF", 4) == SHARP_GLYPH_ENLARGED);
+    assert(with(&f, 'A', a, "\x7F\xFF", 2) == SHARP_GLYPH_ENLARGED);  // too many contours
+    assert(with(&f, 'A', a + 10, b, 2) == SHARP_GLYPH_ENLARGED);  // contours that end out of order
+    set16(b, ttSHORT(a + 8) / 4);
+    assert(with(&f, 'A', a + 8, b, 2) == SHARP_GLYPH_ENLARGED);  // more outline than its box
+    set16(b, stbtt_FindGlyphIndex(&f.info, 0xE9));
+    assert(with(&f, 0xE9, e + 12, b, 2) == SHARP_GLYPH_ENLARGED);  // a part of itself
+    set16(b, ttUSHORT(e + 10) & ~2);
+    assert(with(&f, 0xE9, e + 10, b, 2) == SHARP_GLYPH_ENLARGED);  // placed by matching points
+    assert(with(&f, 'A', map, "\0\2", 2) == SHARP_GLYPH_ENLARGED);  // a kind of map that isn't supported
+    // a glyph at the end of the file that goes on past it, with the box of the real one
+    static const struct { int n; uint8_t bytes[26]; } last[] = {
+        {5, {0, 1}},                                                     // no box
+        {10, {0, 1}}, {10, {0xFF, 0xFF}},                                // no contours, no parts
+        {14, {0, 1, [11] = 9}},                                          // no points
+        {15, {0, 1, [11] = 9, [14] = 9}},                                // not how often the flags are repeated
+        {18, {0, 1, [11] = 3, [14] = 1, 1, 1, 1}},                       // no coordinates
+        {15, {0, 1, [14] = 0x30}},                                       // one point off the curve: the next one is read
+        {14, {0xFF, 0xFF, [11] = 3, 0, 40}},                             // a part without its place
+        {18, {0xFF, 0xFF, [11] = 3, 0xFF, 0xFF}},                        // a part that isn't a glyph
+        // placed by matching points: stb_truetype takes those for the next part
+        {26, {0xFF, 0xFF, [11] = 0x21, 0, 40, 0, 0x23, 0, 40, 0, 3, 0, 40, 0, 0x23, 0, 40}},
+    };
+    for (size_t k = 0; k < sizeof last / sizeof *last; k++) {
+        uint8_t *end = data + size - last[k].n;
+        uint32_t to = (uint32_t)(end - data) - (uint32_t)f.info.glyf;
+        uint8_t box[8];
+        memcpy(box, a + 2, 8);
+        memcpy(end, last[k].bytes, (size_t)last[k].n);
+        if (last[k].n >= 10) memcpy(end + 2, box, 8);
+        for (int i = 0; i < 4; i++) b[i] = (uint8_t)(to >> (24 - 8 * i));
+        assert(with(&f, 'A', loca, b, 4) == SHARP_GLYPH_ENLARGED);
+        memcpy(data, file, size);
+    }
+    // the same for the character map
+    static const struct { int n; uint8_t bytes[40]; } maps[] = {
+        {16, {0, 4, 0, 0, 0, 0, 0, 8, 0, 8, 0, 2}},                                                           // no segments
+        {32, {0, 4, 0, 32, 0, 0, 0, 4, 0, 4, 0, 1, 0, 0, 0, 0x7F, 0xFF, 0xFF, [23] = 0xFF, [29] = 200}},      // a glyph list past it
+        {16, {0, 6, 0, 0, 0, 0, 0, 0, 1, 0}}, {16, {0, 0, 1, 6}}, {16, {0, 12, [15] = 9}},                    // no list
+        {28, {0, 12, [15] = 1, [23] = 0xFF, 0xFF, 0xFF, 0, 0}},                                               // no such glyph
+    };
+    for (size_t k = 0; k < sizeof maps / sizeof *maps; k++) {
+        SharpFont m = f;
+        m.info.index_map = (int)size - maps[k].n;
+        memcpy(data + m.info.index_map, maps[k].bytes, (size_t)maps[k].n);
+        assert(draw(&m, &g[0], px[0], rows) == SHARP_GLYPH_ENLARGED);
+        memcpy(data, file, size);
+    }
+    uint8_t *collection = malloc(12);
+    memcpy(collection, "ttcf\0\1\0\0\0\0\0\1", 12);
+    assert(!open_font(&f, collection, 12));
+    free(collection);
+    assert(open_font(&f, data, size));
+
+    // cut off anywhere
+    for (size_t n = 0; n < size; n += n < 2000 ? 13 : size / 200) {
+        uint8_t *part = malloc(n ? n : 1);
+        memcpy(part, file, n);
+        SharpFont cut;
+        if (open_font(&cut, part, n))
+            for (int i = 0; i < N; i++) assert(draw(&cut, &g[i], px[i], rows) != SHARP_GLYPH_NONE);
+        free(part);
+    }
+    // any bytes changed: in the table directory, the tables the reader uses, or one of the glyphs
+    struct { uint8_t *at; uint32_t size; } part[5 + N] = {{data, 12 + 16 * (uint32_t)ttUSHORT(data + 4)}, {data + f.info.head, 54}, {map - 40, 300},
+                                                         {data + f.info.loca, 4000}, {data + stbtt__find_table(data, 0, "maxp"), 6}};
+    for (int i = 0; i < N; i++) { part[5 + i].at = glyph_data(&f, some[i]); part[5 + i].size = 60; }
+    uint32_t seed = 1;
+    int outlines = 0;
+    for (int k = 0; k < 5000; k++) {
+        uint8_t *at[4], was[4];
+        for (int i = 0; i < 4; i++) {
+            seed = seed * 1664525 + 1013904223;
+            int r = (int)(seed >> 8) % (5 + N);
+            seed = seed * 1664525 + 1013904223;
+            at[i] = part[r].at + (seed >> 8) % part[r].size;
+            seed = seed * 1664525 + 1013904223;
+            was[i] = *at[i];
+            *at[i] = seed >> 30 ? (uint8_t)(seed >> 16) : 0xFF;
+        }
+        SharpFont bad;
+        // (a font damaged after it was opened, too)
+        bool ok = open_font(&bad, data, size);
+        for (int i = 0; i < N; i++) {
+            if (ok) outlines += draw(&bad, &g[i], px[i], rows) == SHARP_GLYPH_OUTLINE;
+            assert(draw(&f, &g[i], px[i], rows) != SHARP_GLYPH_NONE);
+        }
+        for (int i = 3; i >= 0; i--) *at[i] = was[i];
+    }
+    assert(outlines > 5000 && !memcmp(data, file, size));
+    free(data);
+}
+
 struct Taken { int calls; uint32_t x, y, w, h; };
 static void taken(void *ctx, const uint8_t *p, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     struct Taken *t = ctx;
@@ -180,12 +317,15 @@ static void taken(void *ctx, const uint8_t *p, uint32_t x, uint32_t y, uint32_t 
 
 int main(int argc, char **argv) {
     assert(argc == 3);
-    stbtt_fontinfo font, japanese;
-    uint8_t *file = read_file(argv[1]), *file2 = read_file(argv[2]);
-    assert(stbtt_InitFont(&font, file, 0) && stbtt_InitFont(&japanese, file2, 0));
+    SharpFont font, japanese;
+    size_t size, size2;
+    uint8_t *file = read_file(argv[1], &size), *file2 = read_file(argv[2], &size2);
+    assert(open_font(&font, file, size) && open_font(&japanese, file2, size2));
     static const uint32_t latin[][2] = {{0x21, 0x7F}, {0xA1, 0x180}, {0x391, 0x3CA}, {0x400, 0x460}};
     static const uint32_t kana[][2] = {{0x21, 0x7F}, {0x3041, 0x3097}, {0x30A1, 0x30FB}, {0x4E00, 0x4F00}, {0x9F00, 0x9FA0}};
     assert(characters(&font, latin, 4) > 450 && characters(&japanese, kana, 5) > 300);
+
+    damaged(file, size);
 
     static uint8_t px[128 * 128], px2[128 * 128];
     uint32_t rows[2];
@@ -205,7 +345,7 @@ int main(int argc, char **argv) {
 
     // another shape than the game's, no outline for the character, or no font: the game's bitmap, with as much ink
     SharpGlyph g = hinted_glyph(&font, 'A', 60, 70, px, 0);
-    assert(!stbtt_FindGlyphIndex(&font, 0xE0FF));
+    assert(!stbtt_FindGlyphIndex(&font.info, 0xE0FF));
     for (int k = 0; k < 3; k++) {
         SharpGlyph o = g;
         if (k < 2) o.code = k ? 0xE0FF : 'i';
@@ -243,7 +383,7 @@ int main(int argc, char **argv) {
     atomic_store(&sheet_addr, (uint64_t)(uintptr_t)sheet);
     assert(sharp_text_is_sheet((uintptr_t)sheet, W, H) && !sharp_text_is_sheet((uintptr_t)sheet, W, H / 2) &&
            !sharp_text_is_sheet((uintptr_t)sheet + 1, W, H));
-    faces[0].info = font; faces[0].ok = true; nfaces = 1;
+    faces[0].font = font; faces[0].ok = true; nfaces = 1;
     in_sheet(&g, px);
     static uint8_t back[128 * 128];
     read_bitmap(back, sheet, &g);
