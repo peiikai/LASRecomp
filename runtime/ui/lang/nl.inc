@@ -193,9 +193,9 @@
 {"Restore default controls", "Standaardbesturing herstellen"},
 {"Puts every controller button back to its default.", "Zet elke controllerknop terug naar de standaardinstelling."},
 {"Puts every key back to its default.", "Zet elke toets terug naar de standaardinstelling."},
+{"Reset to controller conventions", "Controllerstandaard herstellen"},
 {"Press a button...  %d", "Druk op een knop...  %d"},
 {"Press a key...  %d", "Druk op een toets...  %d"},
-{"Reset to controller conventions", "Controllerstandaard herstellen"},
 {"Press one button, or two together. Esc cancels.", "Druk op één knop, of twee tegelijk. Esc annuleert."},
 {"Esc cancels.", "Esc annuleert."},
 {"%s or Delete clears a shortcut.", "%s of Delete wist een sneltoets."},
@@ -732,6 +732,10 @@
 {"Holding 30 fps", "Vast op 30 fps"},
 {"Game", "Spel"},
 {"Render", "Render"},
+// runtime/ui/mobile/touch_controls.mm
+{"Equip", "Uitrusten"},
+{"Tap a file to play", "Tik op een opslagbestand om te spelen"},
+{"Tap to start", "Tik om te starten"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "Vereist ‘%s’ op ‘%s’."},
 {"Needs %s.", "Vereist ‘%s’."},

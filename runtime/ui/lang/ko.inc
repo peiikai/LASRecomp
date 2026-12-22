@@ -193,9 +193,9 @@
 {"Restore default controls", "기본 조작으로 되돌리기"},
 {"Puts every controller button back to its default.", "컨트롤러 버튼을 모두 기본값으로 되돌립니다."},
 {"Puts every key back to its default.", "키를 모두 기본값으로 되돌립니다."},
+{"Reset to controller conventions", "컨트롤러 기본 배치로 초기화"},
 {"Press a button...  %d", "버튼을 누르세요...  %d"},
 {"Press a key...  %d", "키를 누르세요...  %d"},
-{"Reset to controller conventions", "컨트롤러 기본 배치로 초기화"},
 {"Press one button, or two together. Esc cancels.", "버튼 하나, 또는 두 개를 함께 누르세요. Esc로 취소합니다."},
 {"Esc cancels.", "Esc로 취소합니다."},
 {"%s or Delete clears a shortcut.", "%s 또는 Delete로 단축키를 지웁니다."},
@@ -732,6 +732,10 @@
 {"Holding 30 fps", "30 fps 유지 중"},
 {"Game", "게임"},
 {"Render", "렌더"},
+// runtime/ui/mobile/touch_controls.mm
+{"Equip", "장착"},
+{"Tap a file to play", "세이브 데이터를 탭하여 플레이"},
+{"Tap to start", "탭하여 시작"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "'%s'을(를) '%s'(으)로 설정해야 합니다."},
 {"Needs %s.", "'%s' 설정이 필요합니다."},

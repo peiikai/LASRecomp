@@ -193,9 +193,9 @@
 {"Restore default controls", "操作を初期設定に戻す"},
 {"Puts every controller button back to its default.", "コントローラーのボタンをすべて初期設定に戻します。"},
 {"Puts every key back to its default.", "キーをすべて初期設定に戻します。"},
+{"Reset to controller conventions", "コントローラーの標準に戻す"},
 {"Press a button...  %d", "ボタンを押してください...  %d"},
 {"Press a key...  %d", "キーを押してください...  %d"},
-{"Reset to controller conventions", "コントローラーの標準に戻す"},
 {"Press one button, or two together. Esc cancels.", "ボタンを1つ、または2つ同時に押してください。Escでキャンセルします。"},
 {"Esc cancels.", "Escでキャンセル。"},
 {"%s or Delete clears a shortcut.", "%sかDeleteでショートカットを消去します。"},
@@ -732,6 +732,10 @@
 {"Holding 30 fps", "30 fpsで固定中"},
 {"Game", "ゲーム"},
 {"Render", "描画"},
+// runtime/ui/mobile/touch_controls.mm
+{"Equip", "装備"},
+{"Tap a file to play", "セーブデータをタップしてプレイ"},
+{"Tap to start", "タップしてスタート"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "「%s」を「%s」にする必要があります。"},
 {"Needs %s.", "「%s」が必要です。"},
