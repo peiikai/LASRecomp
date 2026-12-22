@@ -17,6 +17,9 @@
 #endif
 
 enum { S = SHARP_TEXT_SCALE };
+enum { MAX_GLYPH = 255 };  // a bitmap's largest width and height
+
+static bool size_ok(const SharpGlyph *g) { return g->w >= 1 && g->h >= 1 && g->w <= MAX_GLYPH && g->h <= MAX_GLYPH; }
 
 static uint8_t low_at(const SharpGlyph *g, const uint8_t *px, int x, int y) {
     return x < 0 || y < 0 || x >= g->w || y >= g->h ? 0 : px[(size_t)y * g->w + x];
@@ -106,8 +109,7 @@ static bool same_glyph(const SharpGlyph *g, const uint8_t *px, const uint8_t *ou
 int sharp_text_draw(SharpPlace *r, int sheet_w, int sheet_h, const void *font_info, const SharpGlyph *g, const uint8_t *px) {
     memset(r, 0, sizeof *r);
     int above = g->ascent - g->top;
-    if (g->w < 1 || g->h < 1 || g->w > 255 || g->h > 255 || above < -255 || above > 255 || above + g->h < 0 ||
-        g->x + g->w + 2 > sheet_w || g->y >= sheet_h)
+    if (!size_ok(g) || above < -255 || above > 255 || above + g->h < 0 || g->x + g->w + 2 > sheet_w || g->y >= sheet_h)
         return SHARP_GLYPH_NONE;
     Cell p = cell_of(g);
     int how = SHARP_GLYPH_ENLARGED;
@@ -205,14 +207,17 @@ bool sharp_text_update(uint64_t *seen, SharpTextCopy copy, void *ctx) {
     memcpy(fonts, faces, sizeof fonts);
     pthread_mutex_unlock(&lock);
     size_t pitch = (size_t)sheet_w * S, rows = (size_t)sheet_h * S;
-    uint8_t *whole = all && todo ? calloc(pitch * rows, 1) : NULL, bitmap[255 * 255];
+    uint8_t *whole = all && todo ? calloc(pitch * rows, 1) : NULL, bitmap[MAX_GLYPH * MAX_GLYPH];
     if (!todo || (all && !whole)) { free(todo); return false; }
     for (int i = 0; i < n; i++) {
         const Entry *e = &todo[i];
         SharpPlace r;
-        read_bitmap(bitmap, sheet, &e->g);
-        int how = sharp_text_draw(&r, (int)sheet_w, (int)sheet_h, e->face >= 0 && fonts[e->face].ok ? &fonts[e->face].info : NULL,
+        int how = SHARP_GLYPH_NONE;
+        if (size_ok(&e->g)) {
+            read_bitmap(bitmap, sheet, &e->g);
+            how = sharp_text_draw(&r, (int)sheet_w, (int)sheet_h, e->face >= 0 && fonts[e->face].ok ? &fonts[e->face].info : NULL,
                                   &e->g, bitmap);
+        }
         static int nlog;
         if (how != SHARP_GLYPH_OUTLINE && nlog++ < 20)
             LOG("[text] U+%04X (font %d, %dx%d): %s\n", e->g.code, e->face, e->g.w, e->g.h,

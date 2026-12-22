@@ -280,6 +280,17 @@ int main(int argc, char **argv) {
     }
     other = 0;
     assert(nentries <= 2002 && sharp_text_update(&other, taken, &t) && t.calls == 7);  // (no font: enlarged)
+    // a bitmap larger than the renderer's buffer is left out, before it is read (run with a sanitizer)
+    static uint8_t large_sheet[1024 * 1024];
+    sheet_w = sheet_h = 1024;
+    atomic_store(&sheet_addr, (uint64_t)(uintptr_t)large_sheet);
+    memset(large_sheet, 0xFF, sizeof large_sheet);
+    for (int k = 0; k < 3; k++) {
+        SharpGlyph l = {.code = 'x', .size = 400, .x = 8, .y = 8, .ascent = 300, .top = 300, .w = k == 1 ? 40 : 800, .h = k == 2 ? 40 : 800};
+        nentries = 0;
+        note_glyph(&l, -1);
+        assert(nentries == 1 && sharp_text_update(&other, taken, &t) && t.calls == 7);
+    }
 
     // A pane's own texture: by the return addresses in the guest's frames (each: the next frame, then the return address).
     uint64_t at = GUEST_LO, capture = (uint64_t)(uintptr_t)&guest[40];
