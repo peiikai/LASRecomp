@@ -120,11 +120,21 @@ static bool planned_break(const u16* p) {
     return false;
 }
 
-static u32 read_char(const void* reader, const u16* p, u32 c) {
+// The end of the text the reader is in. Only two functions of the game create readers, both on their stack at a fixed
+// distance from their print context, which holds it: PrintImpl (sp + 0xa0, context sp + 0xb8) and CalcRect (sp + 0xf8,
+// context sp + 0x118). For any other reader nothing after p is looked at.
+static const u16* text_end(const Cpu* c, const u16* p) {
+    u64 reader = c->x[0] - c->sp;
+    if (reader == 0xa0) return (const u16*)LD64(c->sp + 0xb8 + 0x10);
+    if (reader == 0xf8) return (const u16*)LD64(c->sp + 0x118 + 0x10);
+    return p + 1;
+}
+
+static u32 read_char(const void* reader, const u16* p, const u16* end, u32 c) {
     u64 key = (u64)reader;
     ReaderState& st = readers[((key >> 3) ^ (key >> 13)) & 255];
     if (st.key != reader || st.next != p) st = {reader, p, 0, 0, {}};
-    u32 shaped = read_shaped(st, p, c);
+    u32 shaped = read_shaped(st, p, end, c);
     return c == ' ' && planned_break(p) ? '\n' : shaped;
 }
 
@@ -493,7 +503,8 @@ extern "C" int rt_arabic(Cpu* c, uint64_t site) {
     if (!g_rtl_layout) return 0;
     if (site == GA(ARABIC_READ_SITE)) {
         // mov w0,w8 after the reader advanced x9 by one UTF-16 unit. Leave the store and return intact.
-        c->x[8] = read_char((void*)c->x[0], (const u16*)c->x[9] - 1, (u32)c->x[8]);
+        const u16* p = (const u16*)c->x[9] - 1;
+        c->x[8] = read_char((void*)c->x[0], p, text_end(c, p), (u32)c->x[8]);
         return 0;
     }
     Writer* w = (Writer*)c->x[0];
