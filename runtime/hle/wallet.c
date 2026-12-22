@@ -13,7 +13,8 @@
 #include "../settings.h"
 
 enum { WALLET_INDEX = 93, WALLET_FLAG = 450 };  // (solve::WALLET_INDEX; unused0450 = GlobalFlags index 450)
-enum { IT_RUPEE_FIRST = 101, IT_RUPEE_LAST = 108 };  // Items.gsheet Rupee1 .. Rupee300
+// Items.gsheet Rupee1, 5, 20, 50, 100, 300 (103 and 107 are not rupees: the 10th / 11th mini-boss souls use them)
+static bool is_rupee(int item) { return item == 101 || item == 102 || (item >= 104 && item <= 106) || item == 108; }
 #define RUPEES (GA(LIVE_SAVE) + 0x5540)
 
 bool flags_ext_get(int idx);  // flags_ext.c
@@ -41,13 +42,15 @@ int rt_wallet_add_item(int item, int index) {
         LOG("[wallet] found\n");
         return 1;
     }
-    if (item >= IT_RUPEE_FIRST && item <= IT_RUPEE_LAST && !flags_ext_get(WALLET_FLAG)) {
+    if (is_rupee(item) && !flags_ext_get(WALLET_FLAG)) {
         LOG("[wallet] rupee item %d: no wallet yet\n", item);
         return 1;
     }
     return 0;
 }
 
+// give_item_tick (warp.c), after flags_ext_tick: a save just loaded has its flags in our buffer by then, so its
+// wallet counts before its rupees are looked at
 void wallet_tick(void) {
     static uint32_t last;  // (the log shows each change of the count)
     if (!wallet_seed()) return;
