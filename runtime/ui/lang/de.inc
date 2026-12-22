@@ -734,7 +734,7 @@
 {"Render", "Render"},
 // runtime/ui/mobile/touch_controls.mm
 {"Equip", "Ausrüsten"},
-{"Tap a file to play", "Spielstand antippen zum Spielen"},
+{"Tap a file to play", "Datei antippen zum Spielen"},
 {"Tap to start", "Tippen zum Starten"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "Benötigt „%s“ auf „%s“."},

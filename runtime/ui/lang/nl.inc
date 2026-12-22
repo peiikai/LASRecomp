@@ -734,7 +734,7 @@
 {"Render", "Render"},
 // runtime/ui/mobile/touch_controls.mm
 {"Equip", "Uitrusten"},
-{"Tap a file to play", "Tik op een opslagbestand om te spelen"},
+{"Tap a file to play", "Tik op een bestand om te spelen"},
 {"Tap to start", "Tik om te starten"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "Vereist ‘%s’ op ‘%s’."},

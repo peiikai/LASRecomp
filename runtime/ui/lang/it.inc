@@ -734,7 +734,7 @@
 {"Render", "Render"},
 // runtime/ui/mobile/touch_controls.mm
 {"Equip", "Equipaggia"},
-{"Tap a file to play", "Tocca un salvataggio per giocare"},
+{"Tap a file to play", "Tocca un file per giocare"},
 {"Tap to start", "Tocca per iniziare"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "Richiede «%s» su «%s»."},

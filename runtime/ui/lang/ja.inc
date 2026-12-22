@@ -734,7 +734,7 @@
 {"Render", "描画"},
 // runtime/ui/mobile/touch_controls.mm
 {"Equip", "装備"},
-{"Tap a file to play", "セーブデータをタップしてプレイ"},
+{"Tap a file to play", "ファイルをタップしてプレイ"},
 {"Tap to start", "タップしてスタート"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "「%s」を「%s」にする必要があります。"},

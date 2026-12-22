@@ -734,7 +734,7 @@
 {"Render", "Рендер"},
 // runtime/ui/mobile/touch_controls.mm
 {"Equip", "Экипировать"},
-{"Tap a file to play", "Нажмите на сохранение, чтобы играть"},
+{"Tap a file to play", "Нажмите на файл, чтобы играть"},
 {"Tap to start", "Нажмите, чтобы начать"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "Нужно «%s»: «%s»."},

@@ -734,7 +734,7 @@
 {"Render", "렌더"},
 // runtime/ui/mobile/touch_controls.mm
 {"Equip", "장착"},
-{"Tap a file to play", "세이브 데이터를 탭하여 플레이"},
+{"Tap a file to play", "파일을 탭하여 플레이"},
 {"Tap to start", "탭하여 시작"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "'%s'을(를) '%s'(으)로 설정해야 합니다."},
