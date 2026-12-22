@@ -30,6 +30,9 @@ static bool wallet_seed(void) {
 // the wallet found (hint_sheet.c, tracker_overlay.mm); false in a seed without it
 bool wallet_found(void) { return wallet_seed() && flags_ext_get(WALLET_FLAG); }
 
+// the rupee count hidden (hud_corners.c): a wallet seed, the wallet not found yet, and no Infinite rupees cheat
+bool wallet_hides_rupees(void) { return wallet_seed() && !flags_ext_get(WALLET_FLAG) && !g_settings.cheat_rupees; }
+
 // rt_add_item (keysanity.c): x0 item, x2 index. Returns 1 when handled (nothing is added)
 int rt_wallet_add_item(int item, int index) {
     if (!wallet_seed()) return 0;

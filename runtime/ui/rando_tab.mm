@@ -1126,7 +1126,7 @@ static const std::vector<Builtin> &builtins(void) {
         {"steal_without_sword", {1, 0, 0, 0}},
         {"dungeon_items", {3, 0, 0, 0}}, {"compass_differs", {0, 0, 0, 0}}, {"keysanity", {0, 0, 2, 3}},
         {"bomb_bag", {0, 0, 1, 1}}, {"powder_bag", {0, 0, 1, 1}}, {"traps", {0, 1, 2, 4}}, {"seashells", {2, 2, 3, 5}},
-        {"wallet", {0, 0, 0, 0}}, {"start_rupees", {200, 0, 0, 0}}, {"hints", {1, 1, 1, 0}}, {"chest_looks", {1, 1, 0, 0}},
+        {"wallet", {0, 0, 1, 1}}, {"start_rupees", {200, 0, 0, 0}}, {"hints", {1, 1, 1, 0}}, {"chest_looks", {1, 1, 0, 0}},
         {"bushes", {0, 0, 0, 1}}, {"digs", {0, 0, 0, 1}}, {"rocks", {0, 0, 0, 1}}, {"shellsanity", {0, 0, 0, 1}},
         {"apples", {0, 0, 0, 1}}, {"pots", {0, 0, 0, 1}}, {"shopsanity", {0, 0, 2, 2}}, {"stealing", {1, 1, 1, 0}},
         {"trendsanity", {0, 0, 0, 1}}, {"fishing", {0, 0, 0, 1}}, {"rapids", {0, 0, 0, 1}}, {"dampe", {0, 0, 0, 1}},
