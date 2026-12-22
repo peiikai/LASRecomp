@@ -26,7 +26,7 @@
 #include "zipfile.h"
 
 #define MANIFEST "lasrecomp-saves.txt"
-#define FORMAT 1                       // lasrecomp-saves.txt's first line: "LAS Recomp saves <FORMAT>"
+#define FORMAT 1                       // lasrecomp-saves.txt's first line: "ReAwakening saves <FORMAT>"
 #define BACKUPS "backups"
 #define KEEP_BACKUPS 20
 enum { SAVE_SIZE = 0x5EE0, SAVE_VERSION = 0xE };
@@ -360,7 +360,7 @@ static SavesGame *info_game(SavesInfo *info, const char *seed) {
     snprintf(g->seed, sizeof g->seed, "%s", seed);
     return g;
 }
-// The manifest's lines: "LAS Recomp saves 1", "app <v>", "game <v>", "slot <seed or -> <N> <mtime>"
+// The manifest's lines: "ReAwakening saves 1", "app <v>", "game <v>", "slot <seed or -> <N> <mtime>"
 static bool read_manifest(ZipReader *z, SavesInfo *info, char *err, size_t n) {
     int i = zip_find(z, MANIFEST);
     size_t sz = 0;
@@ -369,7 +369,8 @@ static bool read_manifest(ZipReader *z, SavesInfo *info, char *err, size_t n) {
                                                                                                          : NULL;
     if (!t) { say(err, n, LN("That file isn't a ReAwakening saves file.")); return false; }
     int fmt = 0;
-    if (sscanf(t, "LAS Recomp saves %d", &fmt) != 1) {
+    // ("LAS Recomp saves": the files of the test builds before the rename)
+    if (sscanf(t, "ReAwakening saves %d", &fmt) != 1 && sscanf(t, "LAS Recomp saves %d", &fmt) != 1) {
         free(t);
         say(err, n, LN("That file isn't a ReAwakening saves file."));
         return false;
@@ -579,7 +580,7 @@ static bool build(const char *out, const char *app, const Pick *k, char *err, si
     size_t cap = 4096 + (size_t)l->n * SAVES_SLOTS * 200, used = 0;
     char *man = malloc(cap);
     bool ok = man != NULL;
-    if (ok) used = (size_t)snprintf(man, cap, "LAS Recomp saves %d\napp %s\ngame %s\n", FORMAT, app ? app : "",
+    if (ok) used = (size_t)snprintf(man, cap, "ReAwakening saves %d\napp %s\ngame %s\n", FORMAT, app ? app : "",
                                     game_version_shown());
     bool any_save = false;
     for (int i = 0; i < l->n && ok; i++) {
@@ -723,7 +724,7 @@ static bool backup(const SavesInfo *info, const unsigned *take, char *made, size
     size_t cap = 4096 + (size_t)info->n * SAVES_SLOTS * 200;
     char *man = malloc(cap);
     if (!man) { zip_finish(w); remove(p); return false; }
-    size_t used = (size_t)snprintf(man, cap, "LAS Recomp saves %d\napp %s\ngame %s\n", FORMAT, g_app_version,
+    size_t used = (size_t)snprintf(man, cap, "ReAwakening saves %d\napp %s\ngame %s\n", FORMAT, g_app_version,
                                    game_version_shown());
     bool ok = true;
     for (int i = 0; i < info->n && ok; i++) {
@@ -1199,7 +1200,7 @@ bool saves_loose_import(const SavesLooseList *list, char *err, size_t n) {
     size_t cap = 4096 + (size_t)taken * 200, used = 0;
     char *man = malloc(cap);
     bool ok = man != NULL, changed = false;
-    if (ok) used = (size_t)snprintf(man, cap, "LAS Recomp saves %d\napp %s\ngame %s\n", FORMAT, g_app_version,
+    if (ok) used = (size_t)snprintf(man, cap, "ReAwakening saves %d\napp %s\ngame %s\n", FORMAT, g_app_version,
                                     game_version_shown());
     for (int i = 0; ok && i < list->n; i++) {
         const SavesLoose *f = &list->f[i];
