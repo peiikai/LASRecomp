@@ -136,6 +136,10 @@ jobs:
         run: |
           clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
           build/test-dirent-compat build/dt
+      - name: SPIR-V cache tidying (runtime/nvn/vulkan/spirv_cache.c, #1100)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_spirv_cache.c runtime/nvn/vulkan/spirv_cache.c -o build/test-spirv-cache
+          build/test-spirv-cache build/sc
       - name: Soft page write tracking (#883, a page armed again while a write waits for it)
         run: |
           clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
@@ -298,6 +302,10 @@ jobs:
         run: |
           clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
           build/test-dirent-compat build/dt
+      - name: SPIR-V cache tidying (runtime/nvn/vulkan/spirv_cache.c, #1100)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_spirv_cache.c runtime/nvn/vulkan/spirv_cache.c -o build/test-spirv-cache
+          build/test-spirv-cache build/sc
       - name: Soft page write tracking (#883, a page armed again while a write waits for it)
         run: |
           clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
@@ -419,6 +427,10 @@ jobs:
         run: |
           clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
           build/test-dirent-compat build/dt
+      - name: SPIR-V cache tidying (runtime/nvn/vulkan/spirv_cache.c, #1100)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_spirv_cache.c runtime/nvn/vulkan/spirv_cache.c -o build/test-spirv-cache
+          build/test-spirv-cache build/sc
       - name: Settings regression tests
         run: python3 tools/test_settings.py
       - name: Game-files delete guard (links, outside the data folder)
@@ -678,6 +690,10 @@ jobs:
         run: |
           clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat.exe
           build/test-dirent-compat.exe build/dt
+      - name: SPIR-V cache tidying (runtime/nvn/vulkan/spirv_cache.c, #1100)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_spirv_cache.c runtime/nvn/vulkan/spirv_cache.c -o build/test-spirv-cache.exe
+          build/test-spirv-cache.exe build/sc
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
         env:
@@ -808,6 +824,10 @@ jobs:
         run: |
           clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat.exe
           build/test-dirent-compat.exe build/dt
+      - name: SPIR-V cache tidying (runtime/nvn/vulkan/spirv_cache.c, #1100)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_spirv_cache.c runtime/nvn/vulkan/spirv_cache.c -o build/test-spirv-cache.exe
+          build/test-spirv-cache.exe build/sc
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
         env:
