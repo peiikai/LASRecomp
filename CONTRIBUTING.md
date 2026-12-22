@@ -155,6 +155,8 @@ setting the runtime reads as the older `settings.json` readers did, without game
 
 `python tools/test_text_speed.py` checks the Text speed hooks (Normal, Fast, Instant) without game data.
 
+`python tools/test_arabic.py` checks the Arabic shaping and right-to-left layout hooks, off and on, without game data.
+
 The updater: `tools/test_update.cpp` (manifest, signature, the swap and its rollback; build line at its top) and
 `tools/test_update_e2e.sh` (download, check, swap and restart against a local web server), without game data or network.
 

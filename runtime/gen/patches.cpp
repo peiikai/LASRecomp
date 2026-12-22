@@ -682,6 +682,16 @@ PatchSet build_patches(const std::string &version_key) {
         for (const char *t : targets) h.targets.push_back(A(t));
         H[A(site)] = h;
     };
+    hook("ARABIC_READ_SITE", 0x2a0803e0, {});
+    hook("ARABIC_GLYPH_SITE", 0x97ffcfad, {});
+    hook("ARABIC_PRINT_SITE", 0x94000030, {});
+    hook("ARABIC_PRINT_LINES_SITE", 0x9400000f, {});
+    hook("ARABIC_BEGIN_SITE", 0x97fea232, {});
+    hook("ARABIC_END_LINES_SITE", 0x97fea22c, {});
+    hook("ARABIC_END_SITE", 0x97fea219, {});
+    hook("ARABIC_REGISTER_SITE", 0x97fffed5, {});
+    hook("ARABIC_REGISTER_UTF8_SITE", 0x97fffee6, {});
+    hook("ARABIC_BULK_SITE", 0x97ffff34, {});
     hook("BUFF_MUSIC_PICKUP_SITE", 0x97ccd77b, {});            // bl main+0xaf560: Guardian Acorn / Piece of Power music
     hook("BUFF_MUSIC_FLAGS_SITES_0", 0xb95b8d15, {});          // ldr w21, [x8, #0x1b8c]: music update, power-up sound flag
     hook("BUFF_MUSIC_FLAGS_SITES_1", 0xb95b8d14, {});          // ldr w20: zone music
