@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../kernel.h"
+#include "../sharp_text.h"
 #include "nvn.h"
 #include "interp.h"
 #include "rqueue.h"
@@ -450,6 +451,8 @@ NVN(nvnTextureInitialize) {
     if (t->flags & 2)
         LOG("[nvn] video texture %p: %ux%u fmt %#x flags %#x target %u addr %llx stride %llu\n", t, t->width, t->height,
             t->format, t->flags, t->target, t->addr, t->stride);
+    if ((t->flags & 8) && t->target == 1 && t->levels <= 1 && t->layout.fmt && t->layout.fmt->bpb == 4)  // (a render target)
+        t->pane = sharp_text_pane_texture(c->x[29], t->width, t->height);
     SET_HOST(A(0), t);
     RET(1);
 }

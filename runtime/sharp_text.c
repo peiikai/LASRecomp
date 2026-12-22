@@ -1,0 +1,316 @@
+// See sharp_text.h.
+#include "sharp_text.h"
+
+#include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define STBTT_STATIC
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "../third_party/imgui/imstb_truetype.h"
+
+#ifndef SHARP_TEXT_TEST  // (tools/test_sharp_text.c has its own)
+#include "game_addresses.h"
+#include "hle.h"
+#endif
+
+enum { S = SHARP_TEXT_SCALE };
+
+static uint8_t low_at(const SharpGlyph *g, const uint8_t *px, int x, int y) {
+    return x < 0 || y < 0 || x >= g->w || y >= g->h ? 0 : px[(size_t)y * g->w + x];
+}
+
+// The game's bitmap at twice the size, as linear filtering shows it (one more pixel on each side).
+static uint8_t enlarged(const SharpGlyph *g, const uint8_t *px, int x, int y) {
+    int fx = x >> 1, fy = y >> 1, nx = x & 1 ? fx + 1 : fx - 1, ny = y & 1 ? fy + 1 : fy - 1;
+    return (uint8_t)((9 * low_at(g, px, fx, fy) + 3 * low_at(g, px, nx, fy) + 3 * low_at(g, px, fx, ny) + low_at(g, px, nx, ny) + 8) >> 4);
+}
+_Static_assert(SHARP_TEXT_SCALE == 2, "enlarged() is for twice the size");
+
+// A glyph's place in the sheet is its own from the line's top to two rows below the bitmap, with an empty column on
+// each side of it. The game's quads show all of that but half a pixel at the sides and half a row at the end.
+typedef struct {
+    int w, h;    // the place
+    int x, y;    // the game's bitmap in it (y can be negative: a glyph that is higher than the line)
+} Cell;
+static Cell cell_of(const SharpGlyph *g) {
+    int above = g->ascent - g->top;
+    return (Cell){(g->w + 2) * S, (above + g->h + 2) * S, S, above * S};
+}
+
+// The outline's extent on one axis, in pixels: what doesn't fit between lo and hi is made to, by the least scaling.
+// false: it's further out than hinting explains.
+static bool fit(float *scale, float *shift, float from, float to, float lo, float hi) {
+    *shift = 0;
+    if (from >= lo && to <= hi) return true;
+    if (from < lo - S || to > hi + S || to - from < 1) return false;
+    float a = from < lo ? lo : from, b = to > hi ? hi : to, k = (b - a) / (to - from);
+    *scale *= k;
+    *shift = a - from * k;
+    return k > 0.5f;
+}
+
+// The outline, drawn into the place with the pen and the baseline where the game's bitmap has them. The game's
+// hinting makes that bitmap up to a pixel or two lower than the outline (round tops): its size is no limit here.
+static bool draw_outline(uint8_t *out, Cell p, const stbtt_fontinfo *font, int index, const SharpGlyph *g) {
+    int bx0, by0, bx1, by1;
+    if (!stbtt_GetGlyphBox(font, index, &bx0, &by0, &bx1, &by1)) return false;
+    float sx = stbtt_ScaleForMappingEmToPixels(font, (float)(g->size * S)), sy = sx, dx, dy;
+    int pen = p.x - g->left * S, base = p.y + g->top * S;
+    if (!fit(&sx, &dx, (float)bx0 * sx, (float)bx1 * sx, (float)(1 - pen), (float)(p.w - 1 - pen)) ||
+        !fit(&sy, &dy, (float)-by1 * sy, (float)-by0 * sy, (float)-base, (float)(p.h - 1 - base)))
+        return false;
+    int x0, y0, x1, y1;
+    stbtt_GetGlyphBitmapBoxSubpixel(font, index, sx, sy, dx, dy, &x0, &y0, &x1, &y1);
+    x0 += pen; x1 += pen; y0 += base; y1 += base;
+    // (a rounding error of fit() can touch one pixel more)
+    if (x0 < 0 || y0 < -1 || x1 > p.w || y1 > p.h || x1 <= x0 || y1 <= y0) return false;
+    uint8_t *ink = calloc((size_t)(x1 - x0) * (y1 - y0), 1);
+    if (!ink) return false;
+    stbtt_MakeGlyphBitmapSubpixel(font, ink, x1 - x0, y1 - y0, x1 - x0, sx, sy, dx, dy, index);
+    for (int y = y0 < 0 ? 0 : y0; y < y1; y++)
+        memcpy(out + (size_t)y * p.w + x0, ink + (size_t)(y - y0) * (x1 - x0), (size_t)(x1 - x0));
+    free(ink);
+    return true;
+}
+
+// Is the drawing the game's bitmap, only finer? Hinting moves edges by about a pixel, so ink counts as different only
+// when the other one has none like it within a pixel (off: up to an eighth of all).
+static int out_at(const uint8_t *out, Cell p, int x, int y) {
+    if (x < 0 || y < 0 || x >= p.w / S || y >= p.h / S) return 0;
+    int sum = 0;
+    for (int j = 0; j < S; j++)
+        for (int i = 0; i < S; i++) sum += out[(size_t)(y * S + j) * p.w + x * S + i];
+    return sum / (S * S);
+}
+static bool same_glyph(const SharpGlyph *g, const uint8_t *px, const uint8_t *out, Cell p) {
+    int64_t ink = 0, off = 0;
+    for (int y = 0; y < p.h / S; y++)
+        for (int x = 0; x < p.w / S; x++) {
+            int lx = x - p.x / S, ly = y - p.y / S, low = low_at(g, px, lx, ly), fine = out_at(out, p, x, y), a = 0, b = 0;
+            if (!low && !fine) continue;
+            for (int j = -1; j <= 1; j++)
+                for (int i = -1; i <= 1; i++) {
+                    int l = low_at(g, px, lx + i, ly + j), f = out_at(out, p, x + i, y + j);
+                    if (l > a) a = l;
+                    if (f > b) b = f;
+                }
+            ink += low;
+            off += (low > b ? low - b : 0) + (fine > a ? fine - a : 0);
+        }
+    return off * 8 <= ink;
+}
+
+int sharp_text_draw(SharpPlace *r, int sheet_w, int sheet_h, const void *font_info, const SharpGlyph *g, const uint8_t *px) {
+    memset(r, 0, sizeof *r);
+    int above = g->ascent - g->top;
+    if (g->w < 1 || g->h < 1 || g->w > 255 || g->h > 255 || above < -255 || above > 255 || above + g->h < 0 ||
+        g->x + g->w + 2 > sheet_w || g->y >= sheet_h)
+        return SHARP_GLYPH_NONE;
+    Cell p = cell_of(g);
+    int how = SHARP_GLYPH_ENLARGED;
+    uint8_t *out = calloc((size_t)p.w * p.h, 1);
+    if (!out) return SHARP_GLYPH_NONE;
+    const stbtt_fontinfo *font = font_info;
+    int index = font ? stbtt_FindGlyphIndex(font, (int)g->code) : 0;
+    if (index && draw_outline(out, p, font, index, g) && same_glyph(g, px, out, p)) {
+        how = SHARP_GLYPH_OUTLINE;
+    } else {
+        memset(out, 0, (size_t)p.w * p.h);
+        for (int y = p.y > 0 ? -1 : -p.y; y <= g->h * S; y++)
+            for (int x = -1; x <= g->w * S; x++) out[(size_t)(y + p.y) * p.w + x + p.x] = enlarged(g, px, x, y);
+    }
+    // the sheet's first row is its last one in memory
+    for (int a = 0, b = p.h - 1; a < b; a++, b--)
+        for (int x = 0; x < p.w; x++) {
+            uint8_t t = out[(size_t)a * p.w + x];
+            out[(size_t)a * p.w + x] = out[(size_t)b * p.w + x];
+            out[(size_t)b * p.w + x] = t;
+        }
+    int first = sheet_h * S - g->y * S - p.h, cut = first < 0 ? -first : 0;  // (a place that goes on past the sheet's end)
+    if (cut) memmove(out, out + (size_t)cut * p.w, (size_t)(p.h - cut) * p.w);
+    *r = (SharpPlace){(uint32_t)(g->x * S), (uint32_t)(first + cut), (uint32_t)p.w, (uint32_t)(p.h - cut), out};
+    return how;
+}
+
+// ---- the glyphs in the game's sheet
+typedef struct {
+    SharpGlyph g;
+    int16_t face;   // its font (faces), -1: unknown
+    uint64_t no;    // its number, counted as they are drawn
+} Entry;
+enum { MAX_FACES = 16 };
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+typedef struct { uint64_t name; const void *data; bool ok; stbtt_fontinfo info; } Face;
+static Face faces[MAX_FACES];
+static Entry *entries;
+static int nfaces, nentries, cap_entries;
+static uint32_t sheet_w, sheet_h;
+static _Atomic uint64_t sheet_addr;  // 0: no glyph drawn yet
+static _Atomic uint64_t last_no;     // the newest glyph's number
+
+bool sharp_text_is_sheet(uint64_t addr, uint32_t width, uint32_t height) {
+    uint64_t a = atomic_load_explicit(&sheet_addr, memory_order_acquire);
+    return a && a == addr && width == sheet_w && height == sheet_h;
+}
+
+// (under the lock) A glyph drawn over another's bitmap takes its place. Kept in the order they were drawn.
+static void note_glyph(const SharpGlyph *g, int face) {
+    int n = 0, top = g->y + g->ascent - g->top;
+    for (int i = 0; i < nentries; i++) {
+        const SharpGlyph *o = &entries[i].g;
+        int otop = o->y + o->ascent - o->top;
+        bool over = g->x < o->x + o->w && o->x < g->x + g->w && top < otop + o->h && otop < top + g->h;
+        if (!over) entries[n++] = entries[i];
+    }
+    nentries = n;
+    if (nentries == cap_entries) {
+        int cap = cap_entries ? cap_entries * 2 : 256;
+        Entry *e = realloc(entries, (size_t)cap * sizeof *e);
+        if (!e) return;
+        entries = e;
+        cap_entries = cap;
+    }
+    uint64_t no = atomic_load(&last_no) + 1;
+    entries[nentries++] = (Entry){*g, (int16_t)face, no};
+    atomic_store_explicit(&last_no, no, memory_order_release);
+}
+
+// The game's bitmap of a glyph, from its sheet
+static void read_bitmap(uint8_t *px, const uint8_t *sheet, const SharpGlyph *g) {
+    for (int y = 0; y < g->h; y++) {
+        int64_t row = (int64_t)sheet_h - 1 - (g->y + g->ascent - g->top + y);
+        if (row < 0 || row >= sheet_h || g->x + 1 + g->w > (int)sheet_w) memset(px + y * g->w, 0, (size_t)g->w);
+        else memcpy(px + y * g->w, sheet + (size_t)row * sheet_w + g->x + 1, (size_t)g->w);
+    }
+}
+
+bool sharp_text_update(uint64_t *seen, SharpTextCopy copy, void *ctx) {
+    if (*seen && *seen == atomic_load_explicit(&last_no, memory_order_acquire)) return true;
+    bool all = !*seen;
+    pthread_mutex_lock(&lock);
+    const uint8_t *sheet = (const uint8_t *)(uintptr_t)atomic_load(&sheet_addr);
+    // The game's threads wait only while the list is copied, not for the drawing. A glyph whose place the game writes
+    // meanwhile is noted again after that.
+    int n = 0;
+    Entry *todo = malloc((size_t)(nentries ? nentries : 1) * sizeof *todo);
+    if (todo) {
+        for (int i = 0; i < nentries; i++)
+            if (entries[i].no > *seen) todo[n++] = entries[i];
+    }
+    uint64_t newest = atomic_load(&last_no);
+    Face fonts[MAX_FACES];
+    memcpy(fonts, faces, sizeof fonts);
+    pthread_mutex_unlock(&lock);
+    size_t pitch = (size_t)sheet_w * S, rows = (size_t)sheet_h * S;
+    uint8_t *whole = all && todo ? calloc(pitch * rows, 1) : NULL, bitmap[255 * 255];
+    if (!todo || (all && !whole)) { free(todo); return false; }
+    for (int i = 0; i < n; i++) {
+        const Entry *e = &todo[i];
+        SharpPlace r;
+        read_bitmap(bitmap, sheet, &e->g);
+        int how = sharp_text_draw(&r, (int)sheet_w, (int)sheet_h, e->face >= 0 && fonts[e->face].ok ? &fonts[e->face].info : NULL,
+                                  &e->g, bitmap);
+        static int nlog;
+        if (how != SHARP_GLYPH_OUTLINE && nlog++ < 20)
+            LOG("[text] U+%04X (font %d, %dx%d): %s\n", e->g.code, e->face, e->g.w, e->g.h,
+                how == SHARP_GLYPH_ENLARGED ? "the game's bitmap, enlarged" : "not drawn");
+        if (how == SHARP_GLYPH_NONE) continue;
+        if (whole)
+            for (uint32_t y = 0; y < r.h; y++) memcpy(whole + (r.y + y) * pitch + r.x, r.pixels + (size_t)y * r.w, r.w);
+        else copy(ctx, r.pixels, r.x, r.y, r.w, r.h);
+        free(r.pixels);
+    }
+    if (whole) copy(ctx, whole, 0, 0, (uint32_t)pitch, (uint32_t)rows);
+    free(whole);
+    free(todo);
+    *seen = newest;
+    return true;
+}
+
+static bool text_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("LARECOMP_SHARP_TEXT"); on = !(e && *e == '0'); }
+    return on;
+}
+
+// nn::ui2d makes these textures itself, so its functions are in the guest's call chain: a pane with a shadow, or a
+// captured pane. A capture of the game's picture (behind menus) isn't one, nor are the shadows: both are blurred.
+// Up to 512K texels: the largest pane with text has 420K, and the dungeon map's picture (800x720) would take 20 MB.
+bool sharp_text_pane_texture(uint64_t fp, uint32_t width, uint32_t height) {
+    if (!text_on() || (uint64_t)width * height > 512 * 1024) return false;
+    for (int i = 0; i < 12 && fp >= GUEST_LO && fp < GUEST_HI && !(fp & 7); i++) {
+        uint64_t next = LD64(fp), lr = LD64(fp + 8);
+        if (lr == GA(PANE_SHADOW_TEXTURE_LR)) return true;
+        if (lr == GA(PANE_CAPTURE_TEXTURE_LR) || lr == GA(PANE_CAPTURE_RESULT_LR)) {
+            uint64_t capture = LD64(fp - 8);  // (the caller's x19, which nn::ui2d's texture function saves there)
+            return !(LD8(capture + 0x60) & 1);
+        }
+        if (next <= fp) break;
+        fp = next;
+    }
+    return false;
+}
+
+#ifndef SHARP_TEXT_TEST
+RT_ON_RESET(sharp_text_reset) {  // (the sheet and the fonts are guest memory)
+    pthread_mutex_lock(&lock);
+    atomic_store(&sheet_addr, 0);
+    free(entries);
+    entries = NULL;
+    nfaces = nentries = cap_entries = 0;
+    pthread_mutex_unlock(&lock);
+}
+
+// The game loads its fonts under names of its own. Which font has which name depends on the language, so they are noted
+// here. (It loads each once per font engine: the same name and data.)
+HLE_FUNC("_ZN2nn6fontll18ScalableFontEngine8LoadFontEPcPKvjj", font_load) {
+    uint64_t name = c->x[1], data = c->x[2];
+    guest_call(c, guest_sym("_ZN2nn6fontll18ScalableFontEngine8LoadFontEPcPKvjj"));
+    if (!text_on() || !data) return;
+    pthread_mutex_lock(&lock);
+    int i = 0;
+    while (i < nfaces && faces[i].name != name) i++;
+    if (i < MAX_FACES && (i == nfaces || faces[i].data != (const void *)(uintptr_t)data)) {
+        faces[i].name = name;
+        faces[i].data = (const void *)(uintptr_t)data;
+        int start = stbtt_GetFontOffsetForIndex(faces[i].data, 0);  // (the first font of a collection)
+        faces[i].ok = start >= 0 && stbtt_InitFont(&faces[i].info, faces[i].data, start);
+        if (i == nfaces) nfaces++;
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+// The game has drawn a glyph into its sheet (nn::font::ScalableFont's glyph update, just before it frees the bitmap).
+static void glyph_drawn(uint64_t cache, uint64_t glyph, uint64_t bitmap, uint64_t sheet) {
+    uint32_t w = LD32(cache + 0x28), h = LD32(cache + 0x2C), face = LD16(glyph + 0x34);
+    if (!w || !h || w > 2048 || h > 2048) return;
+    SharpGlyph g = {.code = LD32(glyph + 0x30), .size = LD16(glyph + 0x36), .x = LD16(glyph + 0x40), .y = LD16(glyph + 0x42),
+                    .left = (int16_t)LD16(bitmap + 0xC), .top = (int16_t)LD16(bitmap + 0xE),
+                    .w = (int16_t)LD16(bitmap + 0x1C), .h = (int16_t)LD16(bitmap + 0x1E)};
+    if (g.w < 1 || g.h < 1) return;
+    float ascent;
+    memcpy(&ascent, (const void *)(uintptr_t)(LD64(cache + 0x1BF0) + 0x1C * (uint64_t)face + 8), 4);
+    g.ascent = (int16_t)(ascent * g.size + 0.5f);
+    pthread_mutex_lock(&lock);
+    if (!atomic_load(&sheet_addr)) {
+        sheet_w = w;
+        sheet_h = h;
+        atomic_store_explicit(&sheet_addr, sheet, memory_order_release);
+    }
+    if (sheet == atomic_load(&sheet_addr) && w == sheet_w && h == sheet_h) {
+        uint64_t name = LD64(cache + 0x18) + 0x32 * (uint64_t)face;
+        int i = nfaces - 1;
+        while (i >= 0 && faces[i].name != name) i--;
+        note_glyph(&g, i);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+HLE_FUNC("_ZN2nn6fontll18ScalableFontEngine13ReleasesGlyphEPv", font_releases_glyph) {
+    if (c->x[30] == GA(FONT_GLYPH_DRAWN_LR) && text_on()) glyph_drawn(c->x[19], c->x[25], c->x[20], c->x[23]);
+    guest_call(c, guest_sym("_ZN2nn6fontll18ScalableFontEngine13ReleasesGlyphEPv"));
+}
+#endif

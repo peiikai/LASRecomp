@@ -132,6 +132,9 @@ typedef struct TexBackend {
     bool scalable, presented;
     bool ao;             // (scalable) the game's ambient occlusion: at its own scale (textures.c tex_ao)
     bool shadow;         // (scalable) the game's shadow map: at its own scale (textures.c tex_shadow)
+    bool pane;           // (scalable) a UI pane's own texture: at the window's scale (textures.c tex_pane)
+    bool glyphs;         // the game's glyph sheet, shown from the one at twice the size (textures.c tex_glyphs)
+    uint64_t glyphs_seen;  // (glyphs) sharp_text_update's
     bool out;            // (scalable) a presented image at the window's size: sharp UI (textures.c tex_out)
     uint64_t touched_frame, frame_cleared;
     uint32_t level_gen;
