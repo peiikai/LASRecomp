@@ -837,6 +837,10 @@
 {"The tunic effects stack, so with both tunics Link has double defense and double attack.", "衣服的效果可以叠加，同时拥有两件时，林克的防御和攻击都会翻倍。"},
 {"Fast Egg", "快速圣蛋"},
 {"First drop in the Wind Fish Egg drops you to the boss.", "在圣蛋中第一次掉落就会直接到达首领处。"},
+// Randomizer > Global (player settings, for every seed): Skip Tarin's Introduction
+{"Global", "全局"},
+{"Skip Tarin's Introduction", "跳过塔林的介绍"},
+{"Tarin hands over just his one item. You still start with the Escape Bottle and the Hint Sheet, without their messages.", "塔林只交给你他的那一件物品。你仍会一开始就拥有逃脱之瓶和提示纸，只是不再显示它们的消息。"},
 {"Starting Instruments", "初始乐器"},
 {"%d", "%d"},
 {"How many instruments you start with.", "开局时拥有的乐器数量。"},

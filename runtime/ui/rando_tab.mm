@@ -671,8 +671,9 @@ static std::string g_spoiler_seed;  // seed whose spoiler page is open
 // ---- the tab, in two columns (as the Controls tab's Configure inputs): Seeds and the seed option categories on the
 // left with a new seed's name, ID and Generate seed under them; the chosen category's rows (or the seed list, or a
 // seed's actions) on the right. Each category's rows are in their own function below.
-enum { CAT_SEEDS, CAT_PRESETS, CAT_GENERAL, CAT_GOAL, CAT_ITEMS, CAT_EXTRA, CAT_WORLD, CAT_ENEMIES, CAT_COMPANIONS, CAT_FUN, CAT_OTHER, N_CAT };
-static const char *const k_cat_name[N_CAT] = {LN("Seeds"), LN("Presets"), LN("General"), LN("Goal"), LN("Items"),
+// Global: the player's own settings, for every seed (user 2026-12-22); before General, so the summary leaves it out
+enum { CAT_SEEDS, CAT_PRESETS, CAT_GLOBAL, CAT_GENERAL, CAT_GOAL, CAT_ITEMS, CAT_EXTRA, CAT_WORLD, CAT_ENEMIES, CAT_COMPANIONS, CAT_FUN, CAT_OTHER, N_CAT };
+static const char *const k_cat_name[N_CAT] = {LN("Seeds"), LN("Presets"), LN("Global"), LN("General"), LN("Goal"), LN("Items"),
                                               LN("Extra checks"), LN("World"), LN("Enemies & bosses"), LN("Companions"),
                                               LN("Fun and Wacky"), LN("Other")};
 static int g_cat = CAT_GENERAL;
@@ -712,7 +713,19 @@ static void row_door_letters(bool room_shuffle) {
     }
 }
 
+// Tarin hands over only his own item: the Escape Bottle and the Hint Sheet are added without their get scenes (read
+// when a seed's files are built: services/fs.c seed_build, rando/apply build.h rando_build_set_player)
+static void row_skip_tarin_intro(void) {
+    opt_own_next();
+    if (opt_toggle("Skip Tarin's Introduction", &g_settings.skip_tarin_intro, false,
+                   "Tarin hands over just his one item. You still start with the Escape Bottle and the Hint Sheet, "
+                   "without their messages."))
+        settings_save();
+}
+
 // ---- the categories' rows
+static void rows_global(void) { row_skip_tarin_intro(); }
+
 static void rows_general(void) {
     {  // starting items (part of the seed)
         bool sw = !g_opts.no_start_sword, sh = !g_opts.no_start_shield, oc = !g_opts.no_start_ocarina,
@@ -961,6 +974,7 @@ static void rows_other(void) {
 
 static void cat_rows(int c, float scale) {
     switch (c) {
+    case CAT_GLOBAL: rows_global(); break;
     case CAT_GENERAL: rows_general(); break;
     case CAT_GOAL: rows_goal(); break;
     case CAT_ITEMS: rows_items(); break;

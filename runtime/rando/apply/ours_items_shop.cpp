@@ -617,9 +617,13 @@ void escape_bottle_apply(SeedBuild &b) {
         EvflEvent *e36 = f.find("Event36");
         if (!e36 || e36->next == EVFL_NONE) return;
         std::string nxt = flow.flowchart.events[e36->next].name;
-        f.action_chain("Event36", {{"Link", "GenericItemGetSequenceByKey", {{"itemKey", "Bottle"}, {"keepCarry", false}, {"messageEntry", ENTRY}}},
-                                   {"Inventory", "AddItemByKey", {{"itemKey", "Bottle"}, {"count", 1}, {"index", 2}, {"autoEquip", false}}}},
-                       nxt);
+        ActionDefs give = {{"Inventory", "AddItemByKey", {{"itemKey", "Bottle"}, {"count", 1}, {"index", 2}, {"autoEquip", false}}}};
+        // Skip Tarin's Introduction (a player setting): added without its get scene, so Tarin hands over only his own
+        // item as in vanilla. Its event name is used up all the same (one AutoEvent counter for the whole seed), so
+        // every other file stays the same.
+        if (b.skip_tarin_intro()) b.next_event_name();
+        else give.insert(give.begin(), {"Link", "GenericItemGetSequenceByKey", {{"itemKey", "Bottle"}, {"keepCarry", false}, {"messageEntry", ENTRY}}});
+        f.action_chain("Event36", give, nxt);
         b.write_flow("Tarin.bfevfl", flow);
     }
     if (!written(b, ip)) {  // (copied from the game first)

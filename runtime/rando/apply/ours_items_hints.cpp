@@ -622,9 +622,11 @@ void hint_sheet_apply(SeedBuild &b) {
             name = flow.flowchart.events.at(e.next).name;
         }
         std::string nxt = next_name(after);
-        f.action_chain(after, {{"Link", "GenericItemGetSequenceByKey", {{"itemKey", ENTRY}, {"keepCarry", false}, {"messageEntry", ENTRY}}},
-                               {"Inventory", "AddItemByKey", {{"itemKey", "Bottle"}, {"count", 1}, {"index", 0}, {"autoEquip", false}}}},
-                       nxt);
+        las::ActionDefs give = {{"Inventory", "AddItemByKey", {{"itemKey", "Bottle"}, {"count", 1}, {"index", 0}, {"autoEquip", false}}}};
+        // (Skip Tarin's Introduction: added without its scene, its event name used up, as the Escape Bottle's)
+        if (b.skip_tarin_intro()) b.next_event_name();
+        else give.insert(give.begin(), {"Link", "GenericItemGetSequenceByKey", {{"itemKey", ENTRY}, {"keepCarry", false}, {"messageEntry", ENTRY}}});
+        f.action_chain(after, give, nxt);
     }
     b.write_flow("Tarin.bfevfl", flow);
     item_row(b);

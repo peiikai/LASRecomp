@@ -23,6 +23,7 @@
 #include "../platform.h"
 #include "../game_addresses.h"
 #include "../romfs_build.h"
+#include "../settings.h"
 #include "../ui/menu.h"
 
 #define FS_PATH_NOT_FOUND MAKE_RESULT(2, 1)
@@ -448,6 +449,7 @@ static void seed_build(const uint8_t *dmeta, uint64_t dsz) {
     memcpy(g_game_files, rom_files, sizeof *g_game_files * rom_nfiles);
     g_ngame_files = rom_nfiles;
     qsort(g_game_files, g_ngame_files, sizeof *g_game_files, by_path_cmp);
+    rando_build_set_player(g_settings.skip_tarin_intro);  // (Randomizer > Global: read again at every seed load)
     bool built = rando_build_seed(json, len, build_read, build_list, NULL);
     free(json);
     char p[1100];
