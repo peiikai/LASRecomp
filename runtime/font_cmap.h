@@ -1,4 +1,5 @@
-// Which characters a font file has (its cmap).
+// Which characters a font file has: the fonts the game is given (hle/pl.c) and one that comes with Arabic text
+// (arabic_text.cpp).
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
