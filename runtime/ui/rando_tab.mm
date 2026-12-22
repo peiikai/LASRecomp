@@ -671,9 +671,8 @@ static std::string g_spoiler_seed;  // seed whose spoiler page is open
 // ---- the tab, in two columns (as the Controls tab's Configure inputs): Seeds and the seed option categories on the
 // left with a new seed's name, ID and Generate seed under them; the chosen category's rows (or the seed list, or a
 // seed's actions) on the right. Each category's rows are in their own function below.
-// Global: the player's own settings, for every seed (user 2026-12-22); before General, so the summary leaves it out
-enum { CAT_SEEDS, CAT_PRESETS, CAT_GLOBAL, CAT_GENERAL, CAT_GOAL, CAT_ITEMS, CAT_EXTRA, CAT_WORLD, CAT_ENEMIES, CAT_COMPANIONS, CAT_FUN, CAT_OTHER, N_CAT };
-static const char *const k_cat_name[N_CAT] = {LN("Seeds"), LN("Presets"), LN("Global"), LN("General"), LN("Goal"), LN("Items"),
+enum { CAT_SEEDS, CAT_PRESETS, CAT_GENERAL, CAT_GOAL, CAT_ITEMS, CAT_EXTRA, CAT_WORLD, CAT_ENEMIES, CAT_COMPANIONS, CAT_FUN, CAT_OTHER, N_CAT };
+static const char *const k_cat_name[N_CAT] = {LN("Seeds"), LN("Presets"), LN("General"), LN("Goal"), LN("Items"),
                                               LN("Extra checks"), LN("World"), LN("Enemies & bosses"), LN("Companions"),
                                               LN("Fun and Wacky"), LN("Other")};
 static int g_cat = CAT_GENERAL;
@@ -724,14 +723,6 @@ static void row_skip_tarin_intro(void) {
 }
 
 // ---- the categories' rows
-// Global: the player's own rows, for every seed (user 2026-12-22: the Check Tracker from General and the door letters
-// from World too). The door letters stay open here: they apply to any room shuffle seed played later.
-static void rows_global(void) {
-    row_skip_tarin_intro();
-    row_tracker();
-    row_door_letters(true);
-}
-
 static void rows_general(void) {
     {  // starting items (part of the seed)
         bool sw = !g_opts.no_start_sword, sh = !g_opts.no_start_shield, oc = !g_opts.no_start_ocarina,
@@ -750,6 +741,12 @@ static void rows_general(void) {
     opt_toggle("Disable Guardian Acorns / Pieces of Power", &g_opts.no_buffs, false,
                "Disables Guardian Acorns and Pieces of Power from spawning.");
     opt_toggle("Fast Egg", &g_opts.fast_egg, true, "First drop in the Wind Fish Egg drops you to the boss.");
+    // Global: the player's own rows, for every seed, in their own section under the seed's (user 2026-12-22: the door
+    // letters from World too). The door letters stay open here: they apply to any room shuffle seed played later.
+    opt_section("Global");
+    row_skip_tarin_intro();
+    row_tracker();
+    row_door_letters(true);
 }
 
 static void rows_goal(void) {
@@ -978,7 +975,6 @@ static void rows_other(void) {
 
 static void cat_rows(int c, float scale) {
     switch (c) {
-    case CAT_GLOBAL: rows_global(); break;
     case CAT_GENERAL: rows_general(); break;
     case CAT_GOAL: rows_goal(); break;
     case CAT_ITEMS: rows_items(); break;
