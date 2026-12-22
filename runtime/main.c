@@ -168,10 +168,20 @@ void backend_guest_memory_reset(void);  // renderer: guest memory was replaced (
 void backend_clear_window(void);      // a black frame while the game is down
 void backend_quit(void);              // quitting: the render thread stopped, the GPU idle, caches kept (before exit())
 
+#ifdef __ANDROID__
+void vk_android_start_ok(const char *why);  // runtime/nvn/vulkan/android_driver.c (the driver start check)
+#endif
 static void reboot_idle(void) {  // (main thread, while guest threads stop) keep the window alive
     SDL_Event e;
     while (SDL_PollEvent(&e))
-        if (e.type == SDL_EVENT_QUIT) { LOG("window closed\n"); backend_quit(); exit(0); }
+        if (e.type == SDL_EVENT_QUIT) {
+            LOG("window closed\n");
+#ifdef __ANDROID__
+            vk_android_start_ok("quit");  // (a quit is no silent end: android_driver.c)
+#endif
+            backend_quit();
+            exit(0);
+        }
 }
 
 static void teardown(void) {
