@@ -138,6 +138,7 @@ bool mods_page_rows(SDL_Window *win) {
     if (g_sel >= 0) {
         const Mod *m = mods_at(g_sel);
         std::string d = mod_desc(m);
+        i18n_glyph_text(m->name), i18n_glyph_text(d.c_str());  // (Japanese, Korean, Chinese names: not "?")
         opt_section(m->name);  // (a section's title is shown as it is when no table has it: the mod's own name)
         bool on = m->on;
         if (opt_toggle("Use this mod", &on, true, d.c_str())) mods_set_on(g_sel, on);
@@ -163,6 +164,7 @@ bool mods_page_rows(SDL_Window *win) {
     for (int i = 0; i < n; i++) {
         const Mod *m = mods_at(i);
         std::string d = mod_desc(m);
+        i18n_glyph_text(m->name), i18n_glyph_text(d.c_str());
         bool ok = mods_game_ok(m) && m->romfs[0];
         const char *v = !m->on ? L("Off") : ok ? L("On") : L("Not used");
         if (m->on && !ok) opt_warn_next();

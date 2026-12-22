@@ -328,11 +328,19 @@ bool pick(const FontPick *list, FontFile *out, int *face) {
 }
 }  // namespace
 
-const ImWchar *i18n_glyph_ranges(void) {
-    int lang = i18n_lang();
-    std::vector<ImWchar> &r = g_ranges[lang];
-    if (!r.empty()) return r.data();
-    std::vector<bool> set(0x10000);
+namespace {
+// a language's own glyphs (i18n_glyph_ranges), and the text shown as it is that isn't in any table (mod names:
+// i18n_glyph_text), which every language gets too
+std::vector<bool> g_base[N_LANGUAGES];
+std::vector<bool> g_extra(0x10000);
+int g_extra_gen;  // bumped when g_extra gains a glyph: i18n_fonts_stale then says rebuild
+// ranges built before: an atlas keeps a pointer to its ranges until it's cleared (ImFontConfig::GlyphRanges)
+std::vector<std::vector<ImWchar>> g_retired;
+
+const std::vector<bool> &base_set(int lang) {
+    std::vector<bool> &set = g_base[lang];
+    if (!set.empty()) return set;
+    set.assign(0x10000, false);
     for (unsigned c = 0x20; c < 0x180; c++) set[c] = true;  // Latin, Latin-1, Latin Extended-A
     for (unsigned c = 0x2010; c <= 0x2027; c++) set[c] = true;  // dashes, quotes, bullet, ellipsis
     for (unsigned c : {0x2039u, 0x203Au, 0x2192u, 0x2190u, 0x2191u, 0x2193u, 0x2713u, 0x25B8u, 0x25A1u, 0x2122u})
@@ -340,14 +348,42 @@ const ImWchar *i18n_glyph_ranges(void) {
     for (int i = 0; i < N_LANGUAGES; i++) add_text(set, g_language_endonyms[i]);
     for (const Pair *p = k_tables[lang]; p && (*p)[0]; p++)
         if ((*p)[1]) add_text(set, (*p)[1]);
+    return set;
+}
+}  // namespace
+
+const ImWchar *i18n_glyph_ranges(void) {
+    int lang = i18n_lang();
+    std::vector<ImWchar> &r = g_ranges[lang];
+    if (!r.empty()) return r.data();
+    const std::vector<bool> &set = base_set(lang);
+    auto has = [&](unsigned c) { return c < 0x10000 && (set[c] || g_extra[c]); };
     for (unsigned c = 1; c < 0x10000; c++) {
-        if (!set[c] || set[c - 1]) continue;
+        if (!has(c) || has(c - 1)) continue;
         unsigned e = c;
-        while (e + 1 < 0x10000 && set[e + 1]) e++;
+        while (has(e + 1)) e++;
         r.push_back((ImWchar)c), r.push_back((ImWchar)e);
     }
     r.push_back(0);
     return r.data();
+}
+
+void i18n_glyph_text(const char *s) {
+    if (!s || !*s) return;
+    const std::vector<bool> &set = base_set(i18n_lang());
+    bool added = false;
+    for (const char *p = s; *p;) {
+        unsigned c = 0;
+        int n = ImTextCharFromUtf8(&c, p, NULL);
+        if (!n) break;
+        p += n;
+        if (c < 0x20 || c >= 0x10000 || c == 0xFFFD || set[c] || g_extra[c]) continue;
+        g_extra[c] = true, added = true;
+    }
+    if (!added) return;
+    for (std::vector<ImWchar> &r : g_ranges)
+        if (!r.empty()) g_retired.push_back(std::move(r)), r.clear();
+    g_extra_gen++;
 }
 
 void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel) {
@@ -380,10 +416,10 @@ void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel) {
 }
 
 bool i18n_fonts_stale(ImFontAtlas *atlas) {
-    static std::unordered_map<ImFontAtlas *, int> built;
-    int lang = i18n_lang();
+    static std::unordered_map<ImFontAtlas *, std::pair<int, int>> built;
+    std::pair<int, int> now(i18n_lang(), g_extra_gen);
     auto it = built.find(atlas);
-    if (it != built.end() && it->second == lang) return false;
-    built[atlas] = lang;
+    if (it != built.end() && it->second == now) return false;
+    built[atlas] = now;
     return true;
 }
