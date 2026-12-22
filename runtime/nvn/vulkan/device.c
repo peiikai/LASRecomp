@@ -2207,12 +2207,12 @@ void backend_present(NvnTexture *t) {
 void vk_exec_init(void);
 void vk_shaders_init(void);
 
-// cache/spirv (shaders.c): emptied on the first start of another build (spirv_cache.c, issue #1100)
+// cache/spirv (shaders.c): emptied on the first start with another shader translator (spirv_cache.c, issue #1100)
 static void spirv_cache_check(void) {
     char tag[512];
-    shader_cache_tag(tag, sizeof tag, "spirv");
+    shader_translator_tag(tag, sizeof tag, "spirv");
     int n = vk_spirv_cache_check("cache/spirv", tag);
-    if (n > 0) LOG("[vk] SPIR-V cache: removed %d from another build\n", n);
+    if (n > 0) LOG("[vk] SPIR-V cache: removed %d from another translator\n", n);
 }
 
 // The end of a validation run (LARECOMP_VK_VALIDATION, after backend_quit: the GPU idle, the pipeline cache kept):

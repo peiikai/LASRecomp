@@ -1,6 +1,6 @@
-// The SPIR-V disk cache's tidying (runtime/nvn/vulkan/spirv_cache.c, issue #1100): the same build keeps cache/spirv,
-// another build empties it (the .spv files and interrupted stores only), and a missing tag or folder counts as another
-// build without losing what the first start then stores.
+// The SPIR-V disk cache's tidying (runtime/nvn/vulkan/spirv_cache.c, issue #1100): the same translator keeps
+// cache/spirv, another one empties it (<16 hex>.spv files and interrupted stores only, nothing with another name), and
+// a missing tag or folder counts as another translator without losing what the first start then stores.
 // Usage: test-spirv-cache <scratch folder> (created; the test works inside it)
 #undef NDEBUG
 #include <stdio.h>
@@ -40,6 +40,10 @@ static void fill(void) {
     put("cache/spirv/fedcba9876543210.spv", "old");
     put("cache/spirv/0011223344556677.spv.7ff3a0", "cut-off store");
     put("cache/spirv/notes.txt", "not ours");
+    put("cache/spirv/notes.spv.txt", "not ours");
+    put("cache/spirv/0123456789abcdef.spv.bak", "not ours");
+    put("cache/spirv/0123456789abcdeg.spv", "not ours");
+    put("cache/spirv/abc.spv", "not ours");
 }
 
 int main(int argc, char **argv) {
@@ -47,7 +51,7 @@ int main(int argc, char **argv) {
     mkdir(argv[1], 0755);
     if (chdir(argv[1])) { fprintf(stderr, "can't enter %s\n", argv[1]); return 2; }
     remove("cache/spirv.tag");
-    const char *v1 = "0.7.0 translator abc cache 1 | spirv", *v2 = "0.7.1 translator def cache 1 | spirv";
+    const char *v1 = "translator abc cache 1 | spirv", *v2 = "translator def cache 1 | spirv";
 
     // a first start: no cache folder at all. The tag (and its folder) must exist afterwards, so the next start of the
     // same build keeps what this one stores.
@@ -66,7 +70,9 @@ int main(int argc, char **argv) {
     CHECK(n == 3, "missing tag: removed %d, want 3", n);
     CHECK(!exists("cache/spirv/0123456789abcdef.spv") && !exists("cache/spirv/0011223344556677.spv.7ff3a0"),
           "missing tag: old files left");
-    CHECK(exists("cache/spirv/notes.txt"), "missing tag: removed a file that isn't a shader");
+    CHECK(exists("cache/spirv/notes.txt") && exists("cache/spirv/notes.spv.txt") && exists("cache/spirv/0123456789abcdef.spv.bak")
+          && exists("cache/spirv/0123456789abcdeg.spv") && exists("cache/spirv/abc.spv"),
+          "missing tag: removed a file that isn't a shader");
     CHECK(tag_is(v1), "missing tag: tag not written");
 
     // the same build again -> nothing removed
@@ -84,7 +90,7 @@ int main(int argc, char **argv) {
     CHECK(vk_spirv_cache_check("cache/spirv", v2) == -1 && exists("cache/spirv/aaaaaaaaaaaaaaaa.spv"), "new build: second start lost files");
 
     // a tag cut off mid-write (or a tag of a longer build string) is another build
-    put("cache/spirv.tag", "0.7.1 transl");
+    put("cache/spirv.tag", "translator d");
     n = vk_spirv_cache_check("cache/spirv", v2);
     CHECK(n == 1 && tag_is(v2), "partial tag: got %d", n);
 

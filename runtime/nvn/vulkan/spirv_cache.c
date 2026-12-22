@@ -1,10 +1,11 @@
 // Tidying of the SPIR-V disk cache (spirv_cache.h).
 //
-// Why: shaders.c keeps each compiled shader as cache/spirv/<hash of its GLSL>.spv. Another version or translator
-// makes other GLSL, so other hashes, and the old files were never read again but stayed: the folder grew with every
-// update (issue #1100). The first start of another build empties it, as cache/vk_binaries is emptied (device.c
-// pb_setup); that start compiles its shaders anyway. The tag has no GPU in it: the file names already cover what
-// differs between GPUs (Vulkan version, optimisation, Android's demote rewrite).
+// Why: shaders.c keeps each compiled shader as cache/spirv/<hash of its GLSL>.spv. Another translator makes other
+// GLSL, so other hashes, and the old files were never read again but stayed: the folder grew with every update
+// (issue #1100). The first start with another translator empties it; that start translates its shaders anew anyway.
+// The tag (shader_translator_tag) has no build version: a release that leaves the translator alone makes the same
+// GLSL, so its files are still exact hits and are kept. No GPU either: the file names already cover what differs
+// between GPUs (Vulkan version, optimisation, Android's demote rewrite).
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -17,6 +18,20 @@
 #endif
 #include "../../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include "spirv_cache.h"
+
+// <16 hex digits>.spv (shaders.c cache_store), or <that>.<hex>: a store cut off before its rename. Nothing else.
+static int is_hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
+static int ours(const char *name) {
+    for (int i = 0; i < 16; i++)
+        if (!is_hex(name[i])) return 0;
+    if (strncmp(name + 16, ".spv", 4)) return 0;
+    const char *s = name + 20;
+    if (!*s) return 1;
+    if (*s++ != '.' || !*s) return 0;
+    for (; *s; s++)
+        if (!is_hex(*s)) return 0;
+    return 1;
+}
 
 static int tag_matches(const char *path, const char *tag) {
     FILE *f = fopen(path, "rb");
@@ -37,9 +52,7 @@ int vk_spirv_cache_check(const char *dir, const char *tag) {
     if (d) {
         struct dirent *e;
         while ((e = readdir(d))) {
-            // <hash>.spv, and <hash>.spv.<x>: a store cut off before its rename (shaders.c cache_store)
-            const char *s = strstr(e->d_name, ".spv");
-            if (!s || (s[4] && s[4] != '.')) continue;
+            if (!ours(e->d_name)) continue;
             snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
             n += remove(p) == 0;
         }
