@@ -108,7 +108,7 @@ files or fonts.
 - Renderer: the Windows Vulkan backend unchanged.
 - Without the user's Switch fonts the game text uses the bundled BIZ UDPGothic (`third_party/fonts/BIZUDPGothic`),
   sized like the console's font (and, in the Latin-script languages, its Latin letters narrowed to the console font's
-  widths, issue #1026), where macOS / Windows use Hiragino / Yu Gothic; the in-game menu and button letters
+  widths, issue #1026; iOS and Android do the same), where macOS / Windows use Hiragino / Yu Gothic; the in-game menu and button letters
   use DejaVu Sans, the system's or the bundled copy (`third_party/fonts/DejaVu`). TrueType is required; the game's font
   engine can't use CFF fonts such as Noto Sans CJK.
 - Pages: 4K and 16K kernels (Asahi) work; 64K-page kernels (some ARM servers) are not supported.
