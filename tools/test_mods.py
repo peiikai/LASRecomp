@@ -46,6 +46,12 @@ def zips(scratch):
     with zipfile.ZipFile(scratch / 'evil.zip', 'w') as z:
         z.writestr('romfs/region_common/ok.bin', 'ok')
         z.writestr('../escaped.bin', 'no')
+    for i, name in enumerate(['romfs/region_common/NUL', 'romfs/COM1/x.bin', 'romfs/aux .txt']):
+        with zipfile.ZipFile(scratch / f'dev{i}.zip', 'w') as z:
+            z.writestr('romfs/region_common/ok.bin', 'ok')
+            z.writestr(name, 'no')
+    with zipfile.ZipFile(scratch / 'console.zip', 'w') as z:
+        z.writestr('romfs/con_tent/console.bin', 'c')
     for i, name in enumerate(['C:drive.bin', '\\\\?\\C:\\long.bin', 'romfs/x.bin:stream']):
         with zipfile.ZipFile(scratch / f'drive{i}.zip', 'w') as z:
             z.writestr('romfs/region_common/ok.bin', 'ok')

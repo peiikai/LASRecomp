@@ -139,6 +139,7 @@ bool mods_page_rows(SDL_Window *win) {
         const Mod *m = mods_at(g_sel);
         std::string d = mod_desc(m);
         i18n_glyph_text(m->name), i18n_glyph_text(d.c_str());  // (Japanese, Korean, Chinese names: not "?")
+        i18n_glyph_text(i18n_upper(m->name).c_str());  // (the section title is drawn in capitals: Cyrillic's are others)
         opt_section(m->name);  // (a section's title is shown as it is when no table has it: the mod's own name)
         bool on = m->on;
         if (opt_toggle("Use this mod", &on, true, d.c_str())) mods_set_on(g_sel, on);

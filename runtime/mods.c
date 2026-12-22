@@ -35,6 +35,7 @@ typedef struct {
     HANDLE h;
     WIN32_FIND_DATAW fd;
     bool more;
+    bool link;  // the last name given is a junction or a symbolic link
 #else
     DIR *d;
 #endif
@@ -57,6 +58,9 @@ static const char *dir_next(ModDir *d) {
 #ifdef _WIN32
     while (d->more) {
         int ok = WideCharToMultiByte(CP_UTF8, 0, d->fd.cFileName, -1, d->name, sizeof d->name, NULL, NULL);
+        // (only these two tags: OneDrive's files on demand are reparse points too, and they're real files)
+        d->link = (d->fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                  (d->fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT || d->fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK);
         d->more = FindNextFileW(d->h, &d->fd);
         if (ok > 1) return d->name;
     }
@@ -81,6 +85,21 @@ static bool is_dir(const char *p) {
     return stat(p, &sb) == 0 && S_ISDIR(sb.st_mode);
 }
 
+static bool same_ci(const char *a, const char *b);
+// Windows' reserved device names, with or without an extension (CON, NUL, COM1...): the first len bytes of s, before
+// its first '.', spaces at the end not counted (Windows drops them too)
+static bool is_device(const char *s, size_t len) {
+    static const char *const dev[] = {"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+                                      "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8",
+                                      "lpt9"};
+    while (len && s[len - 1] == ' ') len--;
+    char base[8];
+    if (len >= sizeof base) return false;
+    memcpy(base, s, len), base[len] = 0;
+    for (size_t k = 0; k < sizeof dev / sizeof *dev; k++)
+        if (same_ci(base, dev[k])) return true;
+    return false;
+}
 static bool same_ci(const char *a, const char *b) {  // (ASCII, case ignored: strcasecmp isn't on Windows)
     for (; *a && *b; a++, b++) {
         char x = *a >= 'A' && *a <= 'Z' ? *a + 32 : *a, y = *b >= 'A' && *b <= 'Z' ? *b + 32 : *b;
@@ -115,9 +134,9 @@ static void names_free(Names *s) {
 static int str_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 static bool names_has(const Names *s, const char *x) { return bsearch(&x, s->v, s->n, sizeof *s->v, str_cmp) != NULL; }
 
-// every file under root/rel, as paths relative to root ("region_common/ui/x.bfres"). Links in it are passed over on
-// macOS, Linux and Android (a link in a mod could reach anywhere; Windows' junctions are followed); a file that can't
-// be read is logged, not dropped silently.
+// every file under root/rel, as paths relative to root ("region_common/ui/x.bfres"). Links in it are passed over (a
+// link in a mod could reach anywhere: a junction to C:\ was walked 16 folders deep at every scan, and its files taken
+// as the mod's); a file that can't be read is logged, not dropped silently.
 static void walk(const char *root, const char *rel, Names *out, int depth) {
     char p[1400];
     snprintf(p, sizeof p, "%s%s%s", root, rel[0] ? "/" : "", rel);
@@ -133,6 +152,7 @@ static void walk(const char *root, const char *rel, Names *out, int depth) {
         }
         struct stat sb;
 #ifdef _WIN32
+        if (d.link) { LOG("[mods] a link, skipped: %s\n", h2); continue; }
         int r = stat(h2, &sb);
 #else
         int r = lstat(h2, &sb);
@@ -398,17 +418,20 @@ static void safe_folder_name(const char *name, char *out, size_t cap) {
     n = strlen(out);
     while (n && (out[n - 1] == ' ' || out[n - 1] == '.')) out[--n] = 0;  // (Windows refuses a folder ending in either)
     if (!n || out[0] == '.') { snprintf(out, cap, "mod"); return; }
-    // (Windows' reserved device names, with or without an extension: CON, NUL, COM1...)
-    static const char *const dev[] = {"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
-                                      "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8",
-                                      "lpt9"};
-    char base[16];
     size_t bl = strcspn(out, ".");
-    if (bl < sizeof base && n + 1 < cap) {  // (the _ after the name itself: "aux_.v2" - "aux.v2_" is still AUX)
-        memcpy(base, out, bl), base[bl] = 0;
-        for (size_t k = 0; k < sizeof dev / sizeof *dev; k++)
-            if (same_ci(base, dev[k])) { memmove(out + bl + 1, out + bl, n - bl + 1), out[bl] = '_'; break; }
+    if (is_device(out, bl) && n + 1 < cap)  // (the _ after the name itself: "aux_.v2" - "aux.v2_" is still AUX)
+        memmove(out + bl + 1, out + bl, n - bl + 1), out[bl] = '_';
+}
+
+// a zip entry with a part named like a device ("romfs/NUL", "x/COM1.bin"): Windows opens the device for it
+static bool has_device_part(const char *name) {
+    for (const char *c = name; *c;) {
+        size_t part = strcspn(c, "/\\");
+        if (is_device(c, strcspn(c, "./\\"))) return true;
+        c += part;
+        while (*c == '/' || *c == '\\') c++;
     }
+    return false;
 }
 
 // the longest path of anything under dir, relative to it ("romfs/region_common/..."; 0: empty)
@@ -454,7 +477,13 @@ bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t
     mkdir(ADDING, 0755);
     char zwhy[300] = "";
     ZipReader *z = zip_open(zip, zwhy, sizeof zwhy);
-    bool ok = z && zip_extract(z, NULL, ADDING, zwhy, sizeof zwhy, NULL);
+    bool ok = z != NULL;
+    for (int i = 0, nz = ok ? zip_count(z) : 0; i < nz && ok; i++) {  // (refused on every system: the mod is for all)
+        ZipEntry e;
+        if (zip_entry_at(z, i, &e) && has_device_part(e.name))
+            snprintf(zwhy, sizeof zwhy, "%s: named like a Windows device", e.name), ok = false;
+    }
+    ok = ok && zip_extract(z, NULL, ADDING, zwhy, sizeof zwhy, NULL);
     if (z) zip_close(z);
     if (!ok) {
         LOG("[mods] can't unpack %s: %s\n", zip, zwhy);

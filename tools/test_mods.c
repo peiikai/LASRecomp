@@ -1,7 +1,8 @@
 // Mods list (runtime/mods.c): the order file, on / off, overlaps, game versions, emulator folder layouts, the files
 // the game gets, and zip import. Run by tools/test_mods.py in a scratch folder it makes (the data root here), with zips
 // it wrote there: good.zip (one folder "Cool Mod" holding romfs/), flat.zip (romfs/ at the top), empty.zip (no
-// romfs), evil.zip (a "../" name), drive0-2.zip (a "C:" name, a \\?\ path, an NTFS stream). No game data.
+// romfs), evil.zip (a "../" name), drive0-2.zip (a "C:" name, a \\?\ path, an NTFS stream), dev0-2.zip (parts
+// named like Windows devices) and console.zip (a name that only starts like one). No game data.
 #include <dirent.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -191,6 +192,14 @@ int main(void) {
     CHECK(!mods_add_zip("empty.zip", why, sizeof why) && strstr(why, "No romfs"), "empty.zip: %s", why);
     CHECK(!mods_add_zip("evil.zip", why, sizeof why), "evil.zip refused");
     CHECK(!exists("escaped.bin") && !exists("mods/evil"), "evil.zip wrote nothing outside");
+    for (int i = 0; i < 3; i++) {  // a part named like a Windows device (NUL, COM1.bin, "aux .txt"): refused everywhere
+        char zip[32], dir[64];
+        snprintf(zip, sizeof zip, "dev%d.zip", i);
+        snprintf(dir, sizeof dir, "mods/dev%d", i);
+        CHECK(!mods_add_zip(zip, why, sizeof why) && !exists(dir), "%s refused", zip);
+    }
+    CHECK(mods_add_zip("console.zip", why, sizeof why) && exists("mods/console/romfs/con_tent/console.bin"),
+          "console.zip (CON only in longer names) taken: %s", why);
     if (!(getenv("LARECOMP_TEST_DEVICE_NAMES") && *getenv("LARECOMP_TEST_DEVICE_NAMES"))) {  // (test_mods.py)
         CHECK(mods_add_zip("CON.zip", why, sizeof why) && exists("mods/CON_/romfs/region_common/c.bin"),
               "CON.zip as CON_: %s", why);
@@ -286,6 +295,17 @@ int main(void) {
         CHECK(find("h") >= 0 && mods_at(find("h"))->files == 1, "link not counted: %d",
               find("h") >= 0 ? mods_at(find("h"))->files : -1);
     }
+#endif
+#ifdef _WIN32
+    // a junction inside a mod's romfs is passed over (one to C:\ was walked 16 folders deep, its files taken as the
+    // mod's). A junction needs no rights to make, unlike a symbolic link.
+    put("outside/o1.bin", "o"), put("outside/o2.bin", "o");
+    put("mods/h/romfs/region_common/real.bin", "r");
+    CHECK(system("mklink /J mods\\h\\romfs\\region_common\\j outside >NUL") == 0, "junction made");
+    mods_scan();
+    CHECK(find("h") >= 0 && mods_at(find("h"))->files == 1, "junction not followed: %d",
+          find("h") >= 0 ? mods_at(find("h"))->files : -1);
+    RemoveDirectoryW(L"mods\\h\\romfs\\region_common\\j");  // (the junction only: the test's removal would follow it)
 #endif
 
     // remove
