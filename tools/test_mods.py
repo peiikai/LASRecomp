@@ -62,7 +62,7 @@ for export in (1, 0):
         scratch = directory / 'scratch'
         scratch.mkdir()
         zips(scratch)
-        run = subprocess.run([str(exe)], cwd=scratch, capture_output=True, text=True)
+        run = subprocess.run([str(exe)], cwd=scratch, capture_output=True, text=True, encoding='utf-8', errors='replace')
         print(run.stdout, end='')
         if run.returncode:
             print(run.stderr, end='')
