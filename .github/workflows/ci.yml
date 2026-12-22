@@ -104,6 +104,10 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_condvar.c -o build/test-condvar
           build/test-condvar
+      - name: Folder listings (runtime/platform/dirent_compat.h)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
+          build/test-dirent-compat build/dt
       - name: Soft page write tracking (#883, a page armed again while a write waits for it)
         run: |
           clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
@@ -249,6 +253,10 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_condvar.c -o build/test-condvar
           build/test-condvar
+      - name: Folder listings (runtime/platform/dirent_compat.h)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
+          build/test-dirent-compat build/dt
       - name: Soft page write tracking (#883, a page armed again while a write waits for it)
         run: |
           clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
@@ -341,6 +349,10 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_condvar.c -o build/test-condvar
           build/test-condvar
+      - name: Folder listings (runtime/platform/dirent_compat.h)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
+          build/test-dirent-compat build/dt
       - name: Settings regression tests
         run: python3 tools/test_settings.py
       - name: Game-files delete guard (links, outside the data folder)
@@ -563,6 +575,10 @@ jobs:
           clang -std=gnu11 -O1 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
             tools/test_windows_lazy_commit.c -lwinmm -lole32 -lshell32 -o build/test-lazy-commit.exe
           build/test-lazy-commit.exe
+      - name: Folder listings with names over 259 UTF-8 bytes (mingw's readdir ended the program)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat.exe
+          build/test-dirent-compat.exe build/dt
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
         env:
@@ -686,6 +702,10 @@ jobs:
           clang -pthread -std=gnu11 -O1 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
             tools/test_windows_lazy_commit.c -lwinmm -lole32 -lshell32 -o build/test-lazy-commit.exe
           build/test-lazy-commit.exe
+      - name: Folder listings with names over 259 UTF-8 bytes (mingw's readdir ended the program)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat.exe
+          build/test-dirent-compat.exe build/dt
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
         env:

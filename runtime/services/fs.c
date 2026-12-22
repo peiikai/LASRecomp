@@ -1,5 +1,5 @@
 // fsp-srv: RomFS as a raw storage image, save data and SD card backed by host directories.
-#include <dirent.h>
+#include "../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>

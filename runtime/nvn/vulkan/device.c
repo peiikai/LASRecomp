@@ -22,7 +22,7 @@
 #include "../shader_prep.h"
 #include "../interp.h"
 #include <pthread.h>
-#include <dirent.h>
+#include "../../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #ifdef __ANDROID__
 #include <sys/sysinfo.h>  // (android_import_ram_ok)
 #endif
