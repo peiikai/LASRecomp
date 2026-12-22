@@ -207,6 +207,8 @@ GenerateResult generate_once(const Value &request, const GameFiles &game, const 
             for (const auto &e : room_plan.layouts.dict()) shuffled.push_back(e.key);
         finish_prefill(st, shuffled);
         for (const std::string &s : st.said) say(s);
+        if (st.settings.get("shuffle-wallet").truthy())  // (after every other logic rewrite)
+            say("wallet logic: " + std::to_string(wallet_patch_logic(st.logic_defs)) + " conditions");
     } catch (const std::exception &e) {
         if (cancelled()) return fail(GenStatus::Cancelled, "cancelled");  // (plan_rooms stops when asked)
         return fail(GenStatus::Failed, e.what());
@@ -292,6 +294,12 @@ GenerateResult generate_once(const Value &request, const GameFiles &game, const 
             if (!def || !def->is_dict() || def->get("type") != Value("item")) continue;
             for (int i = 0; i < 3; i++)
                 if (e.value.s() == PET_ORDER[i]) indexes.set(e.key, PET_INDEX + i);
+        }
+    if (st.settings.get("shuffle-wallet").truthy())  // (wallet.mark_indexes: the AddItem hook knows it by its index)
+        for (const auto &e : placements.dict()) {
+            if (!e.value.is_str() || e.value.s() != "wallet") continue;
+            const Value *def = st.logic_defs.dict().find(e.key);
+            if (def && def->is_dict() && def->get("type") == Value("item")) indexes.set(e.key, WALLET_INDEX);
         }
     // the settings as ModsProcess leaves them (assemble.preSetup: stealing always / never become True / False)
     Value final_settings = sh.settings.copy();

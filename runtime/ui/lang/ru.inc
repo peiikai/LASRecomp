@@ -860,6 +860,8 @@
 {"You must find your bomb bag to collect and carry bombs.", "Чтобы подбирать и носить бомбы, нужно найти сумку для бомб."},
 {"Powder Bag", "Сумка для порошка"},
 {"You must find your powder bag to collect and carry Magic Powder.", "Чтобы подбирать и носить волшебный порошок, нужно найти сумку для порошка."},
+{"Wallet", "Кошелёк"},
+{"You must find your wallet before you can start carrying Rupees.", "Чтобы носить с собой рупии, сначала нужно найти кошелёк."},
 {"Few", "Мало"},
 {"Several", "Несколько"},
 {"Many", "Много"},

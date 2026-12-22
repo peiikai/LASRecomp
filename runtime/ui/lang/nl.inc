@@ -860,6 +860,8 @@
 {"You must find your bomb bag to collect and carry bombs.", "Je moet je bommentas vinden om bommen te kunnen verzamelen en dragen."},
 {"Powder Bag", "Poedertas"},
 {"You must find your powder bag to collect and carry Magic Powder.", "Je moet je poedertas vinden om toverpoeder te kunnen verzamelen en dragen."},
+{"Wallet", "Portemonnee"},
+{"You must find your wallet before you can start carrying Rupees.", "Je moet je portemonnee vinden voordat je roepies kunt meedragen."},
 {"Few", "Weinig"},
 {"Several", "Een paar"},
 {"Many", "Veel"},

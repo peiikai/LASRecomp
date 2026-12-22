@@ -860,6 +860,8 @@
 {"You must find your bomb bag to collect and carry bombs.", "必须先找到炸弹袋，才能收集和携带炸弹。"},
 {"Powder Bag", "魔法粉袋"},
 {"You must find your powder bag to collect and carry Magic Powder.", "必须先找到魔法粉袋，才能收集和携带魔法粉。"},
+{"Wallet", "钱包"},
+{"You must find your wallet before you can start carrying Rupees.", "必须先找到钱包，才能携带卢比。"},
 {"Few", "少"},
 {"Several", "中"},
 {"Many", "多"},

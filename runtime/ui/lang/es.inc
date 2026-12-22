@@ -860,6 +860,8 @@
 {"You must find your bomb bag to collect and carry bombs.", "Tienes que encontrar la bolsa de bombas para recoger y llevar bombas."},
 {"Powder Bag", "Bolsa de polvos"},
 {"You must find your powder bag to collect and carry Magic Powder.", "Tienes que encontrar la bolsa de polvos para recoger y llevar polvos mágicos."},
+{"Wallet", "Cartera"},
+{"You must find your wallet before you can start carrying Rupees.", "Tienes que encontrar tu cartera antes de poder llevar rupias."},
 {"Few", "Pocas"},
 {"Several", "Varias"},
 {"Many", "Muchas"},

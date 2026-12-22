@@ -860,6 +860,8 @@
 {"You must find your bomb bag to collect and carry bombs.", "폭탄 주머니를 찾아야 폭탄을 줍고 가지고 다닐 수 있습니다."},
 {"Powder Bag", "가루 주머니"},
 {"You must find your powder bag to collect and carry Magic Powder.", "가루 주머니를 찾아야 마법의 가루를 줍고 가지고 다닐 수 있습니다."},
+{"Wallet", "지갑"},
+{"You must find your wallet before you can start carrying Rupees.", "루피를 가지고 다니려면 먼저 지갑을 찾아야 합니다."},
 {"Few", "적음"},
 {"Several", "조금"},
 {"Many", "많음"},

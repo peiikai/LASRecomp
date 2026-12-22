@@ -285,6 +285,77 @@ void add_message(SeedBuild &b, const std::string &entry, std::string (*text_fn)(
 }
 }  // namespace
 
+// ======== wallet.py (setting shuffle-wallet): the wallet's item row and get message, and the rupee gets' messages
+// without it. The runtime (runtime/hle/wallet.c) keeps the count at 0 until the found flag WALLET_FLAG is set: the
+// wallet reaches AddItem with index solve::WALLET_INDEX, and its row's gettingFlag sets the flag wherever it's held up.
+namespace {
+const std::string WALLET_FLAG = "unused0450";  // (GlobalFlags 450: wallet.c WALLET_FLAG)
+const std::string WALLET_KEY = "Wallet";       // (solve::WALLET_ITEM_KEY)
+// Item.bfevfl's rupee gets (chests, NPCs) and the amount their message names
+const std::pair<const char *, int> RUPEE_GETS[] = {{"Rupee1", 1},     {"Rupee5", 5},       {"Rupee20", 20},
+                                                   {"Rupee50", 50},   {"Rupee100", 100},   {"Rupee300", 300},
+                                                   {"UFORupee20", 20}, {"UFORupee50", 50}};
+
+std::string wallet_text(const std::string &wait) {
+    return "You found your " + RED + "Wallet" + WHITE + "! Now you can\ncarry Rupees." + wait + std::string(1, '\0');
+}
+template <int N> std::string no_wallet_text(const std::string &wait) {
+    std::string what = N == 1 ? "1 Rupee" : std::to_string(N) + " Rupees";
+    return "You got " + RED + what + WHITE + "! Too bad you have\nnowhere to put " + (N == 1 ? "it" : "them") + ".." +
+           wait + std::string(1, '\0');
+}
+std::string (*no_wallet_fn(int amount))(const std::string &) {
+    switch (amount) {
+    case 1: return no_wallet_text<1>;
+    case 5: return no_wallet_text<5>;
+    case 20: return no_wallet_text<20>;
+    case 50: return no_wallet_text<50>;
+    case 100: return no_wallet_text<100>;
+    default: return no_wallet_text<300>;
+    }
+}
+}  // namespace
+
+void wallet_apply(SeedBuild &b) {
+    if (!setting_or(b.decisions(), "shuffle-wallet", false)) return;
+    GSheet items = b.read_sheet("Items.gsheet");
+    std::set<int> used;
+    const GStruct *base = nullptr;
+    for (const GStruct &r : items.values) {
+        used.insert(at(r, "itemID").i);
+        if (!base && at(r, "symbol").s == "YoshiDoll") base = &r;
+    }
+    if (!base) throw std::runtime_error("wallet: no YoshiDoll row");
+    int free = -1;
+    for (int i = 78; i > 70 && free < 0; i--)
+        if (!used.count(i)) free = i;
+    for (int i = 150; i < 200 && free < 0; i++)
+        if (!used.count(i)) free = i;
+    if (free < 0) throw std::runtime_error("wallet: no free itemID");
+    GStruct row = *base;  // (a YoshiDoll copy with the cloth bag's model, as pets.py)
+    at(row, "symbol") = gs(WALLET_KEY);
+    at(row, "itemID") = gi(free);
+    at(row, "npcKey") = gs("ObjClothBag");
+    at(row, "gettingFlag") = gs(WALLET_FLAG);
+    items.values.push_back(row);
+    b.write_sheet("Items.gsheet", items);
+
+    add_message(b, WALLET_KEY, wallet_text);
+    for (const auto &g : RUPEE_GETS) add_message(b, std::string("NoWallet") + g.first, no_wallet_fn(g.second));
+    EventFlow flow = b.read_flow("Item.bfevfl");
+    EvflFlowchart &fc = flow.flowchart;
+    Flow f(b, fc);
+    for (const auto &g : RUPEE_GETS) {  // the get shows "nowhere to put them" until the flag is set
+        EvflEntryPoint *ep = f.find_entry(g.first);
+        EvflEntryPoint *none = f.find_entry(std::string("NoWallet") + g.first);
+        if (!ep || !none || ep->main_event == EVFL_NONE) continue;
+        std::string yes = name_of(fc, ep->main_event), no = name_of(fc, none->main_event);
+        std::string sw = f.sw("EventFlags", "CheckFlag", {{"symbol", WALLET_FLAG}}, {{0, no}, {1, yes}});
+        f.find_entry(g.first)->main_event = event_index(fc, sw);  // (entry points may have moved: look again)
+    }
+    b.write_flow("Item.bfevfl", flow);
+}
+
 void bomb_bag_text_apply(SeedBuild &b) {
     if (!setting_or(b.decisions(), "shuffle-bombs", false)) return;
     int n = 0;
