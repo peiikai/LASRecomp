@@ -622,6 +622,8 @@ jobs:
         run: python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)
         run: python3 tools/test_data_move.py
+      - name: Save bundles (export, import, backups, loose saves, cut-off imports)
+        run: python3 tools/test_saves.py
       - name: Randomizer RNG matches CPython (golden vectors)
         run: |
           clang++ -std=c++17 -O2 -Iruntime tools/test_pyrandom.cpp -o build/test-pyrandom.exe
@@ -748,6 +750,8 @@ jobs:
         run: python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)
         run: python3 tools/test_data_move.py
+      - name: Save bundles (export, import, backups, loose saves, cut-off imports)
+        run: python3 tools/test_saves.py
       - name: Randomizer RNG matches CPython (golden vectors)
         run: |
           clang++ -std=c++17 -O2 -Iruntime tools/test_pyrandom.cpp -o build/test-pyrandom.exe

@@ -94,8 +94,10 @@ bool saves_any(void);
 const char *saves_slot_name(int slot);
 // The app's version, written into bundles (the start screen sets it)
 void saves_app_version(const char *v);
-// (tools/test_saves.c: an import cut off after this many working copies of a slot; 0 never)
+#ifdef SAVES_TEST
+// (tools/test_saves.c: an import cut off after this many working copies of a slot; 0 never. Not in the app)
 extern int saves_test_cut;
+#endif
 
 #ifdef __cplusplus
 }

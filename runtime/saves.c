@@ -33,6 +33,9 @@ enum { SAVE_SIZE = 0x5EE0, SAVE_VERSION = 0xE };
 enum { MAX_ENTRY = 64 << 20 };         // no file of a bundle is bigger (a seed.json is about 1 MB)
 enum { MAX_MANIFEST = 1 << 20 };       // lasrecomp-saves.txt: a line a slot (a few KB even with hundreds of seeds)
 enum { MAX_SEED_FILES = 4096 };        // the files of one seed in a bundle (a seed has a few dozen)
+#ifndef MAX_SEED_BYTES                 // (tools/test_saves.py sets a small one)
+#define MAX_SEED_BYTES (256LL << 20)   // and their size together (a seed is a few MB)
+#endif
 enum { MAX_LOOSE = 256 };              // saves listed from the picked files (a save folder has 4)
 enum { NAME_MAX_SAVES = 96 };          // a file name in a save folder (savedataN.bin and its sidecars)
 
@@ -758,12 +761,18 @@ static bool import_seed(ZipReader *z, const char *seed) {
     mkdirs(ex);
     bool ok = true;
     int files = 0;
+    long long bytes = 0;
     for (int i = 0, k = zip_count(z); i < k && ok; i++) {
         ZipEntry ze;
         if (!zip_entry_at(z, i, &ze) || ze.is_dir) continue;
         Entry e = classify(ze.name);
         if (e.kind != E_SEED || strcmp(e.seed, seed)) continue;
-        if (++files > MAX_SEED_FILES) { ok = false; break; }
+        bytes += (long long)ze.size;
+        if (++files > MAX_SEED_FILES || bytes > MAX_SEED_BYTES) {
+            LOG("[saves] seed %s in the file is too big: left out\n", seed);
+            ok = false;
+            break;
+        }
         char p[700];
         if ((size_t)snprintf(p, sizeof p, "%s/%s", tmp, e.file) >= sizeof p) { ok = false; break; }
         size_t sz = 0;
@@ -838,7 +847,9 @@ void saves_recover(void) {
     if (r) closedir(r);
 }
 
+#ifdef SAVES_TEST
 int saves_test_cut;  // (tools/test_saves.c: import_slot stops dead after this many working copies, as if cut off)
+#endif
 
 // One slot, in the order runtime/services/fs.c commits a save (its mount finishes a cut-off one the same way):
 // every file of it in the bundle written as a working copy (.pending), the old files the bundle doesn't have set
@@ -882,6 +893,7 @@ static bool import_slot(ZipReader *z, const char *seed, int slot, long long mtim
         Entry en = classify(ze.name);
         if (en.kind != E_SLOT || en.slot != slot || strcmp(en.seed, seed)) continue;
         if (is_data_file(en.file) != (pass == 0)) continue;
+        if (pass == 1 && nf == 0) { ok = false; break; }  // (a sidecar with no save: never a working copy of it alone)
         if (nf == MAX_FILES || strlen(en.file) + 8 >= NAME_MAX_SAVES) { ok = false; break; }
         size_t sz = 0;
         unsigned char *b = read_entry(z, i, &sz);
@@ -891,7 +903,9 @@ static bool import_slot(ZipReader *z, const char *seed, int slot, long long mtim
         snprintf(files[nf++], NAME_MAX_SAVES, "%s", en.file);
         ok = write_file(p, b, sz);
         free(b);
+#ifdef SAVES_TEST
         if (ok && saves_test_cut > 0 && --saves_test_cut == 0) return false;  // (tools/test_saves.c: cut off here)
+#endif
     }
     int data = -1;
     for (int f = 0; f < nf; f++)
@@ -1058,6 +1072,10 @@ bool saves_is_bundle(const char *path) {
 bool saves_loose_inspect(const char *const *paths, int n, SavesLooseList *list) {
     saves_loose_free(list);
     for (int i = 0; i < n; i++) {
+        if (list->n >= MAX_LOOSE) {  // (the rest of the picked files left out, not listed as having no save)
+            LOG("[saves] %d saves listed: the other files picked are left out\n", list->n);
+            break;
+        }
         const char *p = paths[i], *bn = base_name(p);
         char why[200];
         ZipReader *z = zip_open(p, why, sizeof why);
@@ -1069,7 +1087,7 @@ bool saves_loose_inspect(const char *const *paths, int n, SavesLooseList *list) 
                 if (!zip_entry_at(z, k, &ze) || ze.is_dir || ze.is_symlink) continue;
                 int slot = loose_slot_of(base_name(ze.name));
                 if (slot < 0 || strlen(ze.name) >= sizeof f->entry) continue;
-                if (list->n >= MAX_LOOSE) break;
+                if (list->n >= MAX_LOOSE) { found++; break; }  // (full: this zip had saves, the list has no room)
                 if (!(f = loose_add(list, p))) { zip_close(z); goto no_memory; }
                 snprintf(f->name, sizeof f->name, "%s: %s", bn, ze.name);
                 snprintf(f->entry, sizeof f->entry, "%s", ze.name);
@@ -1089,7 +1107,6 @@ bool saves_loose_inspect(const char *const *paths, int n, SavesLooseList *list) 
             }
             continue;
         }
-        if (list->n >= MAX_LOOSE) break;
         if (!(f = loose_add(list, p))) goto no_memory;
         snprintf(f->name, sizeof f->name, "%s", bn);
         f->mtime = file_mtime(p);

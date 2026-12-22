@@ -22,10 +22,21 @@
 #include "test_saves_fork_zip.h"
 
 const GameVersion *game_version_of(const char *game_dir) { (void)game_dir; return NULL; }  // (no game files here)
+// (every platform: no shell; a folder's files, its folders, then itself)
 bool plat_remove_tree(const char *dir) {
-    char c[1200];
-    snprintf(c, sizeof c, "rm -rf '%s'", dir);
-    return system(c) == 0;
+    DIR *d = opendir(dir);
+    if (!d) return remove(dir) == 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char p[1200];
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) plat_remove_tree(p);
+        else remove(p);
+    }
+    closedir(d);
+    return rmdir(dir) == 0;
 }
 
 static int g_fail;
@@ -489,7 +500,10 @@ int main(void) {
         bool data_pending = exists("save/save_0/savedata1.bin.pending");
         if (exists("save/save_0/savedata1.bin.flagsx.pending")) {  // (the mount's recover_save_flags)
             if (data_pending) remove("save/save_0/savedata1.bin.flagsx.pending");
-            else rename("save/save_0/savedata1.bin.flagsx.pending", "save/save_0/savedata1.bin.flagsx");
+            else {
+                remove("save/save_0/savedata1.bin.flagsx");  // (Windows' rename never replaces)
+                rename("save/save_0/savedata1.bin.flagsx.pending", "save/save_0/savedata1.bin.flagsx");
+            }
         }
         char fl[8] = "";
         FILE *ff = fopen("save/save_0/savedata1.bin.flagsx", "rb");
@@ -520,12 +534,13 @@ int main(void) {
             write_bytes(b, "old", 3, 0);
         }
         write_bytes("backups/saves-mine.zip", "mine", 4, 0);
+        write_bytes("backups/saves-1.zip", "mine", 4, 0);  // (a player's own: sorts before every backup)
         SavesInfo ci = {0};
         CHECK(saves_inspect(cz, &ci, err, sizeof err));
         unsigned take[1] = {0x2};
         CHECK(saves_import(cz, &ci, take, err, sizeof err));
         saves_info_free(&ci);
-        CHECK(exists("backups/saves-mine.zip") && count_files("backups") == 21);
+        CHECK(exists("backups/saves-mine.zip") && exists("backups/saves-1.zip") && count_files("backups") == 22);
         DIR *d = opendir("backups");
         struct dirent *e;
         int now = 0;
@@ -535,25 +550,87 @@ int main(void) {
         CHECK(now == 1);  // (the new backup, dated now, is kept even though it sorts first)
     }
 
-    // ---- a manifest past its cap: not read (a crafted file never takes the memory)
+    // ---- a manifest past its cap: not read (a crafted file never takes the memory), though the file is otherwise a
+    // good bundle
     {
         char big[300];
         snprintf(big, sizeof big, "%s/big.zip", root);
         ZipWriter *w = zip_create(big, err, sizeof err);
+        static uint8_t bs[0x5EE0];
+        make_save(bs, 95);
+        const char *head = "ReAwakening saves 1\napp x\ngame y\nslot - 1 5\n";
         size_t n = (2 << 20) + 10;
         char *man = malloc(n);
         memset(man, '\n', n);
-        memcpy(man, "LAS Recomp saves 1\n", 19);
-        CHECK(w && zip_add_mem(w, "lasrecomp-saves.txt", man, n) && zip_finish(w));
-        free(man);
+        memcpy(man, head, strlen(head));
+        CHECK(w && zip_add_mem(w, "save/save_0/savedata1.bin", bs, sizeof bs) &&
+              zip_add_mem(w, "lasrecomp-saves.txt", man, n) && zip_finish(w));
         SavesInfo bi = {0};
-        CHECK(!saves_inspect(big, &bi, err, sizeof err));
+        CHECK(!saves_inspect(big, &bi, err, sizeof err) && strstr(err, "isn't a ReAwakening saves file"));
+        saves_info_free(&bi);
+        // the same bundle with the manifest under its cap imports (so the cap is what refused it)
+        w = zip_create(big, err, sizeof err);
+        n = 1 << 19;
+        memset(man, '\n', n);
+        memcpy(man, head, strlen(head));
+        CHECK(w && zip_add_mem(w, "save/save_0/savedata1.bin", bs, sizeof bs) &&
+              zip_add_mem(w, "lasrecomp-saves.txt", man, n) && zip_finish(w));
+        free(man);
+        CHECK(saves_inspect(big, &bi, err, sizeof err) && bi.n == 1 && bi.g[0].slots == 0x2);
         saves_info_free(&bi);
     }
 
-    char cmd[400];
-    snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
-    system(cmd);
+    // ---- a seed past its size cap (tools/test_saves.py: 1 MB here): not added, nothing left of it
+    {
+        char S[300], sz[300];
+        snprintf(S, sizeof S, "%s/S", root), snprintf(sz, sizeof sz, "%s/seedbig.zip", root);
+        mkdirs(S);
+        chdir(S);
+        ZipWriter *w = zip_create(sz, err, sizeof err);
+        static uint8_t bs[0x5EE0];
+        make_save(bs, 96);
+        static char blob[700 << 10];
+        memset(blob, 'x', sizeof blob);
+        const char *man = "ReAwakening saves 1\napp x\ngame y\nslot Huge 0 5\n";
+        CHECK(w && zip_add_mem(w, "rando/Huge/save/save_0/savedata0.bin", bs, sizeof bs) &&
+              zip_add_mem(w, "rando/Huge/seed.json", blob, sizeof blob) &&
+              zip_add_mem(w, "rando/Huge/spoiler.txt", blob, sizeof blob) &&
+              zip_add_mem(w, "lasrecomp-saves.txt", man, strlen(man)) && zip_finish(w));
+        SavesInfo si = {0};
+        CHECK(saves_inspect(sz, &si, err, sizeof err) && si.n == 1);
+        unsigned take[1] = {0x1};
+        CHECK(!saves_import(sz, &si, take, err, sizeof err) && strstr(err, "seed"));
+        CHECK(!exists("rando/Huge") && !exists("rando/Huge.import"));
+        saves_info_free(&si);
+    }
+
+    // ---- loose saves past their cap (256): the list stops there; a file picked after it gets no "no saves" row
+    {
+        char lz[300], lb[300];
+        snprintf(lz, sizeof lz, "%s/many.zip", root), snprintf(lb, sizeof lb, "%s/savedata1.bin", root);
+        ZipWriter *w = zip_create(lz, err, sizeof err);
+        static uint8_t bs[0x5EE0];
+        make_save(bs, 97);
+        bool ok = w != NULL;
+        for (int i = 0; i < 300 && ok; i++) {
+            char e[64];
+            snprintf(e, sizeof e, "s%03d/savedata0.bin", i);
+            ok = zip_add_mem(w, e, bs, sizeof bs);
+        }
+        CHECK(ok && zip_finish(w));
+        write_save(lb, 98, t0);
+        const char *picked[3] = {lz, lz, lb};
+        SavesLooseList ml = {0};
+        CHECK(saves_loose_inspect(picked, 3, &ml) && ml.n == 256);
+        int none = 0;
+        for (int i = 0; i < ml.n; i++) none += ml.f[i].problem != NULL;
+        CHECK(none == 0);
+        saves_loose_free(&ml);
+    }
+
+    chdir(root);
+    chdir("..");
+    plat_remove_tree(root);
     if (g_fail) { fprintf(stderr, "%d failed\n", g_fail); return 1; }
     printf("test_saves: all passed\n");
     return 0;

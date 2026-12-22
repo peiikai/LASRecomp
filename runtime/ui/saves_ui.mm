@@ -220,13 +220,15 @@ static const char *base_of(const char *p) {
 }
 static std::vector<char> g_same;  // per loose save: another has the same file name (shown with its path in the zip)
 static std::vector<int> g_want;   // per loose save: its own slot (savedataN.bin: N, else File 1)
+static std::vector<char> g_manual;  // per loose save: the player picked its slot (kept when the game changes)
 static const char *loose_label(int i) {
     const SavesLoose &f = g_loose.f[i];
     return !*f.entry ? f.name : g_same[i] ? f.entry : base_of(f.entry);
 }
 // Each save into its own slot (savedataN.bin: N), the first of the list where two want the same one; then the others
 // into the slots left free, an empty one of the game first (a moved save never replaces one without saying so), and
-// with none free they are left unticked. Again whenever the game changes: its saves are elsewhere.
+// with none free they are left unticked. Again whenever the game changes (its saves are elsewhere); a slot the player
+// picked stays, and goes first.
 static void loose_place(void) {
     unsigned have = g_dest.n ? g_dest.g[g_dest_game].slots : 0, used = 0;
     g_moved.assign(g_loose.n, -1);
@@ -235,8 +237,12 @@ static void loose_place(void) {
         SavesLoose &f = g_loose.f[i];
         snprintf(f.to_seed, sizeof f.to_seed, "%s", g_dest.n ? g_dest.g[g_dest_game].seed : "");
         if (g_full[i]) f.take = true, g_full[i] = 0;  // (left out for want of a slot: tried again)
-        f.to_slot = g_want[i];
-        if (f.problem || !f.take || used >> f.to_slot & 1) continue;
+        if (!g_manual[i]) f.to_slot = g_want[i];
+        else if (!f.problem && f.take) used |= 1u << f.to_slot, placed[i] = 1;  // (the player's pick, even a clash)
+    }
+    for (int i = 0; i < g_loose.n; i++) {
+        SavesLoose &f = g_loose.f[i];
+        if (g_manual[i] || f.problem || !f.take || used >> f.to_slot & 1) continue;
         used |= 1u << f.to_slot, placed[i] = 1;
     }
     for (int i = 0; i < g_loose.n; i++) {
@@ -262,7 +268,7 @@ static void loose_sort_and_place(void) {
         }
         return SDL_strcasecmp(a.name, b.name) < 0;
     });
-    g_same.assign(g_loose.n, 0), g_want.assign(g_loose.n, 0), g_full.assign(g_loose.n, 0);
+    g_same.assign(g_loose.n, 0), g_want.assign(g_loose.n, 0), g_full.assign(g_loose.n, 0), g_manual.assign(g_loose.n, 0);
     for (int i = 0; i < g_loose.n; i++) {
         g_want[i] = g_loose.f[i].to_slot;
         for (int j = 0; j < g_loose.n; j++)
@@ -576,7 +582,7 @@ void saves_popups(float s) {
                 ImGui::TableNextColumn();
                 ImGui::BeginDisabled(!f.take);
                 if (arrows("slot", &f.to_slot, SAVES_SLOTS, [](int k) { return std::string(L(saves_slot_name(k))); }, slot_w))
-                    g_moved[i] = -1;
+                    g_moved[i] = -1, g_manual[i] = 1;
                 ImGui::EndDisabled();
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
