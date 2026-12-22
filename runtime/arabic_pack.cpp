@@ -54,7 +54,8 @@ std::vector<u16> reader_text(const std::string &raw) {
             int n = b < 0xC0 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4;
             u32 c = n == 1 ? b : b & (0x7F >> n);
             for (int k = 1; k < n; k++) c = c << 6 | (at(i + k) & 0x3F);
-            out.push_back(c <= 0xFFFF ? (u16)c : 0xFFFD);
+            // (bad UTF-8 can't make a control code: a tag without its words would lead out of the text)
+            out.push_back(n == 1 || (c >= 0x80 && c <= 0xFFFF) ? (u16)c : 0xFFFD);
             i += n;
         }
     }
