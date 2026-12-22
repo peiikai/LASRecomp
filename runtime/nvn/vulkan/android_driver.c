@@ -11,9 +11,11 @@
 #include <string.h>
 
 #include "vk.h"
+#include "vk_compat.h"
 
-// Does this driver offer a Vulkan GPU at all? (Turnip v26.0.0 R8, built for the A7xx: none on an Adreno 830 - the app
-// stopped at "no Vulkan device" on every start, its settings out of reach.)
+// Does this driver offer a GPU the backend can use at all (Vulkan 1.3, or 1.1 / 1.2 with vk_compat.h's extensions)?
+// (Turnip v26.0.0 R8, built for the A7xx: none on an Adreno 830 - the app stopped at "no Vulkan device" on every start,
+// its settings out of reach.)
 static bool driver_has_gpu(PFN_vkGetInstanceProcAddr gipa) {
     PFN_vkCreateInstance create = (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance");
     if (!create) return false;
@@ -23,6 +25,8 @@ static bool driver_has_gpu(PFN_vkGetInstanceProcAddr gipa) {
     if (create(&ci, NULL, &inst) != VK_SUCCESS) return false;
     PFN_vkEnumeratePhysicalDevices enumerate = (PFN_vkEnumeratePhysicalDevices)gipa(inst, "vkEnumeratePhysicalDevices");
     PFN_vkGetPhysicalDeviceProperties props = (PFN_vkGetPhysicalDeviceProperties)gipa(inst, "vkGetPhysicalDeviceProperties");
+    PFN_vkEnumerateDeviceExtensionProperties exts =
+        (PFN_vkEnumerateDeviceExtensionProperties)gipa(inst, "vkEnumerateDeviceExtensionProperties");
     PFN_vkDestroyInstance destroy = (PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance");
     bool ok = false;
     uint32_t n = 0;
@@ -34,6 +38,12 @@ static bool driver_has_gpu(PFN_vkGetInstanceProcAddr gipa) {
                 VkPhysicalDeviceProperties p;
                 props(pd[i], &p);
                 ok = p.apiVersion >= VK_API_VERSION_1_3;
+                uint32_t ne = 0;
+                if (ok || !exts || exts(pd[i], NULL, &ne, NULL) != VK_SUCCESS) continue;
+                VkExtensionProperties *ep = calloc(ne ? ne : 1, sizeof *ep);
+                char missing[512];
+                if (ep && exts(pd[i], NULL, &ne, ep) == VK_SUCCESS) ok = vk_compat_ok(p.apiVersion, ep, ne, missing, sizeof missing);
+                free(ep);
             }
     }
     if (destroy) destroy(inst, NULL);
@@ -52,7 +62,7 @@ void vk_android_load(void) {
         LOG("[vk] driver %s: %s\n", drv, lib ? "loaded through adrenotools" : "FAILED, using the system driver");
         PFN_vkGetInstanceProcAddr g = lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
         if (lib && (!g || !driver_has_gpu(g))) {
-            LOG("[vk] driver %s: no Vulkan 1.3 GPU it supports here - using the system driver\n", drv);
+            LOG("[vk] driver %s: no GPU it supports here with Vulkan 1.3 (or 1.1 / 1.2 and the extensions) - using the system driver\n", drv);
             lib = NULL;  // (left loaded: a driver doesn't always unload cleanly)
         }
     }

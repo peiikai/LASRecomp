@@ -475,7 +475,7 @@ static void create_image(NvnTexture *t, TexBackend *b) {
         if (b->nview_fmt == 1) flags &= ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         else fl.viewFormatCount = 2, fl.pViewFormats = b->view_fmt;
     }
-    VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = fl.viewFormatCount ? &fl : NULL,
+    VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = fl.viewFormatCount && g_vk.format_list ? &fl : NULL,
                             .flags = flags, .imageType = type, .format = vf,
                             .extent = {tw, th, depth}, .mipLevels = levels, .arrayLayers = layers,
                             .samples = (VkSampleCountFlagBits)samples, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage,
@@ -1110,9 +1110,12 @@ bool vk_format_depth_compare(VkFormat f) {
     static int n;
     for (int i = 0; i < n; i++) if (fs[i] == f) return ok[i];
     VkFormatProperties3 p3 = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3};
-    VkFormatProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = &p3};
+    bool v13 = g_vk.api >= VK_API_VERSION_1_3;
+    VkFormatProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = v13 ? &p3 : NULL};
     vkGetPhysicalDeviceFormatProperties2(g_vk.phys, f, &p2);
-    bool r = (p3.optimalTilingFeatures & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT) != 0;
+    // (below 1.3 there is no such bit: a depth format that can be sampled can be compared)
+    bool r = v13 ? (p3.optimalTilingFeatures & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT) != 0
+                 : (p2.formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
     if (n < 16) { fs[n] = f; ok[n++] = r; }
     return r;
 }

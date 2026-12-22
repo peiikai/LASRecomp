@@ -303,6 +303,7 @@ without touching the installed game, your game files or your saves.
 - **[@bgevko](https://github.com/bgevko)** - an option to keep the area's music during Guardian Acorns and Pieces of Power (#642)
 - **[@kryptalivian](https://github.com/kryptalivian)** - local achievements, with a history log and in-game popups (#864)
 - **[@OtokySan](https://github.com/OtokySan)** - less graphics memory on Mac and iOS: Metal reuses finished uniform buffers instead of making new ones (#975)
+- **[@mamcjr](https://github.com/mamcjr)** - the right colours in Mabe Village's phone booth on Mali phones whose driver allows only 16 vertex bindings (#1075), and Android on Vulkan 1.1 and 1.2 drivers that have the extensions for 1.3 (#1078)
 
 **Mobile ports** - special thanks to the people who brought the game to phones and tablets:
 - Android: **[@Nycolazs](https://github.com/Nycolazs)** ([LASRecomp-Android-Plus](https://github.com/Nycolazs/LASRecomp-Android-Plus))

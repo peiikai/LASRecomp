@@ -132,12 +132,21 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_condvar.c -o build/test-condvar
           build/test-condvar
+      - name: Folder listings (runtime/platform/dirent_compat.h)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
+          build/test-dirent-compat build/dt
       - name: Soft page write tracking (#883, a page armed again while a write waits for it)
         run: |
           clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
           build/test-soft-tracking
       - name: Settings regression tests
         run: python3 tools/test_settings.py
+      - name: AppImage app menu entry (#457, runtime/desktop_entry.c)
+        run: |
+          clang -O1 -Wall -Wextra -Werror -I runtime tools/test_desktop_entry.c runtime/desktop_entry.c -o build/test-desktop-entry
+          rm -rf build/desktop-test && mkdir -p build/desktop-test
+          build/test-desktop-entry build/desktop-test
       - name: Game-files delete guard (links, outside the data folder)
         run: DEPS="$HOME/sdl3" python3 tools/test_delete_guard.py
       - name: Game-file links never change the player's files
@@ -292,6 +301,10 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_condvar.c -o build/test-condvar
           build/test-condvar
+      - name: Folder listings (runtime/platform/dirent_compat.h)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
+          build/test-dirent-compat build/dt
       - name: Soft page write tracking (#883, a page armed again while a write waits for it)
         run: |
           clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
@@ -411,6 +424,10 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_condvar.c -o build/test-condvar
           build/test-condvar
+      - name: Folder listings (runtime/platform/dirent_compat.h)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
+          build/test-dirent-compat build/dt
       - name: Settings regression tests
         run: python3 tools/test_settings.py
       - name: Game-files delete guard (links, outside the data folder)
@@ -670,6 +687,10 @@ jobs:
           clang -std=gnu11 -O1 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
             tools/test_windows_lazy_commit.c -lwinmm -lole32 -lshell32 -o build/test-lazy-commit.exe
           build/test-lazy-commit.exe
+      - name: Folder listings with names over 259 UTF-8 bytes (mingw's readdir ended the program)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat.exe
+          build/test-dirent-compat.exe build/dt
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
         env:
@@ -798,6 +819,10 @@ jobs:
           clang -pthread -std=gnu11 -O1 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
             tools/test_windows_lazy_commit.c -lwinmm -lole32 -lshell32 -o build/test-lazy-commit.exe
           build/test-lazy-commit.exe
+      - name: Folder listings with names over 259 UTF-8 bytes (mingw's readdir ended the program)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat.exe
+          build/test-dirent-compat.exe build/dt
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
         env:
