@@ -86,6 +86,8 @@ cp third_party/fonts/Baloo2/OFL.txt "$APP/Baloo2-OFL.txt"
 # last-resort ones, as the desktop packages ship them
 cp third_party/fonts/BIZUDPGothic/BIZUDPGothic-Regular.ttf "$APP/"
 cp third_party/fonts/BIZUDPGothic/OFL.txt "$APP/BIZUDPGothic-OFL.txt"
+cp third_party/fonts/NotoSansCJK/NotoSans{KR,SC,TC}-Regular-Subset.ttf "$APP/"  # (Korean, Chinese: #1099)
+cp third_party/fonts/NotoSansCJK/OFL.txt "$APP/NotoSansCJK-OFL.txt"
 cp third_party/fonts/DejaVu/DejaVuSans.ttf third_party/fonts/DejaVu/DejaVuSans-Bold.ttf "$APP/"
 cp third_party/fonts/DejaVu/LICENSE "$APP/DejaVu-LICENSE.txt"
 # LICENSES/: the texts of what the app links or embeds, unlike the desktops' dynamic libraries and separate
