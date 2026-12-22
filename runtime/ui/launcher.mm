@@ -12,7 +12,7 @@
 #endif
 #include <SDL3/SDL.h>
 #include <ctype.h>
-#include <dirent.h>
+#include "../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <limits.h>
 #include <pthread.h>
 #include <signal.h>

@@ -5651,6 +5651,7 @@ static bool hud_bars_clear(void) {  // (false: not at the window's image yet, e.
 static void draw_copy(id<MTLTexture> s, int sx0, int sy0, int sw, int sh, id<MTLTexture> d, int dx0, int dy0, int dw, int dh,
                       bool linear, bool mirror_y);
 id<MTLTexture> renderer_cut_post(id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy, id<MTLTexture> *aa);
+id<MTLTexture> renderer_cut_smaa(id<MTLCommandBuffer> cb, id<MTLTexture> in);
 id<MTLTexture> renderer_raw_view(id<MTLTexture> t);
 static void sharp_ui_cut(void) {
     NvnTexture *t = cut_tex;
@@ -5664,9 +5665,12 @@ static void sharp_ui_cut(void) {
     NSUInteger cw = (NSUInteger)lroundf(t->width * cut_sx), ch = (NSUInteger)lroundf(t->height * cut_sy);
     cw = cw < 1 ? 1 : cw > img.width ? img.width : cw;
     ch = ch < 1 ? 1 : ch > img.height ? img.height : ch;
-    if (cw == img.width && ch == img.height) return;  // (not enlarged after all: drawn at its size)
+    // Not enlarged after all (Dynamic at its top, 1.0): drawn at its size. The present skips SMAA for a window-size
+    // image, so with SMAA on the cut still anti-aliases it in place.
+    bool same = cw == img.width && ch == img.height;
+    if (same && g_settings.antialias != AA_SMAA) return;
     static uint64_t nlog;
-    if (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI"))
+    if (!same && (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI")))
         LOG("[sharp-ui] frame %llu cut %lux%lu -> %lux%lu\n", (unsigned long long)renderer_exec_frame(), (unsigned long)cw,
             (unsigned long)ch, (unsigned long)img.width, (unsigned long)img.height);
     void (^cut)(void) = ^{
@@ -5696,7 +5700,9 @@ static void sharp_ui_cut(void) {
         if (mx > 0 && my > 0) draw_copy(img, (int)cw - 1, (int)ch - 1, 1, 1, lo, (int)cw, (int)ch, mx, my, false, false);
         tape_mute--;
         id<MTLTexture> aa = lo;
-        id<MTLTexture> up = renderer_cut_post(cb(), lo, (float)cw / img.width, (float)ch / img.height, &aa);
+        id<MTLTexture> up = nil;
+        if (same) aa = renderer_cut_smaa(cb(), lo);
+        else up = renderer_cut_post(cb(), lo, (float)cw / img.width, (float)ch / img.height, &aa);
         if (up) {
             bl = [cb() blitCommandEncoder];
             [bl copyFromTexture:up sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
