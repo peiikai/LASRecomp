@@ -3,7 +3,7 @@
 // Switching seeds reboots the game in place (game data is read at boot: runtime/main.c), the window stays; each seed
 // keeps its own save slots.
 #include <ctype.h>
-#include <dirent.h>
+#include "../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
