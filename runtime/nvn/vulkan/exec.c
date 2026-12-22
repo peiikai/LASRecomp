@@ -8616,10 +8616,13 @@ static void sharp_ui_cut(void) {
     uint32_t cw = (uint32_t)lroundf(t->width * cut_sx), ch = (uint32_t)lroundf(t->height * cut_sy);
     cw = cw < 1 ? 1 : cw > b->width ? b->width : cw;
     ch = ch < 1 ? 1 : ch > b->height ? b->height : ch;
-    if (cw == b->width && ch == b->height) return;  // (not enlarged after all: drawn at its size)
+    // Not enlarged after all (Dynamic at its top, 1.0): drawn at its size. post_process skips SMAA for a window-size
+    // image, so with SMAA on the cut still anti-aliases it in place.
+    bool same = cw == b->width && ch == b->height;
+    if (same && g_settings.antialias != AA_SMAA) return;
     static uint64_t nlog;
-    if (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI"))
-        LOG("[sharp-ui] frame %llu cut %ux%u -> %ux%u\n", (unsigned long long)renderer_present_count(), cw, ch, b->width, b->height);
+    if (!same && (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI")))
+        LOG("[sharp-ui] frame %llu cut %ux%u -> %ux%u\n", (unsigned long long)renderer_exec_frame(), cw, ch, b->width, b->height);
     vk_end_pass();
     VkCommandBuffer cb = vk_cmd();
     VkImageView v = raw_view(b);
@@ -8640,8 +8643,9 @@ static void sharp_ui_cut(void) {
         post_area_w = post_area_h = 0;
         v = post_view(out);
     }
-    TexBackend *up = post_image(POST_CUT_BASE + 3, b->width, b->height);
-    if (g_settings.upscaler == UPSCALE_FSR1) {
+    TexBackend *up = same ? NULL : post_image(POST_CUT_BASE + 3, b->width, b->height);
+    if (same) {  // (SMAA alone: copied back below)
+    } else if (g_settings.upscaler == UPSCALE_FSR1) {
         float iw = (float)cw, ih = (float)ch;
         float pe[8] = {iw / w, ih / h, 0.5f * iw / w - 0.5f, 0.5f * ih / h - 0.5f, iw, ih};
         VkImageView ei[3] = {v};
@@ -8652,7 +8656,8 @@ static void sharp_ui_cut(void) {
         post_pass(cb, "rcas.frag", ri_, 1, r, pr, false);
         up = r;
     } else {
-        float ps[8] = {(float)cw / b->width / w, (float)ch / b->height / h};
+        // (b.xy: the last texel centre of the composite's part, so the bilinear taps never reach past it)
+        float ps[8] = {(float)cw / b->width / w, (float)ch / b->height / h, 0, 0, (cw - 0.5f) / w, (ch - 0.5f) / h};
         VkImageView si[3] = {v};
         post_pass(cb, "scale.frag", si, 1, up, ps, false);
     }
@@ -8660,7 +8665,7 @@ static void sharp_ui_cut(void) {
                  : b->format == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM : b->format;
     post_dst_view = raw_view(b), post_dst_fmt = raw;
     float pc[8] = {1.0f / w, 1.0f / h};
-    VkImageView ci[3] = {post_view(up)};
+    VkImageView ci[3] = {up ? post_view(up) : v};
     post_pass(cb, "scale.frag", ci, 1, b, pc, false);
     post_dst_view = VK_NULL_HANDLE;
     vk_full_barrier(cb);
@@ -8672,11 +8677,11 @@ static TexBackend *sharp_ui_depth(NvnTexture *d, TexBackend *db, NvnTexture *c, 
     static TexBackend ds;
     static NvnTexture *ds_src;
     static uint64_t ds_frame;
-    uint64_t frame = renderer_present_count();
+    // (the render thread's frame, as metal.m: an in-between's replay has its own, so its scene depth is copied once)
+    uint64_t frame = renderer_exec_frame();
     if (db->samples != 1 || db->levels < 1) return NULL;
-    if (ds.image && ds_src == d && ds_frame == frame && !g_interp_replaying && ds.width == w && ds.height == h &&
-        ds.format == db->format)
-        return &ds;  // (an in-between's replay drew its own scene depth: copied again)
+    if (ds.image && ds_src == d && ds_frame == frame && ds.width == w && ds.height == h && ds.format == db->format)
+        return &ds;
     if (ds.image && (ds.width != w || ds.height != h || ds.format != db->format)) {
         vk_views_forget(&ds);
         vk_defer_image(ds.image, ds.mem);

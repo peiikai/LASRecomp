@@ -438,7 +438,11 @@ static const char *builtin_src(const char *name, int *stage) {
                "layout(set = 0, binding = 0) uniform sampler2D t;\n"
                "layout(push_constant) uniform P { vec4 a; vec4 b; } pc;\n"
                "layout(location = 0) out vec4 o;\n"
-               "void main() { o = vec4(texture(t, gl_FragCoord.xy * pc.a.xy).rgb, 1.0); }\n";
+               "void main() {\n"
+               "  vec2 uv = gl_FragCoord.xy * pc.a.xy;\n"
+               "  if (pc.b.x > 0.0) uv = min(uv, pc.b.xy);  // (b.xy: a clamp, the source's last texel centre)\n"
+               "  o = vec4(texture(t, uv).rgb, 1.0);\n"
+               "}\n";
     }
     if (!strcmp(name, "easu.frag")) {
         *stage = STAGE_FRAGMENT;

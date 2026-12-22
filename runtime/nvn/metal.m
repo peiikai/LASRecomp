@@ -1204,6 +1204,8 @@ id<MTLTexture> renderer_cut_post(id<MTLCommandBuffer> cb, id<MTLTexture> in, NSU
     *aa = in;
     return metalfx_upscale(POST_CUT, cb, in, 1, 1, w, h) ? metalfx_encode(POST_CUT, cb, in, 1, 1) : nil;
 }
+// The cut at the image's own size (Dynamic at 1.0): SMAA alone.
+id<MTLTexture> renderer_cut_smaa(id<MTLCommandBuffer> cb, id<MTLTexture> in) { return smaa_encode(POST_CUT, cb, in, 1, 1); }
 
 static id<MTLTexture> metalfx_encode(int k, id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy) {
 #ifdef HAVE_METALFX
