@@ -724,7 +724,13 @@ static void row_skip_tarin_intro(void) {
 }
 
 // ---- the categories' rows
-static void rows_global(void) { row_skip_tarin_intro(); }
+// Global: the player's own rows, for every seed (user 2026-12-22: the Check Tracker from General and the door letters
+// from World too). The door letters stay open here: they apply to any room shuffle seed played later.
+static void rows_global(void) {
+    row_skip_tarin_intro();
+    row_tracker();
+    row_door_letters(true);
+}
 
 static void rows_general(void) {
     {  // starting items (part of the seed)
@@ -743,7 +749,6 @@ static void rows_general(void) {
                "The tunic effects stack, so with both tunics Link has double defense and double attack.");
     opt_toggle("Disable Guardian Acorns / Pieces of Power", &g_opts.no_buffs, false,
                "Disables Guardian Acorns and Pieces of Power from spawning.");
-    row_tracker();
     opt_toggle("Fast Egg", &g_opts.fast_egg, true, "First drop in the Wind Fish Egg drops you to the boss.");
 }
 
@@ -895,7 +900,6 @@ static void rows_world(float scale) {
                        "Experimental. Shuffles dungeon rooms, creating new layouts."))
             g_opts.room_shuffle = ids[i];
     }
-    row_door_letters(g_opts.room_shuffle != 0);
     opt_toggle("Shuffle instruments", &g_opts.shuffle_instruments, false,
                "The Siren Instruments are items in the pool instead of each dungeon's reward.");
     opt_toggle("Open Mabe Village", &g_opts.open_mabe, false, "Mabe Village's paths are open from the start.");
