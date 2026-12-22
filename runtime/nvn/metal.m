@@ -1202,13 +1202,13 @@ static id<MTLTexture> smaa_encode(int k, id<MTLCommandBuffer> cb, id<MTLTexture>
 
 static id<MTLTexture> metalfx_encode(int k, id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy);
 id<MTLTexture> renderer_raw_view(id<MTLTexture> t) { return t ? raw_view(t) : nil; }
-// Sharp UI, the cut (renderer.m sharp_ui_cut): SMAA and MetalFX on the scene's composite alone (`in`, the render scale's
-// size) for a w x h window-size image. Returns the upscaled image, or nil when the caller scales *aa (the anti-aliased
-// image, else `in`) itself: Bilinear, or no MetalFX.
-id<MTLTexture> renderer_cut_post(id<MTLCommandBuffer> cb, id<MTLTexture> in, NSUInteger w, NSUInteger h, id<MTLTexture> *aa) {
-    if (g_settings.antialias == AA_SMAA) in = smaa_encode(POST_CUT, cb, in, 1, 1);
+// Sharp UI, the cut (renderer.m sharp_ui_cut): SMAA and MetalFX on the scene's composite alone, in the top-left fx x fy
+// part of `in` (the window image's size), upscaled to the whole of it. Returns the upscaled image, or nil when the
+// caller scales *aa (the anti-aliased image, else `in`) itself: Bilinear, or no MetalFX.
+id<MTLTexture> renderer_cut_post(id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy, id<MTLTexture> *aa) {
+    if (g_settings.antialias == AA_SMAA) in = smaa_encode(POST_CUT, cb, in, fx, fy);
     *aa = in;
-    return metalfx_upscale(POST_CUT, cb, in, 1, 1, w, h) ? metalfx_encode(POST_CUT, cb, in, 1, 1) : nil;
+    return metalfx_upscale(POST_CUT, cb, in, fx, fy, in.width, in.height) ? metalfx_encode(POST_CUT, cb, in, fx, fy) : nil;
 }
 
 static id<MTLTexture> metalfx_encode(int k, id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy) {
