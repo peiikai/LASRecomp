@@ -349,6 +349,7 @@ static bool settings_apply(const char *key, const char *val) {
     else if (!strcmp(key, "popups_asked")) g_settings.popups_asked = atoi(val) != 0;
     else if (!strcmp(key, "onedrive_kept")) g_settings.onedrive_kept = atoi(val) != 0;
     else if (!strcmp(key, "crash_reports")) g_settings.crash_reports = atoi(val) > 0 ? 1 : atoi(val) == 0 ? 0 : -1;
+    else if (!strcmp(key, "desktop_asked")) g_settings.desktop_asked = atoi(val) != 0;
     else if (!strcmp(key, "old_app_asked")) g_settings.old_app_asked = atoi(val) != 0;
     else if (!strcmp(key, "chaos_letters"))
         g_settings.chaos_letters = !strcmp(val, "off") ? CHAOS_LETTERS_OFF : !strcmp(val, "explored") ? CHAOS_LETTERS_EXPLORED : CHAOS_LETTERS_MAP;
@@ -669,6 +670,9 @@ static void write_settings(FILE *f) {
     fprintf(f, "popups_asked = %d\n", g_settings.popups_asked);
     fprintf(f, "onedrive_kept = %d\n", g_settings.onedrive_kept);
     fprintf(f, "old_app_asked = %d\n", g_settings.old_app_asked);
+#if defined(__linux__) && !defined(__ANDROID__)
+    fprintf(f, "desktop_asked = %d\n", g_settings.desktop_asked);
+#endif
     fprintf(f, "crash_reports = %d\n", g_settings.crash_reports);
     static const char *const letters[] = {"off", "explored", "map"};
     fprintf(f, "chaos_letters = %s\n", letters[g_settings.chaos_letters]);

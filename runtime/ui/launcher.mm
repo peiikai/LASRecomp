@@ -180,6 +180,7 @@ extern "C" const char *larecomp_version(void) { return LARECOMP_VERSION; }  // (
 #include "update.h"
 #include "sparkle.h"
 #include "old_app.h"
+#include "../desktop_entry.h"
 
 static std::string g_update_tag;   // a newer release's tag (g_update_lock)
 static std::string g_update_json;  // the releases list it came from (the dialog's changelog)
@@ -920,6 +921,41 @@ static void old_app_card(float s, float w) {
     g_settings.old_app_asked = true;
     settings_save();
     g_old_app_state = 0;
+}
+
+// ------------------------------------------------------------------ Linux AppImage: the app menu entry (#457)
+// runtime/desktop_entry.h. Asked once on the start screen (settings.desktop_asked), same corner as the cards above;
+// Settings > Prelaunch adds or removes it later. Every start from the AppImage brings an entry of ours up to date.
+static int g_desktop = -1;       // desktop_entry_state(), once per launch (-1: not checked yet)
+static bool g_desktop_card;      // asking
+static void desktop_add(void) {
+    if (!desktop_entry_add()) g_notice = L("Couldn't add ReAwakening to the app menu.");
+    g_desktop = desktop_entry_state();
+}
+static void desktop_card(float s, float w) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.03f, 0.04f, 0.05f, 0.86f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14 * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24 * s, 18 * s));
+    ImGui::BeginChild("##desktop", ImVec2(w, 0), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY,
+                      ImGuiWindowFlags_NavFlattened);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "%s", L("Add ReAwakening to your app menu?"));
+    ImGui::TextColored(ImVec4(0.86f, 0.85f, 0.80f, 1), "%s", L("You can change this any time in Settings."));
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 4 * s));
+    int r = 0;
+    if (ImGui::Button(L("Add"))) r = 1;
+    ImGui::SameLine();
+    if (ImGui::Button(L("Not now"))) r = 2;
+    ImGui::EndChild();
+    if (!r) return;
+    if (r == 1) desktop_add();
+    else fprintf(stderr, "[launcher] app menu entry: not now\n");
+    g_settings.desktop_asked = true;
+    settings_save();
+    g_desktop_card = false;
 }
 
 
@@ -2340,6 +2376,17 @@ static void prelaunch_tab(float sc) {
     }
 #endif
     storage_rows(false);  // where all of it is kept (as the setup window's Storage row)
+    if (g_desktop == DESKTOP_ABSENT || g_desktop == DESKTOP_OURS) {  // (Linux AppImage only: runtime/desktop_entry.h)
+        opt_section("App menu");
+        if (g_desktop == DESKTOP_ABSENT) {
+            if (opt_action("Add to app menu", "", "Puts ReAwakening and its icon in your desktop's app menu.", true))
+                desktop_add();
+        } else if (opt_action("Remove from app menu", "", "Takes ReAwakening out of your desktop's app menu. The AppImage "
+                              "stays where it is.", true)) {
+            if (!desktop_entry_remove()) g_notice = L("Couldn't remove ReAwakening from the app menu.");
+            g_desktop = desktop_entry_state();
+        }
+    }
 #ifdef __ANDROID__
     driver_rows();
 #endif
@@ -2709,6 +2756,13 @@ extern "C" void launcher_run(const char *root) {
         fprintf(stderr, "[launcher] delete %.1f GB: %s -> %s\n", gb, ok ? "ok" : "refused", status.c_str());
         if (!status.empty()) { g_bg = 0; page = SETUP; }
     }
+    if (g_desktop < 0) {  // (once per launch: our entry kept up to date, or the one-time question)
+        g_desktop = desktop_entry_state();
+        if (g_desktop == DESKTOP_OURS) desktop_entry_refresh();
+        g_desktop_card = g_desktop == DESKTOP_ABSENT && !g_settings.desktop_asked;
+        if (g_desktop != DESKTOP_NONE) fprintf(stderr, "[launcher] app menu entry: %s\n", g_desktop == DESKTOP_OURS ? "ours" :
+                                                g_desktop == DESKTOP_OTHER ? "added another way" : "none");
+    }
     if (g_old_app_state < 0) {  // (once per launch, as the OneDrive check)
         g_old_app = g_settings.old_app_asked ? "" : old_app_find();
         g_old_app_state = !g_old_app.empty();
@@ -2739,11 +2793,12 @@ extern "C" void launcher_run(const char *root) {
         static bool skip_once;
         bool first = !skip_once;  // (later ones: Return to Launcher, the whole start screen)
         bool can = g_menu_skip_ok && first && g_settings.skip_menu && status.empty() && !g_busy && page == MAIN &&
-                   g_settings.aspect_asked && g_old_app_state == 0 && g_notice.empty() && !crashreport_should_ask();
+                   g_settings.aspect_asked && g_old_app_state == 0 && !g_desktop_card && g_notice.empty() &&
+                   !crashreport_should_ask();
         skip_once = true;
         if (g_menu_skip_ok && g_settings.skip_menu && !can && first)
             fprintf(stderr, "[launcher] Skip ReAwakening Menu: the start screen this time (%s)\n",
-                    !status.empty() || g_busy ? "game files not ready" : g_old_app_state || !g_notice.empty() ? "a notice"
+                    !status.empty() || g_busy ? "game files not ready" : g_old_app_state || g_desktop_card || !g_notice.empty() ? "a notice"
                     : !g_settings.aspect_asked ? "the aspect ratio question" : "the crash reports question");
         g_prep_only = can;
         if (can) {
@@ -3553,6 +3608,10 @@ extern "C" void launcher_run(const char *root) {
                 float w = fminf(ds.x * 0.42f, 560 * s);
                 ImGui::SetCursorPos(ImVec2(ds.x - w - fmaxf(60 * s, safe_r + 30 * s), 60 * s + safe_t));
                 old_app_card(s, w);
+            } else if (g_desktop_card) {
+                float w = fminf(ds.x * 0.42f, 560 * s);
+                ImGui::SetCursorPos(ImVec2(ds.x - w - fmaxf(60 * s, safe_r + 30 * s), 60 * s + safe_t));
+                desktop_card(s, w);
             }
             if (const char *f = getenv("LARECOMP_LAUNCHER_FONT")) {  // (test) which typeface this window shows
                 const char *b = strrchr(f, '/');
