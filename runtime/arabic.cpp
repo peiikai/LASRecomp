@@ -5,8 +5,9 @@
 #include "game_addresses.h"
 extern "C" {
 #include "cpu.h"
-#include "language_pack.h"
+#include "rtl_layout.h"
 void guest_call(Cpu *, uint64_t);
+bool g_rtl_layout;
 }
 
 namespace {
@@ -498,7 +499,7 @@ static void textbox_end(Writer* w, const TextBox* tb) {
 
 extern "C" int rt_arabic(Cpu* c, uint64_t site) {
     // Zero runs the original instruction. Check before reading guest memory or creating thread-local state.
-    if (!language_pack_arabic()) return 0;
+    if (!g_rtl_layout) return 0;
     if (site == GA(ARABIC_READ_SITE)) {
         // mov w0,w8 after the reader advanced x9 by one UTF-16 unit. Leave the store and return intact.
         c->x[8] = read_char((void*)c->x[0], (const u16*)c->x[9] - 1, (u32)c->x[8]);

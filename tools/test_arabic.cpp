@@ -58,9 +58,8 @@ extern "C" void guest_call(Cpu *c, uint64_t target) {
 
 // A zero result leaves the original instruction in charge. Check its inputs and the existing layout
 // byte for byte, including a colour tag, a button icon and an Arabic character in a player name.
-static void check_passthrough(const char *language) {
-    language_pack_select(language);
-    assert(!language_pack_arabic());
+static void check_passthrough() {
+    assert(!g_rtl_layout);
     const u16 original[] = {'P', 'l', 'a', 'y', ' ', 14, 0, 3, 2, 1, 0xe001, 15, 0, 3,
                             0x00e9, 0x65e5, 0x672c, '1', '2', 0x628, 0};
     u16 text[sizeof original / sizeof *original];
@@ -105,20 +104,14 @@ static void check_passthrough(const char *language) {
     assert(buf.count == 1 && writer.cursor_x == 23 && !passes && requests.empty());
 }
 
-int main(int argc, char **) {
+int main() {
     int id = 0;
 #define GA_ADDR(name, value) sites.name = ++id;
 #include "../runtime/game_addresses/patches_v1_0_0.h"
 #include "../runtime/game_addresses/runtime_v1_0_0.h"
 #undef GA_ADDR
-    check_passthrough("en-US");
-    check_passthrough("ja");
-    language_pack_select("ar");
-    if (argc > 1) {
-        check_passthrough("ar");
-        return 0;
-    }
-    assert(language_pack_arabic());
+    check_passthrough();
+    g_rtl_layout = true;  // (the flag alone turns the hooks on: this test has no language pack)
     Cpu c = {};
     u16 tagged[] = {0x628, 14, 1, 2, 2, 99, 0x644, 0x64e, 0x627, 0};
     assert(read(&c, tagged, 16) == 0xfe91);
