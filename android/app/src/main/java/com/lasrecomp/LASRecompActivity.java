@@ -171,6 +171,9 @@ public class LASRecompActivity extends SDLActivity {
     private static boolean dlgDone;
     private static String dlgText;
     private static LASRecompActivity self;
+    private static boolean dlgRetry;  // (the start check, android_driver.c: Close is "Try again", and goes on)
+
+    public static void driverDialogRetry(boolean on) { dlgRetry = on; }
 
     public static boolean driverErrorDialog(String text) {
         LASRecompActivity a = self;
@@ -238,7 +241,7 @@ public class LASRecompActivity extends SDLActivity {
                     showDriverError("The file picker couldn't open.");
                 }
             });
-        b.setNegativeButton("Close", (d, w) -> {
+        b.setNegativeButton(dlgRetry ? "Try again" : "Close", (d, w) -> {
             synchronized (dlgLock) { dlgDone = true; dlgLock.notifyAll(); }
         });
         File[] custom = new File(getExternalFilesDir(null), "drivers").listFiles((dir, n) -> n.endsWith(".so") || n.endsWith(".zip"));

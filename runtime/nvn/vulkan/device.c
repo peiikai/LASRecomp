@@ -2087,6 +2087,9 @@ static void exit_after_shot(void) {
 void backend_quit(void) {
     static atomic_flag once = ATOMIC_FLAG_INIT;
     if (atomic_flag_test_and_set(&once)) return;
+#ifdef __ANDROID__
+    vk_android_start_ok();  // (a quit is no failed start: android_driver.c)
+#endif
     static int trace = -1;
     if (trace < 0) trace = getenv("LARECOMP_VK_TRACE") != NULL;
     if (trace) LOG("[vk] quit: stopping the render thread\n");
@@ -2122,6 +2125,7 @@ bool ui_in_background(void) { return false; }
 // (ui_run's SDL_WaitEventTimeout). Issue #767.
 static bool SDLCALL background_watch(void *ud, SDL_Event *e) {
     (void)ud;
+    if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) vk_android_start_ok();  // (the driver package started: android_driver.c)
     if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND && g_vk.dev) {
         vk_pipeline_cache_save();
         settings_save();

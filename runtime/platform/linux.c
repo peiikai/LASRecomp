@@ -605,10 +605,14 @@ const char *plat_symbol(uint64_t pc, uint64_t *offset) {
 #ifdef __ANDROID__
 #include "android_storage.h"
 bool rt_fatal_is_driver(void);  // runtime/crash_explain.c
+void vk_android_start_ok(void);  // runtime/nvn/vulkan/android_driver.c
 #endif
 void plat_fatal_notice(void) {
     char text[1600];
     rt_crash_explain(text, sizeof text, g_log_path);
+#ifdef __ANDROID__
+    vk_android_start_ok();  // (the error has its own message: not a silent end, android_driver.c)
+#endif
     if (!g_log_path[0]) return;
     fflush(stderr);
 #ifdef __ANDROID__
