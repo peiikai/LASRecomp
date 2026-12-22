@@ -89,6 +89,22 @@ bool android_driver_error_dialog(const char *text) {
     return shown;
 }
 
+// The driver error dialog's Close button as "Try again" (on) or Close (off): the start check (android_driver.c), where
+// returning goes on with the same package
+void android_driver_dialog_retry(bool on) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = (jobject)SDL_GetAndroidActivity();
+    if (!env || !act) return;
+    jclass c = (*env)->GetObjectClass(env, act);
+    jmethodID m = c ? (*env)->GetStaticMethodID(env, c, "driverDialogRetry", "(Z)V") : NULL;
+    if (m) {
+        (*env)->CallStaticVoidMethod(env, c, m, (jboolean)on);
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    } else (*env)->ExceptionClear(env);
+    if (c) (*env)->DeleteLocalRef(env, c);
+    (*env)->DeleteLocalRef(env, act);
+}
+
 bool android_fetch(const char *url, const char *out, const char *user_agent) {
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();  // (attaches the update check's thread)
     jobject act = (jobject)SDL_GetAndroidActivity();

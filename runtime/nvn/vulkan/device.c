@@ -2122,6 +2122,7 @@ bool ui_in_background(void) { return false; }
 // (ui_run's SDL_WaitEventTimeout). Issue #767.
 static bool SDLCALL background_watch(void *ud, SDL_Event *e) {
     (void)ud;
+    if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) vk_android_start_ok("the app went to the background");  // (android_driver.c)
     if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND && g_vk.dev) {
         vk_pipeline_cache_save();
         settings_save();
@@ -2226,6 +2227,9 @@ int ui_run(void) {
                 input_rumble_stop();
                 input_led_stop();
                 LOG("window closed\n");
+#ifdef __ANDROID__
+                vk_android_start_ok("quit");  // (here, not in backend_quit: that also runs from atexit, android_driver.c)
+#endif
                 backend_quit();  // (before exit(): see there)
                 exit(0);
             }

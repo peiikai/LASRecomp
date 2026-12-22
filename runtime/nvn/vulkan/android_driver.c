@@ -6,9 +6,12 @@
 #ifdef __ANDROID__
 #include <adrenotools/driver.h>
 #include <dlfcn.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "vk.h"
 
@@ -40,10 +43,72 @@ static bool driver_has_gpu(PFN_vkGetInstanceProcAddr gipa) {
     return ok;
 }
 
+// ---- the start check (issue #1097): a driver package that ends the app at its first frames, without a crash the
+// runtime sees (a Turnip build on a Snapdragon 888 closed it right after the start screen's first frame, nothing in
+// the log; every start the same, and the Settings rows that change the driver were out of reach). A file in internal
+// storage names the package before it is loaded, and goes once the app has run START_OK_S seconds, went to the
+// background, quit (the window's quit event, not every exit(): a driver can end the process with exit(), which runs
+// atexit), or reported an error of its own (vk_android_start_ok); a restart by the app removes it too
+// (LASRecompActivity.restartApp). Still there at the next start with the
+// same package: the last start ended without a word - the driver error dialog, which can choose another package or
+// the phone's own driver; "Try again" starts with this one anyway. <internal files>/driver_start_check.
+#define START_OK_S 30
+static char start_check[1024];
+static atomic_bool start_armed;  // (the file is there: cleared once, from whichever thread gets there first)
+
+void android_driver_dialog_retry(bool on);  // runtime/platform/android_storage.c: the dialog's Close is "Try again"
+bool android_driver_error_dialog(const char *text);
+
+void vk_android_start_ok(const char *why) {
+    if (atomic_exchange(&start_armed, false) && !unlink(start_check)) LOG("[vk] driver start check cleared: %s\n", why);
+}
+static void *start_ok_later(void *arg) {
+    (void)arg;
+    sleep(START_OK_S);
+    vk_android_start_ok("the driver package got through its start");
+    return NULL;
+}
+
+static void start_check_begin(const char *drv) {
+    const char *at = strstr(drv, "/drivers/");  // (<internal files>/drivers/<package>/<library>, LASRecompActivity.customDriver)
+    if (!at || (size_t)snprintf(start_check, sizeof start_check, "%.*s/driver_start_check", (int)(at - drv), drv) >= sizeof start_check) {
+        start_check[0] = 0;
+        return;
+    }
+    char last[1024] = "";
+    FILE *f = fopen(start_check, "r");
+    if (f) {
+        if (!fgets(last, sizeof last, f)) last[0] = 0;
+        fclose(f);
+    }
+    if (!strcmp(last, drv)) {
+        const char *pkg = at + strlen("/drivers/");
+        char name[256], text[1024];
+        const char *end = strchr(pkg, '/');
+        snprintf(name, sizeof name, "%.*s", end ? (int)(end - pkg) : (int)strlen(pkg), pkg);
+        LOG("[vk] driver %s: the last start with it ended without an error message - asking which driver to use\n", drv);
+        snprintf(text, sizeof text,
+                 "The app closed during its last start, while it used the graphics driver package \"%s\". That package "
+                 "may not work on this phone.\n\nChoose another driver package, go back to the phone's own driver, or "
+                 "try this one again.", name);
+        android_driver_dialog_retry(true);
+        android_driver_error_dialog(text);  // (returns on "Try again"; the other two start the app again)
+        android_driver_dialog_retry(false);
+    }
+    f = fopen(start_check, "w");
+    if (!f) { start_check[0] = 0; return; }
+    fputs(drv, f);
+    fclose(f);
+    atomic_store(&start_armed, true);
+    pthread_t t;
+    if (!pthread_create(&t, NULL, start_ok_later, NULL)) pthread_detach(t);
+}
+
 void vk_android_load(void) {
     void *lib = NULL;
     const char *drv = getenv("LARECOMP_VK_DRIVER"), *hooks = getenv("LARECOMP_NATIVE_LIB_DIR");
     if (drv && *drv && hooks && *hooks) {
+        start_check_begin(drv);
         const char *slash = strrchr(drv, '/');
         char dir[1024];
         if (slash && (size_t)snprintf(dir, sizeof dir, "%.*s/", (int)(slash - drv), drv) < sizeof dir)
@@ -55,6 +120,7 @@ void vk_android_load(void) {
             LOG("[vk] driver %s: no Vulkan 1.3 GPU it supports here - using the system driver\n", drv);
             lib = NULL;  // (left loaded: a driver doesn't always unload cleanly)
         }
+        if (!lib) vk_android_start_ok("the system driver in use");  // (the system's driver after all: not the package's start)
     }
     // (what is in use, for the start screen's Graphics driver row: the package's library, or "" for the system's)
     setenv("LARECOMP_VK_DRIVER_IN_USE", lib && drv ? (strrchr(drv, '/') ? strrchr(drv, '/') + 1 : drv) : "", 1);

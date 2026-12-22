@@ -1002,6 +1002,9 @@ void menu_style_end(void);
 void menu_tabs_focus(bool first_tab);
 extern int g_tab_request_ext;
 extern "C" void menu_apply_window_requests(void *sdl_window);
+#ifdef __ANDROID__
+extern "C" void vk_android_start_ok(const char *why);  // runtime/nvn/vulkan/android_driver.c (the driver start check)
+#endif
 extern "C" void input_cursor_event(const SDL_Event *e);  // runtime/hle/input.c
 extern "C" bool input_cursor_hidden(void);
 extern "C" int g_start_screen;  // runtime/hle/warp.c: the start screen is up (no game loaded: don't read its memory)
@@ -2431,7 +2434,12 @@ extern "C" void launcher_run(const char *root) {
             }
 #endif
             if (!launcher_pad_event(e)) ImGui_ImplSDL3_ProcessEvent(&e);
-            if (e.type == SDL_EVENT_QUIT) exit(0);
+            if (e.type == SDL_EVENT_QUIT) {
+#ifdef __ANDROID__
+                vk_android_start_ok("quit");  // (a quit is no silent end: runtime/nvn/vulkan/android_driver.c)
+#endif
+                exit(0);
+            }
         }
         if (ui_in_background()) { SDL_Delay(50); continue; }  // (iOS: a Metal drawable there is an error)
         // extraction finished: re-check, load the background
