@@ -2,7 +2,7 @@
 // tools/test_update_e2e.sh against a local web server: fetch the manifest, check it, download, check, swap, restart,
 // first start, keep or roll back. This file stands in for the platform layer (curl as a child process, the exe path).
 // Usage: test-update-e2e start <tag> <platform> <min nightly stamp> [restart]  |  boot  |  commit  |  available
-//   (TEST_VERSION: the version this "build" is; APPIMAGE: the file it updates)
+//   (TEST_VERSION: the version this "build" is; APPIMAGE: the file it updates; APPDIR + TEST_EXE: where it runs)
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -28,7 +28,9 @@ int plat_proc_wait(PlatProc p, bool block) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : PLAT_PROC_SIGNALED + WTERMSIG(st);
 }
 void plat_proc_kill(PlatProc p) { kill((pid_t)p, SIGTERM); }
-bool plat_exe_path(char *buf, size_t size) { return snprintf(buf, size, "/nonexistent") > 0; }
+bool plat_exe_path(char *buf, size_t size) {  // (TEST_EXE: the program inside the "mounted AppImage", $APPDIR)
+    return snprintf(buf, size, "%s", getenv("TEST_EXE") ? getenv("TEST_EXE") : "/nonexistent") > 0;
+}
 #ifdef __linux__
 void plat_terminate(void) { _exit(0); }
 #endif
@@ -42,7 +44,14 @@ int main(int argc, char **argv) {
         printf("available %d %s\n", a, a ? "" : why);
         return a ? 0 : 1;
     }
-    if (!strcmp(cmd, "boot")) { update_boot(); printf("boot: continued\n"); return 0; }
+    if (!strcmp(cmd, "boot")) {
+        update_boot();
+        const char *why = "";
+        int a = update_available(&why);
+        printf("boot: continued\navailable %d %s\n", a, a ? "" : why);
+        if (argc > 2 && !strcmp(argv[2], "commit")) update_reached_start_screen(), printf("committed\n");  // (same process)
+        return 0;
+    }
     if (!strcmp(cmd, "commit")) { update_reached_start_screen(); printf("committed\n"); return 0; }
     if (!strcmp(cmd, "start") && argc >= 5) {
         update_start(argv[2], argv[3], atoll(argv[4]));
@@ -52,6 +61,12 @@ int main(int argc, char **argv) {
         while ((st = update_status(&frac, msg, sizeof msg)) == UPDATE_RUNNING) usleep(20000);
         printf("%s: %s\n", st == UPDATE_DONE ? "done" : "failed", msg);
         fflush(stdout);
+        if (const char *probe = getenv("TEST_LOCK_PROBE")) {  // (exits 1 while someone holds the lock, 0 when it's free)
+            printf("lock after the update: %s\n", system(probe) ? "held" : "free");
+            update_release_lock();
+            printf("lock after update_release_lock: %s\n", system(probe) ? "held" : "free");
+            fflush(stdout);
+        }
         if (st == UPDATE_DONE && argc > 5 && !strcmp(argv[5], "restart")) update_restart();
         return st == UPDATE_DONE ? 0 : 1;
     }

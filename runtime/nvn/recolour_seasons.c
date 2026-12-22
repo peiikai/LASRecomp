@@ -11,7 +11,9 @@
 //   over it (ObjFieldTip*).
 //   Sand: the beaches, Yarna Desert, the sandy south around the Face Shrine, the shore lines.
 // The leaves flying off cut grass and bushes (effect sheets grass_00 / grass_01 / cut_lawn_00) get the same colour as
-// what was cut. Only greens move (a hue range): flowers, trunks, dirt, rocks keep theirs.
+// what was cut. Only greens move (a hue range): flowers, trunks, dirt, rocks keep theirs. The tree canopies take the
+// Leaves colour as a whole: their pale, shaded and yellow-lit parts too (only their greens moving left a red canopy
+// washed-out pink with grey-green patches); their trunks (own maps) stay.
 #include <math.h>
 #include <string.h>
 
@@ -25,7 +27,10 @@
 // Tracy's and the Tabahl Wasteland, S_ROCK the liftable rocks)
 // S_OBJTREE: the round trees Link can bonk (ObjTree), tinted as S_TREE - the snow pass tells them apart: only they
 // shake their snow off, and in Winter turn green a while (weather.c)
-enum { S_TREE = 16, S_PALM, S_BUSH, S_GRASS, S_SAND, S_BEACH, S_MYST, S_LIME, S_LAWN, S_FERN, S_FACE, S_ROCK, S_OBJTREE };
+// S_LIMETREE: the lime trees' crowns (the river trees, the Traveller's trees, the talking trees), tinted as S_LIME but
+// whole like the canopies; the snow pass takes them as S_LIME
+enum { S_TREE = 16, S_PALM, S_BUSH, S_GRASS, S_SAND, S_BEACH, S_MYST, S_LIME, S_LAWN, S_FERN, S_FACE, S_ROCK, S_OBJTREE,
+       S_LIMETREE };
 
 static bool ends_alb(const char *t) { size_t n = strlen(t); return n > 4 && !strcmp(t + n - 4, "_alb"); }
 static bool pre(const char *t, const char *p) { return !strncmp(t, p, strlen(p)); }
@@ -40,9 +45,11 @@ static int field(int source, const char *t) {  // Field.bntx (the overworld's te
     if (pre(t, "MI_Tree_01_")) return S_OBJTREE;
     if (pre(t, "MI_d2_2d_ha_") || pre(t, "MI_BdTel")) return S_TREE;
     // lime and olive foliage (60-110 degrees: at or past the canopies' window's edge)
-    if (pre(t, "MI_RiverTree_02_") || pre(t, "MI_Leaf_01_") || pre(t, "MI_TravellersTree_01_") ||
-        pre(t, "MI_plants_01_") || pre(t, "MI_Osmunda_01_") || pre(t, "MI_LivelyWood_01_02_") ||
-        pre(t, "MI_KCShutter_grass") || pre(t, "MI_SpeakTree_02_"))  // (SpeakTree_02: the talking trees' crowns)
+    if (pre(t, "MI_RiverTree_02_") || pre(t, "MI_TravellersTree_01_") ||
+        pre(t, "MI_SpeakTree_02_"))  // (SpeakTree_02: the talking trees' crowns)
+        return S_LIMETREE;
+    if (pre(t, "MI_Leaf_01_") || pre(t, "MI_plants_01_") || pre(t, "MI_Osmunda_01_") || pre(t, "MI_LivelyWood_01_02_") ||
+        pre(t, "MI_KCShutter_grass"))
         return S_LIME;
     if (pre(t, "MI_FlowersFl06_05_")) return S_FERN;
     if (pre(t, "MI_Lawn_01_")) return S_LAWN;
@@ -102,6 +109,7 @@ typedef struct {
     float h, s, v;           // the typical colour as drawn (degrees, 0..1, 0..1)
     float dh;                // a hue offset on top of the mapping (degrees)
     float centre, width, min_sat;  // the hue window (degrees, turns, saturation)
+    bool whole;              // a canopy: every colour of the window moves, greys included (recolour_pack, min_sat < 0)
 } Geo;
 
 static bool geo(int cls, Geo *g) {
@@ -111,7 +119,10 @@ static bool geo(int cls, Geo *g) {
     // (45, 0.25, 0.9))
     case S_SAND: *g = (Geo){2, 38, 0.8f, 0.8f, 0, 38, 0.1f, 0.12f}; return true;
     case S_BEACH: *g = (Geo){2, 45, 0.25f, 0.9f, 0, 45, 0.1f, 0.05f}; return true;
-    case S_MYST: *g = (Geo){0, 55, 0.8f, 0.45f, 0, 55, 0.5f, 0.08f}; return true;  // (Leaves; typical: 55, 0.8, 0.45)
+    case S_MYST: *g = (Geo){0, 55, 0.8f, 0.45f, 0, 55, 0.5f, 0, true}; return true;  // (Leaves; typical: 55, 0.8, 0.45)
+    // (the canopies, whole: hues 50-230 - their yellow-lit and teal-shaded parts; the trunks are their own maps, the
+    // telephone trees' brown booth and posts stay out, under 50)
+    case S_TREE: case S_OBJTREE: *g = (Geo){0, 140, 0.8f, 0.58f, 0, 140, 0.25f, 0, true}; return true;
     // (the tall grass: hues 30-210, around 120 - its blades have nothing else)
     case S_GRASS: *g = (Geo){1, 100, 0.65f, 0.8f, 0, 100, 0.17f, 0.12f}; return true;
     case S_LAWN: *g = (Geo){1, 100, 0.65f, 0.8f, -20, 120, 0.25f, 0.12f}; return true;
@@ -120,6 +131,7 @@ static bool geo(int cls, Geo *g) {
     case S_FERN: *g = (Geo){0, 155, 0.5f, 0.4f, 0, 155, 0.2f, 0.12f}; return true;
     // (Leaves; typical: 95, 0.7, 0.6; hues within ~72 degrees of 110 move)
     case S_LIME: *g = (Geo){0, 95, 0.7f, 0.6f, -15, 110, 0.2f, 0.12f}; return true;
+    case S_LIMETREE: *g = (Geo){0, 95, 0.7f, 0.6f, -15, 110, 0.2f, 0, true}; return true;
     default: *g = (Geo){0, 140, 0.8f, 0.58f, 0, 140, 0.2f, 0.12f}; return true;
     }
 }
@@ -169,9 +181,18 @@ static bool tint(int cls, float t[8]) {
         on = 1;
     }
     col_mapping(g.h / 360.0f, g.s, g.v, rgb, &sh, &sf, &vf);
-    recolour_pack(t, sh + on * g.dh / 360.0f, sf, vf, recolour_deg(g.centre), g.width, g.min_sat, spread);
+    float min_sat = g.min_sat;
+    if (g.whole) {
+        // (a canopy: its greys take at least 3/4 of the colour's saturation, its hues pulled closer together - a
+        // fifth of their variety -, and a brighter colour lifts the shading on a curve rather than clipping the lit
+        // tops to white: the shader's whole-map window. Season: Cycle toward Default fades all three out with `on`)
+        float h, ts, tv;
+        col_hsv(rgb, &h, &ts, &tv);
+        min_sat = -(0.75f * ts * on + 1e-3f), spread -= 0.15f * on;
+    }
+    recolour_pack(t, sh + on * g.dh / 360.0f, sf, vf, recolour_deg(g.centre), g.width, min_sat, spread);
     return true;
 }
 
 const RecolourOption g_recolour_seasons = {"leaves / grass / sand", k_sources, (int)(sizeof k_sources / sizeof *k_sources), S_TREE,
-                                           S_OBJTREE, tint};
+                                           S_LIMETREE, tint};

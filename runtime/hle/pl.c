@@ -16,7 +16,8 @@
 //  4. Standard only, on Linux and any other platform without a known system font (not macOS / Windows), ahead of
 //     the OS's own: BIZ UDPGothic shipped with the app (third_party/fonts/BIZUDPGothic, SIL OFL), Morisawa's free
 //     font from the same universal-design gothic family as UD Shin Go. (Skipped for Russian like the other Japanese
-//     gothics.)
+//     gothics.) In the Latin-script languages its Latin letters are narrowed to the console font's widths
+//     (narrow_latin, issue #1026).
 //  5. Standard only: DejaVu Sans shipped with the app (third_party/fonts/DejaVu, free license), for systems with none
 //     of the above (Bazzite / Fedora Atomic have no DejaVu - issue #37).
 // On those same platforms a substitute (anything but the console's own files) gets the console font's OS/2 Windows
@@ -140,9 +141,193 @@ static void match_switch_metrics(uint8_t *d, size_t len) {
     os2[76] = (uint8_t)(desc >> 8), os2[77] = (uint8_t)desc;  // usWinDescent
 }
 
-static int load_one_checked(const char *path, Font *ft, bool check);
-static int load_one(const char *path, Font *ft) { return load_one_checked(path, ft, false); }
-static int load_one_checked(const char *path, Font *ft, bool check) {
+// The bundled BIZ UDPGothic's Latin letters, narrowed to the console font's widths (issue #1026). With the metrics
+// above the two fonts share an em, but BIZ UDPGothic's Latin is a universal-design face: wider letters (f, t, s, the
+// serifed I) and wider spacing, about 10% wider text in every Latin-script language the game has. The game's lines
+// and boxes are laid out for the console font, so long lines ran past box edges and dialogue broke words in the
+// middle. Every glyph of a Latin character (U+0021-024F, U+1E00-1EFF, punctuation U+2010-205E, currency
+// U+20A0-20CF, ligatures U+FB00-FB06; not the space, as wide as the console's) is scaled horizontally to
+// LATIN_SCALE_PCT: outline, advance and side bearing. Only in the Latin-script languages (load_fonts): Japanese,
+// Chinese and Korean keep the font as it is. 88% rather than the average 90%: the longest lines of every language then still fit where the
+// console font's do. The scaled glyphs lose their hinting instructions (made for the unscaled outline); everything
+// else in the font is kept as it is. (No other character of BIZ UDPGothic maps to these glyphs: its full-width
+// forms have their own.) Returns the new font (malloc'd), or NULL for a font it can't change (no glyf table,
+// composite glyphs), which is then used as it is.
+#define LATIN_SCALE_PCT 88
+static int32_t latin_scale(int32_t v) { return (v * LATIN_SCALE_PCT + (v >= 0 ? 50 : -50)) / 100; }
+static uint32_t be16(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
+static void put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 8), p[1] = (uint8_t)v; }
+
+// The room narrow_glyph may need for a simple glyph of nc contours and npts points
+#define NARROW_ROOM(nc, npts) (12 + 2 * (size_t)(nc) + 5 * (size_t)(npts))
+
+// One simple glyph g[0..len) scaled into out (NARROW_ROOM bytes); returns the bytes written, 0 if it can't be read
+// (composite, truncated).
+static size_t narrow_glyph(const uint8_t *g, size_t len, uint8_t *out, int32_t *xmin_out) {
+    if (len < 12) return 0;
+    int32_t nc = (int16_t)be16(g);
+    if (nc <= 0 || 10 + 2 * (size_t)nc + 2 > len) return 0;  // (composite: BIZ UDPGothic has none)
+    uint32_t npts = be16(g + 10 + 2 * (nc - 1)) + 1;
+    size_t ins = be16(g + 10 + 2 * nc), p = 10 + 2 * (size_t)nc + 2 + ins;
+    if (p > len) return 0;
+    uint8_t *flags = malloc(npts);
+    int32_t *xs = malloc(sizeof *xs * npts);
+    size_t ok = 0;
+    for (uint32_t i = 0; i < npts;) {  // flags, with their repeats
+        if (p >= len) goto done;
+        uint8_t f = g[p++];
+        flags[i++] = f;
+        if (f & 8) {
+            if (p >= len) goto done;
+            for (uint32_t r = g[p++]; r && i < npts; r--) flags[i++] = f;
+        }
+    }
+    int32_t x = 0;
+    for (uint32_t i = 0; i < npts; i++) {  // x: absolute coordinates
+        if (flags[i] & 2) {
+            if (p + 1 > len) goto done;
+            x += flags[i] & 16 ? g[p] : -(int32_t)g[p];
+            p += 1;
+        } else if (!(flags[i] & 16)) {
+            if (p + 2 > len) goto done;
+            x += (int16_t)be16(g + p);
+            p += 2;
+        }
+        xs[i] = x;
+    }
+    size_t ys = p;  // the y coordinates are kept byte for byte: their flag bits (4, 32) don't change
+    for (uint32_t i = 0; i < npts; i++) p += flags[i] & 4 ? 1 : flags[i] & 32 ? 0 : 2;
+    if (p > len) goto done;
+    size_t o = 10 + 2 * (size_t)nc;
+    memcpy(out, g, o);  // contours, bounds (x replaced below), end points
+    put16(out + o, 0);  // no instructions
+    o += 2;
+    size_t fo = o;  // flags: one byte per point, no repeats
+    o += npts;
+    int32_t prev = 0, xmin = 0, xmax = 0;
+    for (uint32_t i = 0; i < npts; i++) {
+        int32_t nx = latin_scale(xs[i]), dx = nx - prev;
+        prev = nx;
+        if (!i || nx < xmin) xmin = nx;
+        if (!i || nx > xmax) xmax = nx;
+        uint8_t f = flags[i] & ~(2 | 8 | 16);
+        if (!dx) f |= 16;
+        else if (dx >= -255 && dx <= 255) { f |= 2 | (dx > 0 ? 16 : 0); out[o++] = (uint8_t)(dx > 0 ? dx : -dx); }
+        else { put16(out + o, (uint16_t)(int16_t)dx); o += 2; }
+        out[fo + i] = f;
+    }
+    memcpy(out + o, g + ys, p - ys);
+    o += p - ys;
+    put16(out + 2, (uint16_t)(int16_t)xmin);
+    put16(out + 6, (uint16_t)(int16_t)xmax);
+    *xmin_out = xmin;
+    ok = o;
+done:
+    free(flags);
+    free(xs);
+    return ok;
+}
+
+static uint8_t *narrow_latin(const uint8_t *d, size_t len, size_t *out_len) {
+    if (len < 12) return NULL;
+    unsigned nt = be16(d + 4);
+    if (12 + 16 * (size_t)nt > len) return NULL;
+    int ihead = -1, imaxp = -1, ihhea = -1, ihmtx = -1, iloca = -1, iglyf = -1;
+    for (unsigned i = 0; i < nt; i++) {
+        const uint8_t *e = d + 12 + 16 * i;
+        uint32_t off = be32(e + 8), tlen = be32(e + 12);
+        if (off > len || tlen > len - off) return NULL;
+        if (!memcmp(e, "head", 4) && tlen >= 54) ihead = (int)i;
+        if (!memcmp(e, "maxp", 4) && tlen >= 6) imaxp = (int)i;
+        if (!memcmp(e, "hhea", 4) && tlen >= 36) ihhea = (int)i;
+        if (!memcmp(e, "hmtx", 4)) ihmtx = (int)i;
+        if (!memcmp(e, "loca", 4)) iloca = (int)i;
+        if (!memcmp(e, "glyf", 4)) iglyf = (int)i;
+    }
+    if (ihead < 0 || imaxp < 0 || ihhea < 0 || ihmtx < 0 || iloca < 0 || iglyf < 0) return NULL;
+#define TAB(i) (d + be32(d + 12 + 16 * (i) + 8))
+#define TABLEN(i) be32(d + 12 + 16 * (i) + 12)
+#define LOCA(i) (long_loca ? be32(loca + 4 * (size_t)(i)) : 2 * be16(loca + 2 * (size_t)(i)))
+    const uint8_t *head = TAB(ihead), *hmtx = TAB(ihmtx), *loca = TAB(iloca), *glyf = TAB(iglyf);
+    uint32_t ng = be16(TAB(imaxp) + 4), nhm = be16(TAB(ihhea) + 34), glyf_len = TABLEN(iglyf);
+    bool long_loca = be16(head + 50) != 0;
+    if (!ng || !nhm || nhm > ng || TABLEN(iloca) < (ng + 1) * (long_loca ? 4u : 2u) || TABLEN(ihmtx) < 4 * nhm)
+        return NULL;
+    uint8_t *mark = calloc(ng, 1);
+    const uint32_t ranges[][2] = {{0x21, 0x24F}, {0x1E00, 0x1EFF}, {0x2010, 0x205E}, {0x20A0, 0x20CF}, {0xFB00, 0xFB06}};
+    for (size_t r = 0; r < sizeof ranges / sizeof *ranges; r++)
+        for (uint32_t cp = ranges[r][0]; cp <= ranges[r][1]; cp++) {
+            uint32_t gid = cp == 0xA0 ? 0 : font_glyph(d, len, cp);  // (no-break space: a space)
+            if (gid && gid < nhm) mark[gid] = 1;  // (past nhm the advance is shared)
+        }
+    size_t cap = 0;
+    for (uint32_t i = 0; i < ng; i++) {
+        uint32_t a = LOCA(i), b = LOCA(i + 1);
+        if (a > b || b > glyf_len) { free(mark); return NULL; }
+        size_t n = b - a;
+        if (mark[i] && n) {
+            int32_t nc = n >= 12 ? (int16_t)be16(glyf + a) : 0;
+            if (nc <= 0 || 10 + 2 * (size_t)nc > n) { free(mark); return NULL; }  // (composite / broken)
+            size_t room = NARROW_ROOM(nc, be16(glyf + a + 10 + 2 * (nc - 1)) + 1);
+            if (room > n) n = room;  // (or the glyph as it is, if it can't be read)
+        }
+        cap += (n + 3) & ~(size_t)3;
+    }
+    uint8_t *nglyf = calloc(1, cap + 4), *nloca = malloc(4 * ((size_t)ng + 1)), *nhmtx = malloc(TABLEN(ihmtx));
+    memcpy(nhmtx, hmtx, TABLEN(ihmtx));
+    size_t o = 0;
+    unsigned narrowed = 0;
+    for (uint32_t i = 0; i < ng; i++) {
+        uint32_t a = LOCA(i), b = LOCA(i + 1);
+        put32(nloca + 4 * i, (uint32_t)o);
+        int32_t xmin = 0;
+        size_t n = mark[i] && b > a ? narrow_glyph(glyf + a, b - a, nglyf + o, &xmin) : 0;
+        if (n || (mark[i] && b == a)) {  // (an empty glyph: only its advance)
+            put16(nhmtx + 4 * i, (uint32_t)latin_scale((int32_t)be16(hmtx + 4 * i)));
+            if (n) put16(nhmtx + 4 * i + 2, (uint16_t)(int16_t)xmin);
+            narrowed++;
+        } else {
+            n = b - a;
+            memcpy(nglyf + o, glyf + a, n);
+        }
+        o += (n + 3) & ~(size_t)3;
+    }
+    put32(nloca + 4 * ng, (uint32_t)o);
+    free(mark);
+    // the new font: every table in the old order, glyf / loca / hmtx replaced, the loca now long
+    size_t loca_len = 4 * ((size_t)ng + 1), total = 12 + 16 * (size_t)nt;
+    for (unsigned i = 0; i < nt; i++)
+        total += (((int)i == iglyf ? o : (int)i == iloca ? loca_len : TABLEN(i)) + 3) & ~(size_t)3;
+    uint8_t *out = calloc(1, total);
+    memcpy(out, d, 12 + 16 * (size_t)nt);
+    size_t pos = 12 + 16 * (size_t)nt;
+    for (unsigned i = 0; i < nt; i++) {
+        const uint8_t *src = TAB(i);
+        size_t tl = TABLEN(i);
+        if ((int)i == iglyf) src = nglyf, tl = o;
+        else if ((int)i == iloca) src = nloca, tl = loca_len;
+        else if ((int)i == ihmtx) src = nhmtx;
+        memcpy(out + pos, src, tl);
+        put32(out + 12 + 16 * i + 8, (uint32_t)pos);
+        put32(out + 12 + 16 * i + 12, (uint32_t)tl);
+        if ((int)i == ihead) put16(out + pos + 50, 1);  // indexToLocFormat: long
+        pos += (tl + 3) & ~(size_t)3;
+    }
+#undef TAB
+#undef TABLEN
+#undef LOCA
+    free(nglyf);
+    free(nloca);
+    free(nhmtx);
+    LOG("[pl] Latin letters narrowed to %d%% (%u glyphs) to match the console font's widths\n", LATIN_SCALE_PCT, narrowed);
+    *out_len = total;
+    return out;
+}
+
+static int load_one_ex(const char *path, Font *ft, bool check, bool narrow);
+static int load_one(const char *path, Font *ft) { return load_one_ex(path, ft, false, false); }
+static int load_one_checked(const char *path, Font *ft, bool check) { return load_one_ex(path, ft, check, false); }
+static int load_one_ex(const char *path, Font *ft, bool check, bool narrow) {
     size_t len;
     uint8_t *d = read_file(path, &len);
     if (!d) return 0;
@@ -160,6 +345,12 @@ static int load_one_checked(const char *path, Font *ft, bool check) {
         len = l2;
     }
     if (!console_font && !OS_FONTS_KNOWN) match_switch_metrics(d, len);  // (a .ttf of the console's own: already so)
+    if (narrow) {
+        size_t l2;
+        uint8_t *nd = narrow_latin(d, len, &l2);
+        if (nd) free(d), d = nd, len = l2;
+        else LOG("[pl] %s: Latin letters left at their own width (not a font narrow_latin can change)\n", path);
+    }
     if (check && !font_usable(d, len)) {
         LOG("[pl] %s: no glyph for a space or \"\u25A1\" (U+25A1) - skipped\n", path);
         free(d);
@@ -232,6 +423,8 @@ static void load_fonts(void) {
     extern const char *settings_language(void);
     const char *lang = settings_language();
     bool cyrillic = !strcmp(lang, "ru");
+    // the bundled BIZ UDPGothic's Latin letters narrowed (narrow_latin) where the game's text is Latin script
+    bool latin_script = !cyrillic && strcmp(lang, "ja") && strcmp(lang, "ko") && strncmp(lang, "zh", 2);
     const char *const *std_native = !strcmp(lang, "zh-Hans") ? std_zh_cn
                                     : !strcmp(lang, "zh-Hant") ? std_zh_tw
                                     : !strcmp(lang, "ko")      ? std_ko
@@ -269,7 +462,7 @@ static void load_fonts(void) {
             // too: not for Russian)
             if (!OS_FONTS_KNOWN && t == F_STD && !own && !cyrillic && i && strncmp(chains[t][i - 1], "fonts/", 6) == 0 &&
                 rt_resource("BIZUDPGothic-Regular.ttf", "third_party/fonts/BIZUDPGothic/BIZUDPGothic-Regular.ttf", bundled, sizeof bundled) &&
-                load_one_checked(bundled, &fonts[t], true))
+                load_one_ex(bundled, &fonts[t], true, latin_script))
                 break;
             if (t == F_STD && cyrillic && (strstr(f, "/System/Library/Fonts/ヒラギノ") || strstr(f, "YuGoth"))) continue;
             load_one_checked(f, &fonts[t], !own);
@@ -278,7 +471,7 @@ static void load_fonts(void) {
     if (!fonts[F_STD].addr && rt_resource("DejaVuSans.ttf", "third_party/fonts/DejaVu/DejaVuSans.ttf", bundled, sizeof bundled))
         load_one_checked(bundled, &fonts[F_STD], true);
     if (!fonts[F_STD].addr)  // (only a broken install: the app ships DejaVu Sans)
-        FATAL("no font for the game's text: import the Switch fonts in Settings (Game font), or reinstall LAS Recomp\n");
+        FATAL("no font for the game's text: import the Switch fonts in Settings (Game font), or reinstall ReAwakening\n");
     static const char *const type_names[N_FONT_TYPES] = {"Standard", "ChineseSimple", "ChineseSimpleExt",
                                                          "ChineseTraditional", "Korean", "NintendoExt"};
     for (int t = 1; t < N_FONT_TYPES; t++)  // (font_for: a type without its own font serves Standard's)

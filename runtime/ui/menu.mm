@@ -796,6 +796,20 @@ static void tab_display(void) {
         if (dyn) opt_disable_next(), opt_needs_next("Dynamic resolution", "Off");
         if (opt_preview("Resolution", &ri, res, NRES, rdef, d, false))
             g_settings.res_mode = res_mode[ri], g_settings.res_auto = false;
+        // the frame rate at this resolution (user 2026-12-15, issue #1017; as ReTri): Auto is the frame pacer, 30 / 60
+        // fix the game's mode - neither the pacer nor the game's own switch changes it (pace.c pace_fixed). Linked
+        // under Resolution as FPS target is under Dynamic, and set aside with it while Dynamic is on.
+        opt_child_begin(!dyn);
+        static const char *fps[] = {LN("Auto"), LN("30"), LN("60")};
+        static const int fps_mode[] = {FPS_TARGET_AUTO, FPS_TARGET_30, FPS_TARGET_60};
+        int fi = 0;
+        for (int i = 0; i < 3; i++) if (fps_mode[i] == g_settings.fps) fi = i;
+        if (dyn) opt_disable_next(), opt_needs_next("Dynamic resolution", "Off");
+        if (opt_choice("FPS", &fi, fps, 3, 0,
+                       "The game's frame rate at this resolution. Auto switches to 30 when 60 doesn't fit. 60 is "
+                       "smoother, 30 is easier on slower machines."))
+            g_settings.fps = fps_mode[fi];
+        opt_child_end();
     }
     {
         char now[160] = "", d[640];  // (in the menus' language already: the row leaves it as it is)
@@ -2553,7 +2567,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             // B with nothing focused-deeper goes back to the bar (not the Esc / B that ends typing: typing is from the
             // frame before, so it's still true the frame a field lets go)
             if (!any_popup && !typing && !ui_text_busy() && !controls_ui_took_back() && !rando_tab_took_back() &&
-                !save_editor_took_back() && !warp_tab_took_back() &&
+                !save_editor_took_back() && !warp_tab_took_back() && !interface_took_back() &&
                 ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                 (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
                 back = true;

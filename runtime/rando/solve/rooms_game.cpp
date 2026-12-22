@@ -157,9 +157,10 @@ bool room_tiles(Reader &R, const Data &D, const std::string &room, std::vector<T
     }
     if (D.room_fixes.has(room)) {
         const Value &fix = D.room_fixes.at(room);
-        for (const Value &t : fix.get("solid", Value::new_list()).list())
+        const Value solid = fix.get("solid", Value::new_list()), floors = fix.get("floor", Value::new_list());
+        for (const Value &t : solid.list())  // (held in a local: a range-for over a temporary's list() dangles)
             out[(size_t)(t.list()[0].i() * 10 + t.list()[1].i())] = Tile{SOLID, true, 3.0};
-        for (const Value &t : fix.get("floor", Value::new_list()).list())
+        for (const Value &t : floors.list())
             out[(size_t)(t.list()[0].i() * 10 + t.list()[1].i())] = Tile{FLOOR, true, 0.0};
     }
     return true;
@@ -355,7 +356,8 @@ Areas room_areas(Reader &R, const Data &D, const std::string &room, bool hook_an
         };
         for (const char *key : {"cut", "cut2"}) {
             bool both = !strcmp(key, "cut2");
-            for (const Value &tu : fix.get(key, Value::new_list()).list()) {
+            const Value rows = fix.get(key, Value::new_list());  // (a local: see room_tiles)
+            for (const Value &tu : rows.list()) {
                 int x = at(tu.list()[0]), y = at(tu.list()[1]);
                 std::vector<std::pair<int, int>> ps = {{x, y}};
                 if (both) ps.push_back({y, x});
@@ -366,7 +368,8 @@ Areas room_areas(Reader &R, const Data &D, const std::string &room, bool hook_an
         }
         for (const char *key : {"add", "add2"}) {
             bool both = !strcmp(key, "add2");
-            for (const Value &tu : fix.get(key, Value::new_list()).list()) {
+            const Value rows = fix.get(key, Value::new_list());  // (a local: see room_tiles)
+            for (const Value &tu : rows.list()) {
                 int x = at(tu.list()[0]), y = at(tu.list()[1]);
                 std::vector<Atoms> al = alts_of(tu.list()[2]);
                 add(x, y, al);

@@ -22,9 +22,10 @@
 #include "../shader_prep.h"
 #include "../interp.h"
 #include <pthread.h>
-#include <dirent.h>
+#include "../../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #ifdef __ANDROID__
 #include <sys/sysinfo.h>  // (android_import_ram_ok)
+#include "vk_compat.h"
 #endif
 
 VkG g_vk;
@@ -231,7 +232,55 @@ static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name) {
     return false;
 }
 
-// Discrete GPU first (LARECOMP_GPU=<index> picks one), needs Vulkan 1.3 and a queue that can present.
+#ifdef __ANDROID__
+static char compat_missing[512];  // (the extensions the last refused GPU lacks, for the fatal message)
+// The version to use a device as: 1.3, or 1.1 / 1.2 when it has the extensions for the rest (vk_compat.h). 0: can't be used.
+// LARECOMP_VK_API=1.1 / 1.2 (test): a newer driver used as that version, through its extensions.
+static uint32_t device_api(VkPhysicalDevice pd, const VkPhysicalDeviceProperties *p) {
+    const char *e = getenv("LARECOMP_VK_API");
+    uint32_t cap = e && !strcmp(e, "1.1") ? VK_API_VERSION_1_1 : e && !strcmp(e, "1.2") ? VK_API_VERSION_1_2 : VK_API_VERSION_1_3;
+    uint32_t api = VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(p->apiVersion), VK_API_VERSION_MINOR(p->apiVersion), 0);
+    if (api > cap) api = cap;
+    if (api >= VK_API_VERSION_1_3) return api;
+    uint32_t n = 0;
+    vkEnumerateDeviceExtensionProperties(pd, NULL, &n, NULL);
+    VkExtensionProperties *ep = calloc(n ? n : 1, sizeof *ep);
+    vkEnumerateDeviceExtensionProperties(pd, NULL, &n, ep);
+    bool ok = vk_compat_ok(api, ep, n, compat_missing, sizeof compat_missing);
+    free(ep);
+    if (ok) return api;
+    LOG("[vk] %s: Vulkan 1.%u, can't be used%s%s\n", p->deviceName, VK_API_VERSION_MINOR(api),
+        compat_missing[0] ? ", missing: " : "", compat_missing);
+    return 0;
+}
+
+// Below 1.3 the extensions' functions stand in for the core ones the backend calls (after volkLoadDevice)
+static void compat_aliases(void) {
+    if (g_vk.api < VK_API_VERSION_1_3) {
+        vkCmdBeginRendering = vkCmdBeginRenderingKHR;
+        vkCmdEndRendering = vkCmdEndRenderingKHR;
+        vkCmdPipelineBarrier2 = vkCmdPipelineBarrier2KHR;
+        vkQueueSubmit2 = vkQueueSubmit2KHR;
+        vkCmdWriteTimestamp2 = vkCmdWriteTimestamp2KHR;
+        vkCmdSetCullMode = vkCmdSetCullModeEXT;
+        vkCmdSetFrontFace = vkCmdSetFrontFaceEXT;
+        vkCmdSetPrimitiveTopology = vkCmdSetPrimitiveTopologyEXT;
+        vkCmdSetDepthTestEnable = vkCmdSetDepthTestEnableEXT;
+        vkCmdSetDepthWriteEnable = vkCmdSetDepthWriteEnableEXT;
+        vkCmdSetDepthCompareOp = vkCmdSetDepthCompareOpEXT;
+        vkCmdSetStencilTestEnable = vkCmdSetStencilTestEnableEXT;
+        vkCmdSetStencilOp = vkCmdSetStencilOpEXT;
+        vkCmdSetPrimitiveRestartEnable = vkCmdSetPrimitiveRestartEnableEXT;
+        vkCmdSetDepthBiasEnable = vkCmdSetDepthBiasEnableEXT;
+    }
+    if (g_vk.api < VK_API_VERSION_1_2) {
+        vkWaitSemaphores = vkWaitSemaphoresKHR;
+        vkGetSemaphoreCounterValue = vkGetSemaphoreCounterValueKHR;
+    }
+}
+#endif
+
+// Discrete GPU first (LARECOMP_GPU=<index> picks one), needs Vulkan 1.3 (Android: device_api) and a queue that can present.
 static void pick_device(void) {
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(g_vk.inst, &n, NULL);
@@ -244,15 +293,27 @@ static void pick_device(void) {
         vkGetPhysicalDeviceProperties(pd[i], &p);
         LOG("[vk] gpu %u: %s (api %u.%u.%u)\n", i, p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion),
             VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion));
+#ifdef __ANDROID__
+        if (!device_api(pd[i], &p)) continue;
+#else
         if (p.apiVersion < VK_API_VERSION_1_3) continue;
+#endif
         int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
         if ((int)i == want) score = 100;
         if (score > best_score) { best_score = score; best = (int)i; }
     }
+#ifdef __ANDROID__
+    if (best < 0 && compat_missing[0]) FATAL("no Vulkan 1.3 device, or 1.1 / 1.2 with the extensions (missing: %s)\n", compat_missing);
+#endif
     if (best < 0) FATAL("no Vulkan 1.3 device\n");
     g_vk.phys = pd[best];
     free(pd);
     vkGetPhysicalDeviceProperties(g_vk.phys, &g_vk.props);
+    g_vk.api = VK_API_VERSION_1_3;
+#ifdef __ANDROID__
+    g_vk.api = device_api(g_vk.phys, &g_vk.props);
+    if (g_vk.api < VK_API_VERSION_1_3) LOG("[vk] used as Vulkan 1.%u, with extensions for the rest\n", VK_API_VERSION_MINOR(g_vk.api));
+#endif
     uint32_t nq = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nq, NULL);
     VkQueueFamilyProperties *qp = calloc(nq, sizeof *qp);
@@ -332,8 +393,53 @@ void vk_log_memory(const char *why) {
 }
 
 // ---- pipeline cache file
+#ifdef __ANDROID__
+// One file per driver (cache/vk_pipelines-<driver version>-<cache UUID>.bin, with its .tag), after mamcjr's
+// LASRecompAndroid (MIT, 94a33fe; from its author's Swap2-Native). With one file for every driver, switching between a
+// custom driver (Turnip) and the phone's own threw the whole cache away each time: the other driver's file failed its
+// tag, the start compiled every pipeline again, and the next save overwrote it. Files another build left (their tag
+// names another version, so no driver can use them) are removed at this one's first save; so is the old single file.
+static char pcache_file[96], pcache_tagf[100];
+static void pcache_names(void) {
+    if (pcache_file[0]) return;
+    const uint8_t *u = g_vk.props.pipelineCacheUUID;
+    snprintf(pcache_file, sizeof pcache_file, "cache/vk_pipelines-%08x-%02x%02x%02x%02x%02x%02x%02x%02x.bin",
+             g_vk.props.driverVersion, u[0], u[1], u[2], u[3], u[12], u[13], u[14], u[15]);
+    snprintf(pcache_tagf, sizeof pcache_tagf, "%s.tag", pcache_file);
+}
+#define PCACHE_FILE (pcache_names(), pcache_file)
+#define PCACHE_TAG (pcache_names(), pcache_tagf)
+static void pcache_remove_stale(void) {
+    extern const char *larecomp_version(void);  // runtime/ui/launcher.mm
+    remove("cache/vk_pipelines.bin");
+    remove("cache/vk_pipelines.bin.tag");
+    DIR *d = opendir("cache");
+    if (!d) return;
+    char ver[128];
+    snprintf(ver, sizeof ver, "%s ", larecomp_version());
+    for (struct dirent *e; (e = readdir(d));) {
+        size_t n = strlen(e->d_name);
+        if (strncmp(e->d_name, "vk_pipelines-", 13) || n < 8 || strcmp(e->d_name + n - 8, ".bin.tag")) continue;
+        char tagp[300], have[128] = "";
+        snprintf(tagp, sizeof tagp, "cache/%s", e->d_name);
+        FILE *f = fopen(tagp, "rb");
+        if (!f) continue;
+        size_t got = fread(have, 1, sizeof have - 1, f);
+        fclose(f);
+        have[got] = 0;
+        if (!strncmp(have, ver, strlen(ver))) continue;  // (this build's: another driver's, kept)
+        char binp[300];
+        snprintf(binp, sizeof binp, "%.*s", (int)strlen(tagp) - 4, tagp);
+        remove(binp);
+        remove(tagp);
+        LOG("[vk] pipeline cache: removed %s (another build's)\n", binp);
+    }
+    closedir(d);
+}
+#else
 #define PCACHE_FILE "cache/vk_pipelines.bin"
 #define PCACHE_TAG "cache/vk_pipelines.bin.tag"
+#endif
 static size_t pcache_saved;  // bytes of the last save (or load)
 void vk_pipeline_cache_save(void);
 
@@ -342,6 +448,8 @@ static void pipeline_cache_tag(char *out, size_t n) {
     for (int i = 0; i < VK_UUID_SIZE; i++) snprintf(uuid + 2 * i, 3, "%02x", g_vk.props.pipelineCacheUUID[i]);
     snprintf(gpu, sizeof gpu, "%s, vendor %x device %x, driver %u, cache %s", g_vk.props.deviceName, g_vk.props.vendorID,
              g_vk.props.deviceID, g_vk.props.driverVersion, uuid);
+    if (g_vk.api < VK_API_VERSION_1_3)  // (its shaders and extensions differ: LARECOMP_VK_API and a normal run don't share)
+        snprintf(gpu + strlen(gpu), sizeof gpu - strlen(gpu), ", as Vulkan 1.%u", VK_API_VERSION_MINOR(g_vk.api));
     shader_cache_tag(out, n, gpu);
 }
 
@@ -636,9 +744,28 @@ static void create_device(void) {
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
     VkExtensionProperties *ep = calloc(ne, sizeof *ep);
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep);
-    const char *ext[20];
+    const char *ext[32];
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    bool driver_props = true;  // (VkPhysicalDeviceDriverProperties can be queried)
+    g_vk.pipe_feedback = g_vk.format_list = true;
+#ifdef __ANDROID__
+    for (size_t i = 0; i < VK_COMPAT_EXT_N; i++)  // (there: device_api)
+        if (g_vk.api < VK_COMPAT_EXT[i].core) ext[n_ext++] = VK_COMPAT_EXT[i].name;
+    driver_props = g_vk.api >= VK_API_VERSION_1_2 || has_ext(ep, ne, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
+    if (g_vk.api < VK_API_VERSION_1_3) {  // (used when the driver has them, left out otherwise)
+        g_vk.pipe_feedback = has_ext(ep, ne, VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME);
+        if (g_vk.pipe_feedback) ext[n_ext++] = VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME;
+        const char *de = getenv("LARECOMP_VK_DEMOTE");  // (=0: left out, to compare)
+        g_vk.demote = !(de && !atoi(de)) && has_ext(ep, ne, VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME);
+        if (g_vk.demote) ext[n_ext++] = VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME;
+        LOG("[vk] shader discard: %s\n", g_vk.demote ? "a demote (extension)" : "ends the pixel (no demote)");
+    }
+    if (g_vk.api < VK_API_VERSION_1_2) {
+        g_vk.format_list = has_ext(ep, ne, VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME);
+        if (g_vk.format_list) ext[n_ext++] = VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME;
+    }
+#endif
     g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
     if (g_vk.custom_border) ext[n_ext++] = VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
     g_vk.divisor = has_ext(ep, ne, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
@@ -704,6 +831,7 @@ static void create_device(void) {
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT have_placed = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
     if (placed_ext) have12.pNext = &have_placed;
 #endif
+    if (g_vk.api < VK_API_VERSION_1_2) have.pNext = have12.pNext;  // (no 1.2 structure: its optional features stay off)
     VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT have_vids = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT};
     if (vids_ext) have_vids.pNext = have.pNext, have.pNext = &have_vids;
@@ -725,7 +853,7 @@ static void create_device(void) {
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
     {   // what the driver offers for building pipelines (one line, for #92 reports)
         VkPhysicalDeviceDriverProperties drv = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
-        VkPhysicalDeviceProperties2 pr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &drv};
+        VkPhysicalDeviceProperties2 pr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = driver_props ? &drv : NULL};
         char gpl[96] = "no extension", eds3[160] = "no extension";
 #ifdef VK_EXT_graphics_pipeline_library
         VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT gplp = {
@@ -742,6 +870,11 @@ static void create_device(void) {
         if (pbin_ext) pbp.pNext = pr.pNext, pr.pNext = &pbp;
 #endif
         vkGetPhysicalDeviceProperties2(g_vk.phys, &pr);
+        if (!driver_props) {  // (a 1.1 driver without the extension: the GPU maker's own, Mesa's all have it)
+            drv.driverID = g_vk.props.vendorID == 0x5143   ? VK_DRIVER_ID_QUALCOMM_PROPRIETARY
+                           : g_vk.props.vendorID == 0x13B5 ? VK_DRIVER_ID_ARM_PROPRIETARY : drv.driverID;
+            snprintf(drv.driverName, sizeof drv.driverName, "(unnamed)");
+        }
         g_vk.driver_id = drv.driverID;
         // the heap as driver memory (exec.c guest_heap_dmabuf) by default: RADV, and PanVK (Mali-G610, Mesa 27.0-devel,
         // issue #483: an 81-minute run without faults, the Field 15 -> 21 fps, ~85% fewer uploads). PanVK's device name
@@ -902,6 +1035,30 @@ static void create_device(void) {
     VkPhysicalDeviceFaultFeaturesEXT ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, .deviceFault = VK_TRUE,
                                            .pNext = &f11};
     VkPhysicalDeviceFeatures2 f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = fault ? (void *)&ff : (void *)&f11};
+#ifdef __ANDROID__
+    // below 1.3: the extensions' feature structures in place of f13, below 1.2 in place of f11 and f12 too (these
+    // extensions promise their feature, so there is nothing to ask first)
+    VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures c_dem = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES,
+        .shaderDemoteToHelperInvocation = VK_TRUE, .pNext = f13.pNext};
+    VkPhysicalDeviceDynamicRenderingFeatures c_dr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES,
+                                                     .dynamicRendering = VK_TRUE, .pNext = g_vk.demote ? (void *)&c_dem : f13.pNext};
+    VkPhysicalDeviceSynchronization2Features c_s2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,
+                                                     .synchronization2 = VK_TRUE, .pNext = &c_dr};
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT c_eds = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, .extendedDynamicState = VK_TRUE, .pNext = &c_s2};
+    VkPhysicalDeviceExtendedDynamicState2FeaturesEXT c_eds2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT, .extendedDynamicState2 = VK_TRUE, .pNext = &c_eds};
+    VkPhysicalDeviceTimelineSemaphoreFeatures c_tl = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,
+                                                      .timelineSemaphore = VK_TRUE, .pNext = &c_eds2};
+    if (g_vk.api < VK_API_VERSION_1_3) {
+        f12.pNext = &c_eds2;
+        f11.storageBuffer16BitAccess = VK_FALSE;  // (not every driver has it, and no shader declares it)
+        void *head = g_vk.api < VK_API_VERSION_1_2 ? (void *)&c_tl : (void *)&f11;
+        ff.pNext = head;
+        f.pNext = fault ? (void *)&ff : head;
+    }
+#endif
 #if defined(__linux__) && defined(VK_EXT_map_memory_placed)
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT,
                                                          .memoryMapPlaced = VK_TRUE, .memoryUnmapReserve = g_vk.unmap_reserve,
@@ -962,6 +1119,7 @@ static void create_device(void) {
     VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
 #ifdef __ANDROID__
     volkLoadDevice(g_vk.dev);
+    compat_aliases();
 #endif
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
     if (g_vk.vids) {
@@ -972,7 +1130,7 @@ static void create_device(void) {
     }
 
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.dev, .instance = g_vk.inst,
-                                 .vulkanApiVersion = VK_API_VERSION_1_3,
+                                 .vulkanApiVersion = g_vk.api,
                                  .flags = budget ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0};
 #ifdef __ANDROID__
     VmaVulkanFunctions vf = {.vkGetInstanceProcAddr = vkGetInstanceProcAddr, .vkGetDeviceProcAddr = vkGetDeviceProcAddr};
@@ -1038,6 +1196,10 @@ void vk_pipeline_cache_save(void) {
             char tag[512];
             pipeline_cache_tag(tag, sizeof tag);
             if (!shader_cache_tag_ok(PCACHE_TAG, tag)) shader_cache_tag_write(PCACHE_TAG, tag);
+#ifdef __ANDROID__
+            static bool cleaned;
+            if (!cleaned) cleaned = true, pcache_remove_stale();
+#endif
             pcache_saved = sz;
             LOG("[vk] pipeline cache: saved %zu bytes\n", sz);
         }
@@ -2084,20 +2246,33 @@ static void exit_after_shot(void) {
 // the instance (the Steam overlay on the Steam Deck, #40) tears its swapchain state down there, and a present from
 // the render thread after that crashed in vkQueuePresentKHR. The swapchain, surface and window are never destroyed
 // explicitly: the process ends with them.
+// Each step's time is logged once it took more than a moment (a slow close shows where it waited)
+static void quit_step(const char *what, uint64_t *t) {
+    uint64_t now = plat_now_ns();
+    if (now - *t > 500000000ull) LOG("[vk] quit: %s took %llu ms\n", what, (unsigned long long)((now - *t) / 1000000));
+    *t = now;
+}
 void backend_quit(void) {
     static atomic_flag once = ATOMIC_FLAG_INIT;
     if (atomic_flag_test_and_set(&once)) return;
     static int trace = -1;
     if (trace < 0) trace = getenv("LARECOMP_VK_TRACE") != NULL;
+    uint64_t t = plat_now_ns(), t0 = t;
+    LOG("[vk] quit\n");  // (with "done" below: a close that stalls shows whether it was here)
     if (trace) LOG("[vk] quit: stopping the render thread\n");
     rq_stop();
+    quit_step("stopping the render thread", &t);
     if (trace) LOG("[vk] quit: stopping the recorder\n");
     rec_quit();  // (what it still had is dropped, not run: no submission or present after this; the queue idle for the wait)
-    if (!g_vk.dev) return;
+    quit_step("stopping the recorder", &t);
+    if (!g_vk.dev) { LOG("[vk] quit: done\n"); return; }
     if (trace) LOG("[vk] quit: waiting for the GPU\n");
     vkDeviceWaitIdle(g_vk.dev);
+    quit_step("waiting for the GPU", &t);
     if (trace) LOG("[vk] quit: saving the pipeline cache\n");
     vk_pipeline_cache_save();
+    quit_step("saving the pipeline cache", &t);
+    LOG("[vk] quit: done in %llu ms\n", (unsigned long long)((t - t0) / 1000000));
 }
 
 // exit() from any thread: backend_quit (when the window close didn't already), then end the process without the DLL

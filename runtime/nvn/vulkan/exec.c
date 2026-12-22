@@ -21,6 +21,7 @@
 #include "spirv_varyings.h"
 #include "vk.h"
 #include "record.h"
+#include "vk_zero_binding.h"
 #include "../renderer.h"
 #include "../interp.h"
 #include "../hud_stats.h"
@@ -1235,7 +1236,7 @@ const char *renderer_stats(void) {
             prof_scan_calls = prof_scan_bytes = prof_scan_skipped = 0;
         }
         snprintf(stats_text + n, sizeof stats_text - n, " | views created %llu | counters gpu %llu | pace %s, %llu frames over", (unsigned long long)prof_views_created,
-                 (unsigned long long)stat_counters_gpu, pace_is_slow() ? "30" : "60", (unsigned long long)pace_frames_over());
+                 (unsigned long long)stat_counters_gpu, pace_held_30() ? "30" : "60", (unsigned long long)pace_frames_over());
         stat_counters_gpu = 0;
         {
             extern uint64_t prof_vc_hits, prof_vc_bypass, prof_vc_copied, prof_vc_queries, prof_vc_scan_pages, prof_vc_scan_ns;
@@ -1352,6 +1353,9 @@ static void st_defaults(void) {
 }
 
 static VkPipeline pipe_resolve(void *obj, bool wait);
+// Depth-only draws without a fragment shader (pipe_ci_fill): set in vk_exec_init
+static bool depth_no_fs;
+
 void vk_exec_init(void) {
     prof = getenv("LARECOMP_VK_PROF") != NULL;
     if (prof) prof_up_ns = 0;
@@ -1384,9 +1388,12 @@ void vk_exec_init(void) {
     maxwell_glsl_structured = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143 ||
                               g_vk.props.vendorID == 0x10DE || g_vk.props.vendorID == 0x8086 ||
                               g_vk.props.vendorID == 0x1002;  // (Arm, Qualcomm, NVIDIA, Intel, AMD)
-    const char *se = getenv("LARECOMP_VK_STRUCTURE");
-    LOG("[vk] structured shaders %s (%s)\n", (se ? atoi(se) != 0 : maxwell_glsl_structured) ? "on" : "off",
-        se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU");
+    // (Structuring needs both: translate.c only structures shaders whose stacks were made static.)
+    const char *se = getenv("LARECOMP_VK_STRUCTURE"), *sse = getenv("LARECOMP_VK_STATIC_STACKS");
+    const bool st_on = se ? atoi(se) != 0 : maxwell_glsl_structured, ss_on = sse ? atoi(sse) != 0 : maxwell_glsl_structured;
+    LOG("[vk] structured shaders %s (structure %s by %s, static stacks %s by %s)\n", st_on && ss_on ? "on" : "off",
+        st_on ? "on" : "off", se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU", ss_on ? "on" : "off",
+        sse ? "LARECOMP_VK_STATIC_STACKS" : "default for this GPU");
     // c1 inlined and the hot constant buffer words as push constants by default on Mali and Adreno. Mesa's PanVK reads
     // constant buffers from memory every time. Turnip loads them into its constant file in a per-draw preamble, which
     // push constants shorten (the field's main lit pass on an Adreno 643: 7.52 -> 6.66 ms, preamble 386 -> 304
@@ -1419,6 +1426,19 @@ void vk_exec_init(void) {
             qe ? "LARECOMP_VK_QUAD_DERIV" : qo ? "LARECOMP_VK_QUAD_OPS" :
             frag ? "the driver has them in fragment shaders" : "the driver has no subgroups in fragment shaders",
             sgp.supportedStages, sgp.supportedOperations);
+        // (translate.c quad_lod) the LOD of discarding shaders' samples from the quad's live pixels: needs ballots too.
+        // Off by default on Adreno and Mali until it has run on one (#1022: tested on RADV, NVIDIA and Metal); a ballot
+        // and three shuffles in every shader whose pixels can leave early, and shuffles in fragment shaders already
+        // hung Turnip on the 6xx. LARECOMP_VK_QUAD_LOD=1 / =0 overrides.
+        const char *ql = getenv("LARECOMP_VK_QUAD_LOD");
+        bool ql_gpu = g_vk.props.vendorID != 0x5143 && g_vk.props.vendorID != 0x13B5;  // (Qualcomm, Arm)
+        bool ql_ok = frag && (sgp.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT);
+        maxwell_glsl_quad_lod = ql_ok && (ql ? atoi(ql) != 0 : ql_gpu);
+        LOG("[vk] discarding shaders' sample LOD from the quad's live pixels: %s\n",
+            getenv("LARECOMP_NO_QUAD_LOD") ? "off (LARECOMP_NO_QUAD_LOD)" :
+            !ql_ok || maxwell_glsl_quad_deriv ? "off (no fragment ballots / shuffles)" :
+            ql ? (maxwell_glsl_quad_lod ? "on (LARECOMP_VK_QUAD_LOD)" : "off (LARECOMP_VK_QUAD_LOD)") :
+            maxwell_glsl_quad_lod ? "on" : "off (default for this GPU: not yet tested)");
     }
     {   // the HSV recolour behind a specialization constant (shader.h maxwell_glsl_tint_branch), by default on Adreno and
         // Mali: unused, its code still cost Turnip 40% of the house's lit pass (720p, Adreno 650: 8.3 -> 5.0 ms without
@@ -1447,6 +1467,15 @@ void vk_exec_init(void) {
     maxwell_glsl_fast_minmax = fm && atoi(fm) != 0;
 #endif
     LOG("[vk] fast min / max %s (%s)\n", maxwell_glsl_fast_minmax ? "on" : "off", fm ? "LARECOMP_VK_FAST_MINMAX" : "default here");
+    // A pipeline with no colour target gets no fragment shader when its shader only writes colour (the depth pre-pass
+    // and shadow draws; Vulkan allows it, and the colour it wrote was unused: validation's ShaderOutputNotConsumed).
+    // Default on AMD's own driver: 25.8.1 on Windows, RX 5700 XT, ran smoother with it and hung less often (#1014; the
+    // hangs on skinned models are not fixed by it). RADV is untested and has not had those hangs. Turning it on or off
+    // rebuilds the depth-only pipelines once. LARECOMP_VK_DEPTH_NO_FS=1 / =0 overrides.
+    const char *dn = getenv("LARECOMP_VK_DEPTH_NO_FS");
+    depth_no_fs = dn ? atoi(dn) != 0 : g_vk.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY;
+    LOG("[vk] depth-only draws without a fragment shader %s (%s)\n", depth_no_fs ? "on" : "off",
+        dn ? "LARECOMP_VK_DEPTH_NO_FS" : "default for this GPU");
     // The command buffers of every slot, from the pool, before the recorder thread exists: from then on the pool and
     // the buffers are the recorder's (begun, recorded, ended and submitted in packet order)
     for (int i = 0; i < SUBS; i++) {
@@ -1496,6 +1525,7 @@ typedef struct {
     uint32_t attr_mask, used_streams;
     uint32_t attr_fmt[32], attr_off[32], attr_bind[32];
     uint32_t stride[17], divisor[17];  // divisor 0: per vertex; else per instance
+    uint32_t zero_slot;  // the binding of the constant stream (ZERO_BINDING unless pipe_key_fill moved it)
 } VtxLayout;
 
 // Redundant-state filter: what draw() last set in the current command buffer, so unchanged pipeline binds, dynamic
@@ -2070,7 +2100,7 @@ ShaderInfo *slow_translate(const uint8_t *code, size_t max_size, int stage, cons
 #define maxwell_translate slow_translate  // (the translations below: counted and timed for the slow-frame log)
 #define SLOW_FEEDBACK(info) VkPipelineCreationFeedback fb_ = {0}; VkPipelineCreationFeedbackCreateInfo fbi_ = \
     {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO, .pNext = (info).pNext, .pPipelineCreationFeedback = &fb_}; \
-    (info).pNext = &fbi_
+    if (g_vk.pipe_feedback) (info).pNext = &fbi_  // (without it no cache hit is counted)
 #define SLOW_FEEDBACK_HIT() do { if (fb_.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) slow_note_cache_hit(); } while (0)
 
 // A build the driver takes over a second for is logged with its shaders: draws and dispatches are skipped until it
@@ -2488,7 +2518,23 @@ static int rt_kind(uint32_t f) {
 
 // ================================================================== graphics pipelines
 // Everything a pipeline bakes in, captured by value so it can be built on a worker thread.
+// ZERO_BINDING: the constant stream unbound attributes read ((0, 0, 0, 1)). Where the driver allows only 16 bindings
+// (maxVertexInputBindings: MaliSX2 0.7.0, Arm r44p1) binding 16 is past its last one: not allowed, and the draws
+// come out wrong (Mabe Village's phone booth: black table and vines, stray triangles). There pipe_key_fill moves the
+// stream to the highest binding the draw's own streams leave free (vk_zero_binding.h, VtxLayout.zero_slot).
+// LARECOMP_VK_ZERO_BINDING=16: binding 16 on any driver, as before.
 #define ZERO_BINDING 16
+static uint32_t zero_binding_max(void) {
+    static int zb = -1;
+    if (zb < 0) {
+        const char *e = getenv("LARECOMP_VK_ZERO_BINDING");
+        uint32_t lim = g_vk.props.limits.maxVertexInputBindings;
+        zb = (int)vk_zero_binding_max(lim, e && atoi(e) == 16);
+        LOG("[vk] vertex input bindings %u: unbound attributes' constant stream at %s%s\n", lim,
+            zb == 16 ? "binding 16" : "the highest binding a draw leaves free", e ? " (LARECOMP_VK_ZERO_BINDING)" : "");
+    }
+    return (uint32_t)zb;
+}
 typedef struct {
     Prog *prog;
     VkFormat color[8], depth, stencil;
@@ -2593,8 +2639,19 @@ static void pipe_key_fill(PipeKey *k, Prog *pr, const PipeIn *in, const VkFormat
         l->attr_bind[i] = stream;
         l->used_streams |= 1u << stream;
     }
+    l->zero_slot = ZERO_BINDING;
+    if (l->used_streams >> ZERO_BINDING & 1) {  // (ZERO_BINDING: past the driver's last binding, vk_zero_binding.h)
+        uint32_t zb = vk_zero_slot(l->used_streams & ~(1u << ZERO_BINDING), zero_binding_max());
+        if (zb < ZERO_BINDING) {
+            for (int i = 0; i < 32; i++)
+                if ((l->attr_mask >> i & 1) && l->attr_bind[i] == ZERO_BINDING) l->attr_bind[i] = zb;
+            l->used_streams = (l->used_streams & ~(1u << ZERO_BINDING)) | 1u << zb;
+            l->zero_slot = zb;
+        }
+    }
     for (int s = 0; s < 16; s++) {
         if (!(l->used_streams & (1u << s))) continue;
+        if ((uint32_t)s == l->zero_slot) continue;  // (the constant stream: stride and divisor 0)
         l->stride[s] = s < in->nstream ? in->stream[s][0] : 0;
         l->divisor[s] = s < in->nstream && l->stride[s] ? in->stream[s][1] : 0;
         if (l->divisor[s] > 1 && !g_vk.divisor) l->divisor[s] = 1;
@@ -2725,6 +2782,8 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
                                            .pInputAssemblyState = &c->ia, .pViewportState = &c->vs, .pRasterizationState = &c->rs,
                                            .pMultisampleState = &c->ms, .pDepthStencilState = &c->ds, .pColorBlendState = &c->cb,
                                            .pDynamicState = &c->dy, .layout = k->prog->layout};
+    const ShaderInfo *fi = k->prog->fi;
+    if (depth_no_fs && !k->ncolor && !k->a2c && fi && !fi->writes_depth && !fi->uses_discard && !fi->uses_gmem_store) c->pi.stageCount = 1;
 }
 
 // ---- miss log: how long the game's draws waited for a pipeline no list had (prepared ones aren't counted)
@@ -6444,7 +6503,7 @@ static bool gpl_probe_one(const PipeKey *k, uint32_t nonce, double t[7]) {
         switch (i) {
         case 0: pi.pVertexInputState = c.pi.pVertexInputState; pi.pInputAssemblyState = &c.ia; break;
         case 1: pi.stageCount = 1; pi.pStages = &c.stages[0]; pi.pViewportState = &c.vs; pi.pRasterizationState = &c.rs; break;
-        case 2: pi.stageCount = 1; pi.pStages = &c.stages[1]; pi.pDepthStencilState = &c.ds; pi.pMultisampleState = &c.ms; break;
+        case 2: pi.stageCount = c.pi.stageCount - 1; pi.pStages = &c.stages[1]; pi.pDepthStencilState = &c.ds; pi.pMultisampleState = &c.ms; break;
         case 3: pi.pColorBlendState = &c.cb; pi.pMultisampleState = &c.ms; break;
         }
         t0 = SDL_GetTicksNS();
@@ -6953,7 +7012,7 @@ static void snow_cover_check(CmdRec *r, bool indexed, Prog *pr) {
                 bool fol = false, tree = false, rock = false, face = false, bonk = false;
                 for (int i = 0; i < pr->fi->ntex; i++) {
                     int c = tex_class(shader_texture_object(1, &pr->fi->tex[i]));
-                    fol |= c == 18 || c == 23 || c == 24;  // (S_BUSH, S_LIME, S_LAWN)
+                    fol |= c == 18 || c == 23 || c == 24 || c == 29;  // (S_BUSH, S_LIME, S_LAWN, S_LIMETREE)
                     tree |= c == 16 || c == 17 || c == 22 || c == 28;  // (S_TREE, S_PALM, S_MYST, S_OBJTREE: canopies)
                     bonk |= c == 28;  // (S_OBJTREE: the trees Link can bonk - only they shake, weather.c)
                     rock |= c == 27, face |= c == 26;  // (S_ROCK, S_FACE)
@@ -7623,7 +7682,7 @@ static void draw_(CmdRec *r, bool indexed) {
     for (int s = 0; s < 17; s++) {
         if (!(vl.used_streams & (1u << s))) continue;
         VkSpan sp;
-        if (s == ZERO_BINDING) {
+        if ((uint32_t)s == vl.zero_slot) {
             static const float zero[4] = {0, 0, 0, 1};
             sp = vk_transient_copy(zero, 16, 16);
         } else {
@@ -8312,10 +8371,11 @@ static VkPipeline post_pipeline_kind(const char *fs, int kind, VkFormat dsfmt, V
 }
 
 // Post image `i` at w x h (RGBA8, kept until the size changes). 0, 1: SMAA edges / weights, 2: SMAA output,
-// 3, 4: FSR EASU / RCAS; 5-9 the same for sharp UI's cut (sharp_ui_cut: 8 the upscale, 9 the sharpen).
+// 3, 4: FSR EASU / RCAS; 5-9 the same for sharp UI's cut (sharp_ui_cut: 8 the upscale, 9 the sharpen), 10 the cut's
+// composite with its edge repeated (SMAA's input).
 enum { POST_CUT_BASE = 5 };
 static TexBackend *post_image(int i, uint32_t w, uint32_t h) {
-    static TexBackend img[10];
+    static TexBackend img[11];
     TexBackend *d = &img[i];
     if (d->image && (d->width != w || d->height != h)) {
         vk_views_forget(d);
@@ -8663,10 +8723,13 @@ static void sharp_ui_cut(void) {
     uint32_t cw = (uint32_t)lroundf(t->width * cut_sx), ch = (uint32_t)lroundf(t->height * cut_sy);
     cw = cw < 1 ? 1 : cw > b->width ? b->width : cw;
     ch = ch < 1 ? 1 : ch > b->height ? b->height : ch;
-    if (cw == b->width && ch == b->height) return;  // (not enlarged after all: drawn at its size)
+    // Not enlarged after all (Dynamic at its top, 1.0): drawn at its size. post_process skips SMAA for a window-size
+    // image, so with SMAA on the cut still anti-aliases it in place.
+    bool same = cw == b->width && ch == b->height;
+    if (same && g_settings.antialias != AA_SMAA) return;
     static uint64_t nlog;
-    if (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI"))
-        LOG("[sharp-ui] frame %llu cut %ux%u -> %ux%u\n", (unsigned long long)renderer_present_count(), cw, ch, b->width, b->height);
+    if (!same && (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI")))
+        LOG("[sharp-ui] frame %llu cut %ux%u -> %ux%u\n", (unsigned long long)renderer_exec_frame(), cw, ch, b->width, b->height);
     vk_end_pass();
     VkCommandBuffer cb = vk_cmd();
     VkImageView v = raw_view(b);
@@ -8677,6 +8740,13 @@ static void sharp_ui_cut(void) {
         TexBackend *weights = post_image(POST_CUT_BASE + 1, b->width, b->height);
         TexBackend *out = post_image(POST_CUT_BASE + 2, b->width, b->height);
         post_area_w = cw + 64, post_area_h = ch + 64;
+        // First the composite with its last column and row repeated past it (scale.frag's clamp): past the composite
+        // the window image still holds the last frame's picture and UI, which SMAA's passes would read and blend in.
+        TexBackend *ext = post_image(POST_CUT_BASE + 5, b->width, b->height);
+        float pk[8] = {1.0f / w, 1.0f / h, 0, 0, (cw - 0.5f) / w, (ch - 0.5f) / h};
+        VkImageView ki[3] = {v};
+        post_pass(cb, "scale.frag", ki, 1, ext, pk, false);
+        v = post_view(ext);
         TexBackend *sten = g_vk.smaa_stencil ? smaa_stencil_image(cb, b->width, b->height) : NULL;
         VkImageView in[3] = {v};
         post_pass_ex(cb, "smaa_edge.frag", in, 1, edges, m, true, sten, 1);
@@ -8687,8 +8757,9 @@ static void sharp_ui_cut(void) {
         post_area_w = post_area_h = 0;
         v = post_view(out);
     }
-    TexBackend *up = post_image(POST_CUT_BASE + 3, b->width, b->height);
-    if (g_settings.upscaler == UPSCALE_FSR1) {
+    TexBackend *up = same ? NULL : post_image(POST_CUT_BASE + 3, b->width, b->height);
+    if (same) {  // (SMAA alone: copied back below)
+    } else if (g_settings.upscaler == UPSCALE_FSR1) {
         float iw = (float)cw, ih = (float)ch;
         float pe[8] = {iw / w, ih / h, 0.5f * iw / w - 0.5f, 0.5f * ih / h - 0.5f, iw, ih};
         VkImageView ei[3] = {v};
@@ -8699,7 +8770,8 @@ static void sharp_ui_cut(void) {
         post_pass(cb, "rcas.frag", ri_, 1, r, pr, false);
         up = r;
     } else {
-        float ps[8] = {(float)cw / b->width / w, (float)ch / b->height / h};
+        // (b.xy: the last texel centre of the composite's part, so the bilinear taps never reach past it)
+        float ps[8] = {(float)cw / b->width / w, (float)ch / b->height / h, 0, 0, (cw - 0.5f) / w, (ch - 0.5f) / h};
         VkImageView si[3] = {v};
         post_pass(cb, "scale.frag", si, 1, up, ps, false);
     }
@@ -8707,7 +8779,7 @@ static void sharp_ui_cut(void) {
                  : b->format == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM : b->format;
     post_dst_view = raw_view(b), post_dst_fmt = raw;
     float pc[8] = {1.0f / w, 1.0f / h};
-    VkImageView ci[3] = {post_view(up)};
+    VkImageView ci[3] = {up ? post_view(up) : v};
     post_pass(cb, "scale.frag", ci, 1, b, pc, false);
     post_dst_view = VK_NULL_HANDLE;
     vk_full_barrier(cb);
@@ -8719,11 +8791,11 @@ static TexBackend *sharp_ui_depth(NvnTexture *d, TexBackend *db, NvnTexture *c, 
     static TexBackend ds;
     static NvnTexture *ds_src;
     static uint64_t ds_frame;
-    uint64_t frame = renderer_present_count();
+    // (the render thread's frame, as metal.m: an in-between's replay has its own, so its scene depth is copied once)
+    uint64_t frame = renderer_exec_frame();
     if (db->samples != 1 || db->levels < 1) return NULL;
-    if (ds.image && ds_src == d && ds_frame == frame && !g_interp_replaying && ds.width == w && ds.height == h &&
-        ds.format == db->format)
-        return &ds;  // (an in-between's replay drew its own scene depth: copied again)
+    if (ds.image && ds_src == d && ds_frame == frame && ds.width == w && ds.height == h && ds.format == db->format)
+        return &ds;
     if (ds.image && (ds.width != w || ds.height != h || ds.format != db->format)) {
         vk_views_forget(&ds);
         vk_defer_image(ds.image, ds.mem);
@@ -8742,7 +8814,7 @@ static TexBackend *sharp_ui_depth(NvnTexture *d, TexBackend *db, NvnTexture *c, 
         ds.aspect = db->aspect; ds.base_type = VK_IMAGE_VIEW_TYPE_2D; ds.gpu_owned = true;
         vk_image_init_layout(cb, ds.image, ds.aspect);
     }
-    ds_src = d, ds_frame = frame;
+    ds_src = NULL;  // (set once the copy is made: a failed one is never reused)
     float dsx, dsy, csx, csy;
     renderer_texture_scale(d, &dsx, &dsy);
     renderer_texture_scale(c, &csx, &csy);
@@ -8772,6 +8844,7 @@ static TexBackend *sharp_ui_depth(NvnTexture *d, TexBackend *db, NvnTexture *c, 
         if (!depth_copy_draw(cb, db, &ds, 0, 0, 0, 0, sw, sh, 0, 0, 0, 0, (int)w, (int)h, how == 1)) return NULL;
     }
     vk_full_barrier(cb);
+    ds_src = d, ds_frame = frame;
     return &ds;
 }
 void vk_sharp_ui_flush(void) { if (cut_tex) sharp_ui_cut(); }  // (device.c: at the present)

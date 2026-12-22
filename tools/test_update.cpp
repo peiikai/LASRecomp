@@ -97,6 +97,7 @@ static void manifest_tests() {
     for (const char *p : ok_paths) CHECK(upd_safe_path(p), "app path %s", p);
     const char *no_paths[] = {"", "/abs", "a//b", "a/./b", "a/../b", "C:/x", "a\\b", "dir/", "rando/x", "SAVE/x",
                               "cache/pipelines", "fonts/a.ttf", "data_root.txt", "lasrecomp-backup-1.log", ".lasrecomp-update/x",
+                              ".lasrecomp-update.lock", ".LASRECOMP-UPDATE.LOCK",
                               "gamecontrollerdb.txt", "x.", "x "};
     for (const char *p : no_paths) CHECK(!upd_safe_path(p), "not an app path: '%s'", p);
 }
@@ -178,6 +179,38 @@ static void swap_tests() {
         CHECK(upd_boot(p, "v2") == UPD_BOOT_STARTED, "first start");
         CHECK(upd_boot(p, "v2") == UPD_BOOT_RESTORED, "restored");
         CHECK(upd_exists(p.app + "/lasgen/_internal/base_library.zip"), "the old helper kept with the old version");
+    }
+    {   // killed while the commit deletes old/ (on NTFS old/ often goes before the journal): the next start finishes
+        // the commit instead of putting back the part of old/ that was left (a mix of two versions)
+        UpdPaths p = make_app("commit_killed", &files);
+        CHECK(upd_swap(p, files, "v2", "v1", &why), "swap: %s", why.c_str());
+        CHECK(upd_boot(p, "v2") == UPD_BOOT_STARTED, "first start");
+        upd_commit(p, true);
+        UpdJournal j;
+        CHECK(upd_read_journal(p, &j) && j.state == "committed", "journal says committed before anything goes");
+        upd_remove_tree(p.old_dir() + "/lasrecomp.exe");  // (part of old/ already deleted)
+        upd_remove_tree(p.old_dir() + "/SDL3.dll");
+        CHECK(upd_boot(p, "v2") == UPD_BOOT_NOTHING, "next start: no rollback");
+        CHECK(is_new(p) && data_intact(p) && !upd_exists(p.work()), "new files kept, the rest of old/ gone");
+    }
+    {   // the same with an older version's generator helper: the commit never reaches the start screen's part (the
+        // work folder is gone by then), so the next start removes the helper too
+        UpdPaths p = make_app("commit_killed_retired", &files);
+        write(p.app + "/lasgen/lasgen.exe", "old generator");
+        write(p.app + "/lasgen/_internal/base_library.zip", "python");
+        CHECK(upd_swap(p, files, "v2", "v1", &why), "swap: %s", why.c_str());
+        CHECK(upd_boot(p, "v2") == UPD_BOOT_STARTED, "first start");
+        upd_commit(p, true);
+        CHECK(upd_boot(p, "v2") == UPD_BOOT_NOTHING, "next start: no rollback");
+        CHECK(!upd_exists(p.app + "/lasgen") && is_new(p) && !upd_exists(p.work()), "next start: helper gone too");
+    }
+    {   // the same, but the start screen comes before any restart: the commit finishes there
+        UpdPaths p = make_app("commit_twice", &files);
+        CHECK(upd_swap(p, files, "v2", "v1", &why), "swap: %s", why.c_str());
+        CHECK(upd_boot(p, "v2") == UPD_BOOT_STARTED, "first start");
+        upd_commit(p, true);
+        upd_commit(p);
+        CHECK(is_new(p) && data_intact(p) && !upd_exists(p.work()), "second commit finishes it");
     }
     {   // the new version starts but never reaches the start screen: the next start restores
         UpdPaths p = make_app("crashy", &files);

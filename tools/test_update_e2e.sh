@@ -1,10 +1,11 @@
 #!/bin/bash
 # The self-updater end to end on its AppImage path (runtime/update.cpp), on macOS or Linux, with no network beyond
 # this machine: a throwaway signing key, a local web server (python3 -m http.server) holding a signed manifest and a
-# fake AppImage (a shell script), and tools/test_update_e2e.cpp standing in for the app. Covers: an update and its
-# restart, the first start and the start screen keeping it, a new version that never gets there (rolled back), and
+# fake AppImage (a shell script), and tools/test_update_e2e.cpp standing in for the app. Covers: an update (nightly
+# and release) and its restart, the first start and the start screen keeping it, a new version that never gets there (rolled back), and
 # the failures that must leave the app as it was: bad signature, truncated or damaged download, a manifest for
-# another platform or an older nightly, no manifest, a folder that can't be written.
+# another platform or an older nightly, no manifest, a folder that can't be written, a program that isn't the
+# AppImage's own.
 # Usage: tools/test_update_e2e.sh   (from anywhere; prints "all passed" and exits 0)
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -49,6 +50,8 @@ for _ in $(seq 50); do curl -fs "http://127.0.0.1:$PORT/nightly/update-$PLAT.txt
 
 fresh() { rm -rf "$T/app1"; mkdir -p "$T/app1"; appimage v1 > "$T/app1/LAS.AppImage"; chmod 755 "$T/app1/LAS.AppImage"; rm -f "$T/started"; }
 export APPIMAGE=$T/app1/LAS.AppImage
+mkdir -p "$T/mnt/usr/bin" && touch "$T/mnt/usr/bin/lasrecomp"  # (the mounted AppImage and the program in it)
+export APPDIR=$T/mnt TEST_EXE=$T/mnt/usr/bin/lasrecomp
 is_v1() { grep -q 'echo v1' "$APPIMAGE"; }
 is_v2() { grep -q 'echo v2' "$APPIMAGE"; }
 app() { TEST_VERSION=${V:-nightly-202611151000-0000000} "$T/app" "$@" > "$T/out" 2>&1; }
@@ -71,6 +74,46 @@ app start nightly $PLAT 202611151000
 V=$NEW app boot
 check "never reached the start screen: rolled back" 'V=$NEW app boot; grep -q "previous version is back" "$T/out" && is_v1 && [ ! -e "$T/app1/.lasrecomp-update" ]'
 
+# the start's undo can't finish (something in the way): the work folder stays, Update stays off that session
+fresh
+app start nightly $PLAT 202611151000
+V=$NEW app boot
+: > "$T/app1/.lasrecomp-update/trash"  # (a file where the restore needs its trash/ folder)
+check "undo blocked at start: work kept, Update off, no commit at the start screen" 'V=$NEW app boot commit; grep -q "couldn.t be undone yet" "$T/out" && grep -q "^available 0 an update didn.t finish" "$T/out" && grep -q "^state started" "$T/app1/.lasrecomp-update/state" && is_v2'
+rm -f "$T/app1/.lasrecomp-update/trash"
+check "the next start undoes it" 'V=$NEW app boot; grep -q "previous version is back" "$T/out" && is_v1 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+
+# another copy's unfinished update (its journal on disk): Update off here too
+fresh
+app start nightly $PLAT 202611151000
+V=$NEW app boot
+check "another copy's update between first start and start screen: Update off" '! V=$NEW app available; grep -q "^available 0 an update didn.t finish" "$T/out" && [ -e "$T/app1/.lasrecomp-update/state" ]'
+
+# a second copy started while the first is between its first start and the start screen leaves the update alone
+held() {  # <command...>: runs it while another "copy" holds the app folder's update lock
+    python3 -c 'import fcntl,subprocess,sys; f=open(sys.argv[1],"a"); fcntl.flock(f,fcntl.LOCK_EX); sys.exit(subprocess.call(sys.argv[2:]))' \
+        "$T/app1/.lasrecomp-update.lock" "$@"
+}
+fresh
+app start nightly $PLAT 202611151000
+V=$NEW app boot
+check "a second copy: no rollback under the first" 'V=$NEW held "$T/app" boot > "$T/out" 2>&1; grep -q "another copy" "$T/out" && is_v2 && [ -e "$T/app1/.lasrecomp-update" ]'
+check "a second copy: no commit either" 'V=$NEW held "$T/app" commit > /dev/null 2>&1; [ -e "$T/app1/.lasrecomp-update" ]'
+check "a second copy while the first is before its start screen: Update off, says it's finishing" '! V=$NEW held "$T/app" available > "$T/out" 2>&1; grep -q "^available 0 another copy of the game is finishing an update" "$T/out" && [ -e "$T/app1/.lasrecomp-update" ]'
+check "the first copy still commits" 'V=$NEW app commit && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+# the updating copy holds the lock itself through the swap (until it restarts, or lets go to restart another way)
+fresh
+cat > "$T/probe" <<EOP
+#!/bin/sh
+exec python3 -c 'import fcntl,sys; fcntl.flock(open(sys.argv[1],"a"),fcntl.LOCK_EX|fcntl.LOCK_NB)' "$T/app1/.lasrecomp-update.lock" 2>/dev/null
+EOP
+chmod 755 "$T/probe"
+check "the updating copy holds the lock; update_release_lock frees it" 'TEST_LOCK_PROBE="$T/probe" app start nightly $PLAT 202611151000 && grep -q "lock after the update: held" "$T/out" && grep -q "lock after update_release_lock: free" "$T/out"'
+# an update started while another copy has the lock (it may be mid-swap) leaves its work folder alone
+fresh
+mkdir -p "$T/app1/.lasrecomp-update" && echo theirs > "$T/app1/.lasrecomp-update/state"
+check "an update while another copy has it: refused, its work kept" '! held "$T/app" start nightly $PLAT 202611151000 > "$T/out" 2>&1; grep -q "Another copy" "$T/out" && is_v1 && [ "$(cat "$T/app1/.lasrecomp-update/state")" = theirs ]'
+
 # failures: nothing changes, nothing left behind
 fails_clean() { ! app "$@" && grep -q "^failed" "$T/out" && is_v1 && [ ! -e "$T/app1/.lasrecomp-update" ]; }
 fresh
@@ -82,6 +125,14 @@ check "manifest for another platform" 'fails_clean start nightly linux-aarch64 2
 check "a release tag gets no nightly" 'fails_clean start v0.7.0 $PLAT 0'
 mkdir -p "$T/srv/v0.7.0" && cp "$T/srv/nightly/"* "$T/srv/v0.7.0/"
 check "a release whose manifest names another version" 'fails_clean start v0.7.0 $PLAT 0 && grep -q "another version" "$T/out"'
+# a release updates the same way (release builds have Update: LARECOMP_UPDATE_RELEASES)
+RFILE=${E2E_PREFIX:-ReAwakening}-v0.7.0-$PLAT.AppImage
+appimage v2 > "$T/srv/v0.7.0/$RFILE"
+"$T/update_sign" manifest v0.7.0 "$PLAT" "$T/srv/v0.7.0/$RFILE" > "$T/srv/v0.7.0/update-$PLAT.txt"
+fresh
+check "a release installs" 'V=v0.6.3 app start v0.7.0 $PLAT 0 && grep -q "^done" "$T/out" && is_v2'
+check "release: first start, start screen keeps it" 'V=v0.7.0 app boot && grep -q "first start" "$T/out" && V=v0.7.0 app commit && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+fresh
 cp "$T/srv/nightly/update-$PLAT.txt" "$T/good"
 sed 's/^version .*/version nightly-202611171001-abc1234/' "$T/good" > "$T/srv/nightly/update-$PLAT.txt"
 check "changed manifest (bad signature)" 'fails_clean start nightly $PLAT 202611151000 && grep -q "signature does not match" "$T/out"'
@@ -101,6 +152,13 @@ if [ "$(id -u)" != 0 ]; then
     check "read-only folder: refused, unchanged" '! app start nightly $PLAT 202611151000 && is_v1'
     chmod 755 "$T/app1"
 fi
+mkdir -p "$T/elsewhere" && touch "$T/elsewhere/lasrecomp"
+TEST_EXE=$T/elsewhere/lasrecomp check "another program with the AppImage's env (its process tree): Update off" \
+    '! app available && grep -q "not run from this AppImage" "$T/out"'
+TEST_EXE=$T/elsewhere/lasrecomp check "another program: its boot leaves the AppImage alone" \
+    'fresh; mkdir -p "$T/app1/.lasrecomp-update"; app boot; is_v1 && [ -d "$T/app1/.lasrecomp-update" ]'
+rm -rf "$T/app1/.lasrecomp-update"
+check "no APPDIR: Update off" '(unset APPDIR; ! app available) && grep -q "not run from this AppImage" "$T/out"'
 unset APPIMAGE
 check "not an AppImage: Update off" '! app available && grep -q "AppImage" "$T/out"'
 

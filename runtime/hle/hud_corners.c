@@ -1,5 +1,5 @@
 // Every platform: how shown the game's own X / Y item buttons are (hud_xy_alpha, for the D-pad items' cross), and with
-// D-pad = Items the rupee count moved left, out from under that cross (rupee_dx).
+// D-pad = Items the rupee count moved left (rupee_dx) and the Seashell Sensor down (shell_dy), out from under that cross.
 //
 // With Aspect ratio = Unlocked, Video > HUD = At edges (the default on phones and tablets; ultrawide monitors: issue
 // #817) and a window wider or taller than 16:9, the game's HUD goes to the real screen corners instead of the centred
@@ -16,6 +16,7 @@
 // bars are cleared after the scene composite and the frame is shown whole (widescreen_present_crop).
 // The render-thread part also serves the pause screen's backdrop on every platform (runtime/hle/pause_fill.c).
 #include "../game_addresses.h"
+#include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,8 +55,9 @@ static const struct { const char *name; int side; bool xy, kids_y; } kPanes[] = 
     {"N_ShellRadar_00", RIGHT, false},
 };
 #define NPANES (sizeof kPanes / sizeof kPanes[0])
-enum { SETITEM = 4, RUPEE = 5 };  // (kPanes: N_SetItem_00, the X / Y buttons in play; N_Item_00 / 01 are the Items page's)
+enum { SETITEM = 4, RUPEE = 5, SHELL = 6 };  // (kPanes: N_SetItem_00, the X / Y buttons in play; N_Item_00 / 01 the Items page's)
 #define RUPEE_DX 100.0f
+#define SHELL_DY 140.0f
 static uint64_t g_hud, g_pane[NPANES], g_retry;
 static int g_tries;
 static float g_authored[NPANES], g_authored_y[NPANES];
@@ -159,8 +161,38 @@ int hud_xy_alpha(void) {
 }
 
 // The rupee count sits under the X button, where D-pad = Items draws its cross (runtime/ui/dpad_overlay.mm): it moves
-// left (layout units) to under the X / Y buttons' left edge, clear of the cross's left arm
-static float rupee_dx(void) { return g_settings.dpad_mode == DPAD_ITEMS ? -RUPEE_DX : 0; }
+// left (layout units) to under the X / Y buttons' left edge, clear of the cross's left arm. The pause menu's Items page
+// shows the same pane, and there the cross flies off to the left of the Y button: the count goes back to the game's
+// own spot (issue #1025), in the same 0.2 s as the cross, and back out when the page closes.
+bool inventory_items_page_shown(void);  // runtime/ui/inventory_overlay.mm
+static float rupee_dx(void) {
+    static float at = -1;  // (0 moved left, 1 the game's spot; -1 not set yet: just there)
+    static uint64_t last;
+    extern uint64_t renderer_present_count(void);
+    if (g_settings.dpad_mode != DPAD_ITEMS) return at = -1, 0;
+    float want = inventory_items_page_shown() ? 1 : 0;
+    uint64_t f = renderer_present_count();
+    if (at < 0) at = want;
+    else if (f != last) {
+        float step = (f - last > 12 ? 12 : f - last) / 12.0f;  // (12 frames: the cross's 0.2 s at 60)
+        at = at < want ? fminf(want, at + step) : fmaxf(want, at - step);
+    }
+    last = f;
+    return -RUPEE_DX * (1 - at * at * (3 - 2 * at));
+}
+
+// runtime/gen/patches.cpp ITEMS_PAGE_SITE (via runtime/ui/inventory_overlay.mm): the Items page's update, game thread.
+// The HUD's own update (rt_hud_corners_tick) isn't counted on while the pause menu is up: the count moves from here too.
+void hud_corners_items_page_tick(void) {
+    uint64_t p = g_pane[RUPEE];
+    if (!p || !name_is(p, "N_Rupee_00") || !child_of_hud(p)) return;
+    set_xy(RUPEE, g_authored[RUPEE] + g_right + rupee_dx(), *(const float *)(uintptr_t)(p + 0x34));
+}
+
+// The Seashell Sensor sits under the X button too, on the cross's right arm and its item (#1046): it moves down (layout
+// y is up), below the Down item too. 60 was not enough: its glow as it pops in touched the Down item's count or song
+// badge. Not left, as the rupee count: both can show at once.
+static float shell_dy(void) { return g_settings.dpad_mode == DPAD_ITEMS ? -SHELL_DY : 0; }
 
 void rt_hud_corners_tick(uint64_t hud) {
     extern uint64_t renderer_present_count(void);
@@ -178,6 +210,7 @@ void rt_hud_corners_tick(uint64_t hud) {
         find_panes(hud);
     }
     if (g_pane[RUPEE]) set_xy(RUPEE, g_authored[RUPEE] + rupee_dx(), *(const float *)(uintptr_t)(g_pane[RUPEE] + 0x34));
+    if (g_pane[SHELL]) set_xy(SHELL, *(const float *)(uintptr_t)(g_pane[SHELL] + 0x30), g_authored_y[SHELL] + shell_dy());
     float f = widescreen_factor();
     bool in = game_in_play() && world_on_screen();
     bool want = in && g_settings.aspect == ASPECT_UNLOCKED && (f > 1.01f || f < 0.99f) && !ENV("LARECOMP_NO_HUD_CORNERS") &&
@@ -206,7 +239,7 @@ void rt_hud_corners_tick(uint64_t hud) {
     }
     for (unsigned i = 0; i < NPANES; i++) {
         if (!g_pane[i]) continue;
-        float y = g_authored_y[i] + up;
+        float y = g_authored_y[i] + up + (i == SHELL ? shell_dy() : 0);
         if (kPanes[i].kids_y) {
             if (g_kid_of != g_pane[i]) find_kids(g_pane[i]);
             float sy = *(const float *)(uintptr_t)(g_pane[i] + 0x4C);  // (its scale, 0.75: the children's units)
