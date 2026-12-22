@@ -8,17 +8,18 @@
 
 static inline uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 
-// Does the font map this character to a glyph? (its cmap: format 4 or 12 subtables, Unicode encodings; a collection: face 0)
-static inline bool font_has(const uint8_t *f, size_t len, uint32_t cp) {
-    if (len < 16) return false;
+// The glyph the font maps this character to, 0 for none (its cmap: format 4 or 12 subtables, Unicode
+// encodings; a collection: face 0)
+static inline uint32_t font_glyph(const uint8_t *f, size_t len, uint32_t cp) {
+    if (len < 16) return 0;
     size_t dir = memcmp(f, "ttcf", 4) ? 0 : be32(f + 12);
-    if (dir + 12 > len) return false;
+    if (dir + 12 > len) return 0;
     uint32_t nt = (uint32_t)f[dir + 4] << 8 | f[dir + 5], cmap = 0, cmap_len = 0;
     for (uint32_t i = 0; i < nt && dir + 12 + 16 * (i + 1) <= len; i++) {
         const uint8_t *e = f + dir + 12 + 16 * i;
         if (!memcmp(e, "cmap", 4)) { cmap = be32(e + 8); cmap_len = be32(e + 12); }
     }
-    if (!cmap || (size_t)cmap + cmap_len > len || cmap_len < 4) return false;
+    if (!cmap || (size_t)cmap + cmap_len > len || cmap_len < 4) return 0;
     const uint8_t *c = f + cmap, *end = f + cmap + cmap_len;
     uint32_t ns = (uint32_t)c[2] << 8 | c[3];
     for (uint32_t i = 0; i < ns && c + 4 + 8 * (i + 1) <= end; i++) {
@@ -36,20 +37,21 @@ static inline bool font_has(const uint8_t *f, size_t len, uint32_t cp) {
                 if (cp > e) continue;
                 if (cp < st) break;
                 uint32_t ro = (uint32_t)ranges[2 * k] << 8 | ranges[2 * k + 1], d = (uint32_t)deltas[2 * k] << 8 | deltas[2 * k + 1];
-                if (!ro) return ((cp + d) & 0xFFFF) != 0;
+                if (!ro) return (cp + d) & 0xFFFF;
                 const uint8_t *g = ranges + 2 * k + ro + 2 * (cp - st);
-                return g + 2 <= end && ((((uint32_t)g[0] << 8 | g[1]) + (g[0] | g[1] ? d : 0)) & 0xFFFF) != 0;
+                return g + 2 <= end ? (((uint32_t)g[0] << 8 | g[1]) + (g[0] | g[1] ? d : 0)) & 0xFFFF : 0;
             }
         } else if (fmt == 12 && t + 16 <= end) {
             uint32_t ng = be32(t + 12);
             for (uint32_t k = 0; k < ng && t + 16 + 12 * (k + 1) <= end; k++) {
                 const uint8_t *gr = t + 16 + 12 * k;
-                if (cp >= be32(gr) && cp <= be32(gr + 4)) return be32(gr + 8) + (cp - be32(gr)) != 0;
+                if (cp >= be32(gr) && cp <= be32(gr + 4)) return be32(gr + 8) + (cp - be32(gr));
             }
         }
     }
-    return false;
+    return 0;
 }
+static inline bool font_has(const uint8_t *f, size_t len, uint32_t cp) { return font_glyph(f, len, cp) != 0; }
 
 // The characters the game counts on in every font it's given: a space and "□" (U+25A1), its box for a missing
 // character - it looks the box's glyph up at startup without checking for none, and crashed on a PC whose Yu Gothic

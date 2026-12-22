@@ -3,7 +3,7 @@
 #include "gamebuild.h"
 #include "build_cache.h"
 
-#include <dirent.h>
+#include "platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
