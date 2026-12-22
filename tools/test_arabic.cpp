@@ -7,9 +7,14 @@
 static GameAddrs sites;
 const GameAddrs *g_ga = &sites;
 static std::vector<u32> requests;
+static u32 new_glyph;  // the one the font cache doesn't have yet
 static int passes;
 
-static u32 read(Cpu *c, const u16 *p, uintptr_t reader) {
+// PrintImpl's and CalcRect's readers and the end of the text in their stack frames.
+enum { PRINT_READER = 0xa0, PRINT_END = 0xc8, RECT_READER = 0xf8, RECT_END = 0x128 };
+
+static u32 read(Cpu *c, const u16 *p, uintptr_t reader = PRINT_READER) {
+    reader += c->sp;
     c->x[0] = reader;
     c->x[8] = *p;
     c->x[9] = (uintptr_t)(p + 1);
@@ -22,7 +27,7 @@ extern "C" void guest_call(Cpu *c, uint64_t target) {
     if (target == GA(ARABIC_REGISTER_CHAR) || target == GA(ARABIC_REGISTER_BULK)) {
         assert(c->x[2] == 42 && c->x[5] == 15);
         requests.push_back(c->x[1]);
-        c->x[0] = c->x[1];
+        c->x[0] = c->x[1] == new_glyph;
         c->x[2] = 0;
         return;
     }
@@ -40,8 +45,9 @@ extern "C" void guest_call(Cpu *c, uint64_t target) {
     ++passes;
     const u16 *text = (const u16 *)c->x[1];
     assert(w->cursor_x == 0 && w->buf->count == 0);
+    ST64(c->sp + PRINT_END, text + c->x[2]);
     for (int i = 0; i < (int)c->x[2]; ++i) {
-        u32 code = read(c, text + i, c->sp);
+        u32 code = read(c, text + i);
         if (code == '\n') {
             w->cursor_x = 0;
             w->cursor_y += 2;
@@ -49,7 +55,7 @@ extern "C" void guest_call(Cpu *c, uint64_t target) {
         }
         c->x[0] = (uintptr_t)w;
         c->x[26] = code;
-        ST64(c->sp + 0xa0, text + i + 1);
+        ST64(c->sp + PRINT_READER, text + i + 1);
         assert(rt_arabic(c, GA(ARABIC_GLYPH_SITE)) == 1);
     }
     c->x[1] = 0;
@@ -105,6 +111,40 @@ static void check_passthrough() {
     assert(buf.count == 1 && writer.cursor_x == 23 && !passes && requests.empty());
 }
 
+// The text ends where the game says, whatever lies there or a tag claims. Each text has its own allocation, without a
+// terminator, for the address sanitizer.
+static void check_text_end(Cpu *c) {
+    for (auto frame : {std::pair{PRINT_READER, PRINT_END}, std::pair{RECT_READER, RECT_END}}) {
+        auto first = [&](const std::vector<u16> &text, size_t len) {
+            std::vector<u16> heap(text);
+            heap.shrink_to_fit();
+            ST64(c->sp + frame.second, heap.data() + len);
+            u32 shape = read(c, heap.data(), frame.first);
+            for (size_t i = 1; i < heap.size(); i++) read(c, heap.data() + i, frame.first);
+            return shape;
+        };
+        assert(first({0x628, 0x628}, 2) == 0xfe91);
+        assert(first({0x628, 0x628}, 1) == 0xfe8f);
+        assert(first({0x628}, 1) == 0xfe8f);
+        assert(first({0x628}, 0) == 0xfe8f);
+        assert(first({0x644}, 1) == 0xfedd);
+        assert(first({0x628, 0x64e}, 2) == 0xfe8f);
+        // Tags cut off at every length, and payload sizes past the end of the text
+        assert(first({0x628, 14}, 2) == 0xfe8f);
+        assert(first({0x628, 14, 1}, 3) == 0xfe8f);
+        assert(first({0x628, 14, 1, 2}, 4) == 0xfe8f);
+        assert(first({0x628, 14, 1, 2, 0}, 5) == 0xfe8f);
+        assert(first({0x628, 14, 1, 2, 2, 0x628}, 6) == 0xfe8f);
+        assert(first({0x628, 14, 1, 2, 4, 0x628}, 6) == 0xfe8f);
+        assert(first({0x628, 14, 1, 2, 0xffff, 0x628}, 6) == 0xfe8f);
+        assert(first({0x628, 15}, 2) == 0xfe8f);
+        assert(first({0x628, 15, 1, 2}, 4) == 0xfe8f);
+        assert(first({0x628, 15, 1, 2, 0x628}, 5) == 0xfe91);
+    }
+    const u16 pair[] = {0x628, 0x628};
+    assert(read(c, pair, 16) == 0xfe8f);  // a reader without a known end: nothing after the letter counts
+}
+
 int main() {
     int id = 0;
 #define GA_ADDR(name, value) sites.name = ++id;
@@ -113,29 +153,40 @@ int main() {
 #undef GA_ADDR
     check_passthrough();
     g_rtl_layout = true;  // (the flag alone turns the hooks on: this test has no language pack)
+    alignas(8) u8 stack[512] = {};
     Cpu c = {};
+    c.sp = (uintptr_t)stack;
+    check_text_end(&c);
     u16 tagged[] = {0x628, 14, 1, 2, 2, 99, 0x644, 0x64e, 0x627, 0};
-    assert(read(&c, tagged, 16) == 0xfe91);
-    assert(read(&c, tagged + 1, 16) == 14);
-    assert(read(&c, tagged + 6, 16) == 0xfefc);
-    assert(read(&c, tagged + 7, 16) == 0x200b);
-    assert(read(&c, tagged + 8, 16) == 0x200b);
-    assert(read(&c, tagged + 8, 24) == 0xfe8d);
+    ST64(c.sp + PRINT_END, tagged + 9);
+    ST64(c.sp + RECT_END, tagged + 9);
+    assert(read(&c, tagged) == 0xfe91);
+    assert(read(&c, tagged + 1) == 14);
+    assert(read(&c, tagged + 6) == 0xfefc);
+    assert(read(&c, tagged + 7) == 0x200b);
+    assert(read(&c, tagged + 8) == 0x200b);
+    assert(read(&c, tagged + 9) == 0);
+    assert(read(&c, tagged + 8, RECT_READER) == 0xfe8d);
 
     for (auto site : {GA(ARABIC_REGISTER_SITE), GA(ARABIC_REGISTER_UTF8_SITE), GA(ARABIC_BULK_SITE)}) {
+        // The result says "new" for the letter or any of its forms (first, middle and last request here)
+        for (u32 fresh : {0, 0x644, 0xfee0, 0xfefc}) {
+            new_glyph = fresh;
+            requests.clear();
+            c.x[1] = 0x644;
+            c.x[2] = 42;
+            c.x[5] = 15;
+            assert(rt_arabic(&c, site) == 1);
+            assert(c.x[0] == (fresh != 0) && c.x[2] == 0);
+            assert(requests.size() == 13 && requests[4] == 0xfee0 && requests.back() == 0xfefc);
+        }
         requests.clear();
-        c.x[1] = 0x644;
-        c.x[2] = 42;
-        c.x[5] = 15;
-        assert(rt_arabic(&c, site) == 1);
-        assert(c.x[0] == 0x644 && c.x[2] == 0);
-        assert(requests.size() == 13 && requests[4] == 0xfee0 && requests.back() == 0xfefc);
-        c.x[1] = 'a';
-        assert(rt_arabic(&c, site) == 0);
+        for (u32 other : {(u32)'a', 0x64eu}) {  // (a vowel mark is read as U+200B, which needs no glyph)
+            c.x[1] = other;
+            assert(rt_arabic(&c, site) == 0 && c.x[1] == other && requests.empty());
+        }
     }
 
-    u8 stack[256] = {};
-    c.sp = (uintptr_t)stack;
     CharAttr attrs[64] = {};
     DispBuf buf = {};
     buf.attrs = attrs;
@@ -148,7 +199,7 @@ int main() {
         Writer writer = {};
         writer.buf = &buf;
         writer.width_limit = limit;
-        buf.count = passes = 0;
+        passes = 0;
         box.text = text;
         box.text_len = n;
         c.x[0] = (uintptr_t)&writer;
@@ -156,6 +207,7 @@ int main() {
         c.x[2] = n;
         c.x[19] = (uintptr_t)&box;
         assert(!rt_arabic(&c, GA(ARABIC_BEGIN_SITE)));
+        buf.count = 0;  // (the call at this site)
         assert(rt_arabic(&c, GA(ARABIC_PRINT_SITE)) == 1);
         assert(c.v[0] == (unsigned)passes);
         c.x[0] = (uintptr_t)&writer;
@@ -174,4 +226,17 @@ int main() {
     const u16 plain[] = {'a','b','c',0};
     draw(plain, 3, kNoLimit);
     assert(passes == 1 && attrs[0].x == 0 && attrs[2].x == 2);
+
+    // A short line after prose stays at the right edge of its box, but not in a new box at the same address
+    const u16 name[] = {0x628, 0x628, 0};
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 4 && attrs[1].x == 3);
+    buf.count = 0;
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 1 && attrs[1].x == 0);
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 1 && attrs[1].x == 0);
+    draw(wrap, 6, 5);
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 4 && attrs[1].x == 3);
 }

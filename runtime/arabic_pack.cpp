@@ -132,8 +132,8 @@ public:
 void count_words(const std::vector<u16> &text, WordCount &count) {
     Word word;
     rtl::ReaderState st = {};
-    for (const u16 *p = text.data(); *p; p = st.next) {
-        rtl::read_shaped(st, p, *p);  // (only to step over the tags)
+    for (const u16 *p = text.data(), *end = p + text.size() - 1; p < end; p = st.next) {
+        rtl::read_shaped(st, p, end, *p);  // (only to step over the tags)
         u32 c = *p;
         if (c == 0x0E || c == 0x0F || rtl::is_mark(c) || (c >= 0xFE70 && c <= 0xFE7F)) continue;  // (inside words)
         if (rtl::row(c) || c == rtl::kTatweel || (c >= 0xFB50 && c <= 0xFEFC)) word.add(c);
@@ -146,8 +146,8 @@ void count_words(const std::vector<u16> &text, WordCount &count) {
 // (arabic.h).
 void add_drawn_forms(const std::vector<u16> &text, bool stored, std::set<u32> &forms) {
     rtl::ReaderState st = {};
-    for (const u16 *p = text.data(); *p; p = st.next) {
-        u32 c = rtl::read_shaped(st, p, *p);
+    for (const u16 *p = text.data(), *end = p + text.size() - 1; p < end; p = st.next) {
+        u32 c = rtl::read_shaped(st, p, end, *p);
         if (stored) c = *p;
         if (c >= 0xFB50 && c <= 0xFEFC) forms.insert(c);
     }

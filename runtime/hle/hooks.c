@@ -31,7 +31,8 @@ uint32_t rt_powerup_music_flags(Cpu *c, uint32_t flags, bool update);
 uint32_t rt_text_rate(uint32_t game_bits);  // text_speed.c
 int rt_text_snap(void);
 
-// The hook sites (game_addresses.h): which one a site is, by the selected game version's table
+// The hook sites (game_addresses.h): which one a site is, by the selected game version's table.
+// Keep the ten ARABIC_ entries together at the top, READ first and BULK last: rt_hook sends that range to rt_arabic.
 #define HOOK_SITES(X) \
     X(ARABIC_READ_SITE) \
     X(ARABIC_GLYPH_SITE) \
@@ -84,6 +85,7 @@ enum {
     HOOK_SITES(X)
 #undef X
 };
+_Static_assert(H_ARABIC_READ_SITE == 0 && H_ARABIC_BULK_SITE == 9, "rt_hook takes the ARABIC_ sites as one range");
 static const size_t hook_field[] = {
 #define X(name) offsetof(GameAddrs, name),
     HOOK_SITES(X)

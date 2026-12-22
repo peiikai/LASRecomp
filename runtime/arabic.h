@@ -313,13 +313,22 @@ inline bool form_joins(u32 c, bool* to_prev, bool* to_next) {
     return false;
 }
 
-// Next visible character after p, skipping MSBT tags (0x0E ... / 0x0F ...)
-// and transparent marks. Stops at 0 and at control characters.
-inline u32 peek_next(const u16* p) {
-    for (int guard = 0; guard < 64; ++guard) {
+// What follows the MSBT tag at p: 0x0E, group, type, payload size in bytes, payload; or 0x0F, group, type. A tag that
+// doesn't fit before end ends the text.
+inline const u16* after_tag(const u16* p, const u16* end) {
+    long long left = end - p, n = 3;
+    if (*p == 0x0E) {
+        if (left < 4) return end;
+        n = 4 + (p[3] >> 1);
+    }
+    return n < left ? p + n : end;
+}
+
+// Next visible character from p on, skipping MSBT tags and transparent marks. Stops at control characters; 0 at end.
+inline u32 peek_next(const u16* p, const u16* end) {
+    for (int guard = 0; guard < 64 && p < end; ++guard) {
         u32 c = *p;
-        if (c == 0x0E) { p += 4 + (p[3] >> 1); continue; }
-        if (c == 0x0F) { p += 3; continue; }
+        if (c == 0x0E || c == 0x0F) { p = after_tag(p, end); continue; }
         if (is_mark(c)) { ++p; continue; }
         return c;
     }
@@ -337,8 +346,8 @@ struct ReaderState {
 
 struct ShapeOptions { u8 strip_marks; };
 
-// Contextual form for c at p (p points at c itself).
-inline u32 shape_at(ReaderState& st, const u16* p, u32 c, const ShapeOptions& opt) {
+// Contextual form for c at p (p points at c itself, end past the last character of the text).
+inline u32 shape_at(ReaderState& st, const u16* p, const u16* end, u32 c, const ShapeOptions& opt) {
     if (u32 base = unshape(c)) c = base;  // tolerate pre-shaped input
 
     if (is_mark(c)) return opt.strip_marks ? kZwsp : c;  // transparent: state unchanged
@@ -346,7 +355,7 @@ inline u32 shape_at(ReaderState& st, const u16* p, u32 c, const ShapeOptions& op
     if (st.skip_alef && lam_alef(c)) {
         st.skip_alef = 0;
         st.prev_joins = 0;  // the ligature ends the joining run
-        return kZwsp;       // engine skips U+200B: no glyph, no advance
+        return kZwsp;       // PrintImpl and CalcRect skip it before the glyph lookup: no glyph needed, no advance
     }
     st.skip_alef = 0;
 
@@ -359,7 +368,7 @@ inline u32 shape_at(ReaderState& st, const u16* p, u32 c, const ShapeOptions& op
     if (jt == 3) { st.prev_joins = 1; return c; }  // tatweel keeps joining
 
     bool prev = st.prev_joins;
-    u32 n = peek_next(p + 1);
+    u32 n = peek_next(p + 1, end);
     if (u32 b = unshape(n)) n = b;
 
     if (c == kLam) {
@@ -381,10 +390,11 @@ inline u32 shape_at(ReaderState& st, const u16* p, u32 c, const ShapeOptions& op
 }
 
 // What the game's reader gets for the character at p: letters in their contextual form, anything else unchanged.
-inline u32 read_shaped(ReaderState& st, const u16* p, u32 c) {
-    if (c == 0x0E || c == 0x0F) {
+// The game also reads the character at end, which it then drops.
+inline u32 read_shaped(ReaderState& st, const u16* p, const u16* end, u32 c) {
+    if (p < end && (c == 0x0E || c == 0x0F)) {
         // The tag processor consumes the payload without calling the reader again.
-        st.next = p + (c == 0x0E ? 4 + (p[3] >> 1) : 3);
+        st.next = after_tag(p, end);
         return c;
     }
     st.next = p + 1;
@@ -392,7 +402,7 @@ inline u32 read_shaped(ReaderState& st, const u16* p, u32 c) {
         st.prev_joins = st.skip_alef = 0;
         return c;
     }
-    return shape_at(st, p, c, {1});
+    return shape_at(st, p, end, c, {1});
 }
 
 // ---------------------------------------------------------------- bidi

@@ -120,11 +120,21 @@ static bool planned_break(const u16* p) {
     return false;
 }
 
-static u32 read_char(const void* reader, const u16* p, u32 c) {
+// The end of the text the reader is in. Only two functions of the game create readers, both on their stack at a fixed
+// distance from their print context, which holds it: PrintImpl (sp + 0xa0, context sp + 0xb8) and CalcRect (sp + 0xf8,
+// context sp + 0x118). For any other reader nothing after p is looked at.
+static const u16* text_end(const Cpu* c, const u16* p) {
+    u64 reader = c->x[0] - c->sp;
+    if (reader == 0xa0) return (const u16*)LD64(c->sp + 0xb8 + 0x10);
+    if (reader == 0xf8) return (const u16*)LD64(c->sp + 0x118 + 0x10);
+    return p + 1;
+}
+
+static u32 read_char(const void* reader, const u16* p, const u16* end, u32 c) {
     u64 key = (u64)reader;
     ReaderState& st = readers[((key >> 3) ^ (key >> 13)) & 255];
     if (st.key != reader || st.next != p) st = {reader, p, 0, 0, {}};
-    u32 shaped = read_shaped(st, p, c);
+    u32 shaped = read_shaped(st, p, end, c);
     return c == ' ' && planned_break(p) ? '\n' : shaped;
 }
 
@@ -389,7 +399,9 @@ static void print(Cpu* c, Writer* w) {
 }
 
 // The cache is populated from base letters before the reader selects a contextual form.
-// Replay the same registration with only w1 changed. Keep the result of the original call.
+// Replay the same registration with only w1 changed. Bit 0 of the result is set for a glyph that is new to the cache:
+// the callers count these, one per character, and only draw the cache again if there are any. So the letter is new if
+// any of its forms is.
 static void register_forms(Cpu* c, uint64_t target) {
     u32 code = (u32)c->x[1];
     Cpu initial = *c;
@@ -400,6 +412,7 @@ static void register_forms(Cpu* c, uint64_t target) {
         *c = initial;
         c->x[1] = form;
         guest_call(c, target);
+        result.x[0] |= c->x[0] & 1;
     };
     if (const ShapeRow* sr = row(code)) {
         add(sr->iso);
@@ -408,8 +421,6 @@ static void register_forms(Cpu* c, uint64_t target) {
         add(sr->med);
         if (code == kLam)
             for (u32 f = 0xFEF5; f <= 0xFEFC; ++f) add(f);
-    } else if (is_mark(code)) {
-        add(kZwsp);
     }
     *c = result;
 }
@@ -418,24 +429,29 @@ static void register_forms(Cpu* c, uint64_t target) {
 static const int kStickySlots = 512;
 static thread_local const TextBox* g_sticky[kStickySlots];
 
-static bool is_sticky(const TextBox* tb) {
-    u32 h = (u32)(((u64)tb >> 4) ^ ((u64)tb >> 14)) & (kStickySlots - 1);
-    for (int i = 0; i < 8; ++i) {
-        const TextBox* v = g_sticky[(h + i) & (kStickySlots - 1)];
-        if (v == tb) return true;
-        if (!v) return false;
-    }
-    return false;
+static u32 sticky_hash(const TextBox* tb) {
+    return (u32)(((u64)tb >> 4) ^ ((u64)tb >> 14)) & (kStickySlots - 1);
 }
 
-static void make_sticky(const TextBox* tb) {
-    u32 h = (u32)(((u64)tb >> 4) ^ ((u64)tb >> 14)) & (kStickySlots - 1);
-    for (int i = 0; i < 8; ++i) {
-        const TextBox*& v = g_sticky[(h + i) & (kStickySlots - 1)];
-        if (v == tb) return;
-        if (!v) { v = tb; return; }
+// The slot of tb that holds v (null: a free one).
+static const TextBox** sticky_slot(const TextBox* tb, const TextBox* v) {
+    for (u32 i = 0; i < 8; ++i) {
+        const TextBox** slot = &g_sticky[(sticky_hash(tb) + i) & (kStickySlots - 1)];
+        if (*slot == v) return slot;
     }
-    g_sticky[h] = tb;
+    return nullptr;
+}
+
+static bool is_sticky(const TextBox* tb) { return sticky_slot(tb, tb); }
+
+static void make_sticky(const TextBox* tb) {
+    if (is_sticky(tb)) return;
+    const TextBox** slot = sticky_slot(tb, nullptr);
+    *(slot ? slot : &g_sticky[sticky_hash(tb)]) = tb;
+}
+
+static void forget_sticky(const TextBox* tb) {
+    if (const TextBox** slot = sticky_slot(tb, tb)) *slot = nullptr;
 }
 
 // Sentence-like text: ends with . ! ? ؟ (not an ellipsis) or has five words.
@@ -493,7 +509,8 @@ extern "C" int rt_arabic(Cpu* c, uint64_t site) {
     if (!g_rtl_layout) return 0;
     if (site == GA(ARABIC_READ_SITE)) {
         // mov w0,w8 after the reader advanced x9 by one UTF-16 unit. Leave the store and return intact.
-        c->x[8] = read_char((void*)c->x[0], (const u16*)c->x[9] - 1, (u32)c->x[8]);
+        const u16* p = (const u16*)c->x[9] - 1;
+        c->x[8] = read_char((void*)c->x[0], p, text_end(c, p), (u32)c->x[8]);
         return 0;
     }
     Writer* w = (Writer*)c->x[0];
@@ -501,6 +518,9 @@ extern "C" int rt_arabic(Cpu* c, uint64_t site) {
         auto& layout = current_layout();
         layout.tb = (const TextBox*)c->x[19];
         layout.has_rtl = 0;
+        // The buffer still counts the glyphs of the box's previous text here. None: the box or its buffer is new, so
+        // what is known about this address may be about another box.
+        if (!layout.tb->disp || !layout.tb->disp->count) forget_sticky(layout.tb);
         return 0;
     }
     if (site == GA(ARABIC_END_SITE) || site == GA(ARABIC_END_LINES_SITE)) {
@@ -513,7 +533,7 @@ extern "C" int rt_arabic(Cpu* c, uint64_t site) {
     } else if (site == GA(ARABIC_PRINT_SITE) || site == GA(ARABIC_PRINT_LINES_SITE)) {
         print(c, w);
     } else if (site == GA(ARABIC_REGISTER_SITE) || site == GA(ARABIC_REGISTER_UTF8_SITE) || site == GA(ARABIC_BULK_SITE)) {
-        if (!row((u32)c->x[1]) && !is_mark((u32)c->x[1])) return 0;
+        if (!row((u32)c->x[1])) return 0;
         register_forms(c, site == GA(ARABIC_BULK_SITE) ? GA(ARABIC_REGISTER_BULK) : GA(ARABIC_REGISTER_CHAR));
     } else {
         return 0;
