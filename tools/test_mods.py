@@ -14,6 +14,12 @@ if not (MINIZ / '.fetched').exists():
 cc = shlex.split(os.environ.get('CC', 'clang'))
 extra = ['-D_FILE_OFFSET_BITS=64', '-D_POSIX_THREAD_SAFE_FUNCTIONS', '-DNOMINMAX'] \
     if os.name == 'nt' else []
+# Windows 10 and Server 2022 take "CON.zip" and "aux.v2.zip" as the devices (Windows 11 doesn't): no such zip can be
+# there, so those two imports are left out (the same renaming runs, and is checked, on every other platform).
+def device_names(scratch):
+    return os.name == 'nt' and os.path.abspath(scratch / 'aux.v2.zip').startswith('\\\\.\\')
+
+
 def zips(scratch):
     with zipfile.ZipFile(scratch / 'good.zip', 'w') as z:
         z.writestr('Cool Mod/romfs/region_common/w.bin', 'w')
@@ -23,10 +29,11 @@ def zips(scratch):
         z.writestr('romfs/region_common/v.bin', 'v')
     with zipfile.ZipFile(scratch / 'empty.zip', 'w') as z:
         z.writestr('readme.txt', 'nothing')
-    with zipfile.ZipFile(scratch / 'CON.zip', 'w') as z:
-        z.writestr('romfs/region_common/c.bin', 'c')
-    with zipfile.ZipFile(scratch / 'aux.v2.zip', 'w') as z:
-        z.writestr('romfs/region_common/a.bin', 'a')
+    if not device_names(scratch):
+        with zipfile.ZipFile(scratch / 'CON.zip', 'w') as z:
+            z.writestr('romfs/region_common/c.bin', 'c')
+        with zipfile.ZipFile(scratch / 'aux.v2.zip', 'w') as z:
+            z.writestr('romfs/region_common/a.bin', 'a')
     with zipfile.ZipFile(scratch / 'mac.zip', 'w') as z:  # (a Mac zip: __MACOSX sorts before the real romfs)
         z.writestr('__MACOSX/romfs/region_common/._m.bin', '')
         z.writestr('atmosphere/contents/0100000000000000/romfs/region_common/m.bin', 'm')
@@ -62,7 +69,8 @@ for export in (1, 0):
         scratch = directory / 'scratch'
         scratch.mkdir()
         zips(scratch)
-        run = subprocess.run([str(exe)], cwd=scratch, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        env = dict(os.environ, LARECOMP_TEST_DEVICE_NAMES='1' if device_names(scratch) else '')
+        run = subprocess.run([str(exe)], cwd=scratch, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace')
         print(run.stdout, end='')
         if run.returncode:
             print(run.stderr, end='')

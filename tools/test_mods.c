@@ -191,10 +191,12 @@ int main(void) {
     CHECK(!mods_add_zip("empty.zip", why, sizeof why) && strstr(why, "No romfs"), "empty.zip: %s", why);
     CHECK(!mods_add_zip("evil.zip", why, sizeof why), "evil.zip refused");
     CHECK(!exists("escaped.bin") && !exists("mods/evil"), "evil.zip wrote nothing outside");
-    CHECK(mods_add_zip("CON.zip", why, sizeof why) && exists("mods/CON_/romfs/region_common/c.bin"),
-          "CON.zip as CON_: %s", why);
-    CHECK(mods_add_zip("aux.v2.zip", why, sizeof why) && exists("mods/aux_.v2/romfs/region_common/a.bin"),
-          "aux.v2.zip as aux_.v2: %s", why);
+    if (!(getenv("LARECOMP_TEST_DEVICE_NAMES") && *getenv("LARECOMP_TEST_DEVICE_NAMES"))) {  // (test_mods.py)
+        CHECK(mods_add_zip("CON.zip", why, sizeof why) && exists("mods/CON_/romfs/region_common/c.bin"),
+              "CON.zip as CON_: %s", why);
+        CHECK(mods_add_zip("aux.v2.zip", why, sizeof why) && exists("mods/aux_.v2/romfs/region_common/a.bin"),
+              "aux.v2.zip as aux_.v2: %s", why);
+    }
     CHECK(mods_add_zip("mac.zip", why, sizeof why) && find("mac") >= 0 && mods_at(find("mac"))->files == 1 &&
           strstr(mods_at(find("mac"))->romfs, "atmosphere"), "mac.zip: the real romfs, not __MACOSX's");
     {  // Windows' path limit (a stand-in limit here): a shorter folder name, or refused when even that can't fit
