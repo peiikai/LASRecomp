@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <wchar.h>
 
 struct plat_dirent {
@@ -105,6 +106,13 @@ static inline plat_DIR *plat_opendir(const char *path) {
     d->pat[n] = 0;
     if (!plat_dir_first(d)) {  // (errno from _wfindfirst64: ENOENT for a missing folder or a file)
         int e = errno;
+        // An empty drive root has no "." or "..": nothing found, yet a folder. "<path>\." is the folder itself (Win32
+        // drops a trailing "\."), so a file or a missing path is still refused.
+        struct _stat64 sb;
+        d->pat[n - 1] = L'.';
+        int empty_dir = e == ENOENT && !_wstat64(d->pat, &sb) && (sb.st_mode & _S_IFMT) == _S_IFDIR;
+        d->pat[n - 1] = L'*';
+        if (empty_dir) return d;  // (h -1, nothing to give; rewinddir looks again)
         free(d);
         errno = e;
         return NULL;
@@ -112,10 +120,12 @@ static inline plat_DIR *plat_opendir(const char *path) {
     return d;
 }
 
+// (errno as it was at the end, as POSIX's readdir: _wfindnext64 sets ENOENT after the last entry)
 static inline struct plat_dirent *plat_readdir(plat_DIR *d) {
     while (d->have) {
-        int ok = plat_utf16_to_utf8(d->fd.name, d->ent.d_name, sizeof d->ent.d_name);
+        int ok = plat_utf16_to_utf8(d->fd.name, d->ent.d_name, sizeof d->ent.d_name), e = errno;
         d->have = _wfindnext64(d->h, &d->fd) == 0;
+        errno = e;
         if (ok) {
             d->pos++;
             return &d->ent;
@@ -143,12 +153,14 @@ static inline void plat_seekdir(plat_DIR *d, long pos) {
     while (d->pos < pos && plat_readdir(d)) {}
 }
 
+// (the functions as function-like macros: only a call is renamed, not another use of the name, such as C++'s
+// std::ios_base::seekdir in a file that includes <iostream> after this)
 #define DIR plat_DIR
 #define dirent plat_dirent
-#define opendir plat_opendir
-#define readdir plat_readdir
-#define closedir plat_closedir
-#define rewinddir plat_rewinddir
-#define telldir plat_telldir
-#define seekdir plat_seekdir
+#define opendir(p) plat_opendir(p)
+#define readdir(d) plat_readdir(d)
+#define closedir(d) plat_closedir(d)
+#define rewinddir(d) plat_rewinddir(d)
+#define telldir(d) plat_telldir(d)
+#define seekdir(d, pos) plat_seekdir(d, pos)
 #endif
