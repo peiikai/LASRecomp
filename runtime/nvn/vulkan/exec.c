@@ -21,6 +21,7 @@
 #include "spirv_varyings.h"
 #include "vk.h"
 #include "record.h"
+#include "vk_fixed_state.h"
 #include "vk_zero_binding.h"
 #include "../renderer.h"
 #include "../interp.h"
@@ -1858,6 +1859,7 @@ static const VkDynamicState DYN[] = {
     VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP, VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
     VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE};
 #define NDYN (sizeof DYN / sizeof DYN[0])
+#define NDYN_CORE 7  // (Vulkan 1.0's, the first ones: all there is without extended dynamic state, vk_fixed_state.h)
 
 // Fixed-function state that isn't part of a pipeline is set explicitly on every bind (it persists across pipelines).
 static void dyn_defaults(VkCommandBuffer cb) {
@@ -1898,6 +1900,18 @@ static void fullscreen_vertex_bind(VkCommandBuffer cb) {
     ss_forget();  // the next game draw must set its own layout again
 }
 
+// (no extended dynamic state) what clear_draw sets after dyn_defaults, for its pipeline
+static DrawFx clear_fx(bool depth, bool stencil) {
+    DrawFx x = {.dt = depth, .dw = depth, .dop = VK_COMPARE_OP_ALWAYS, .sten = stencil, .cull = VK_CULL_MODE_NONE,
+                .ff = VK_FRONT_FACE_COUNTER_CLOCKWISE, .topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    for (int f = 0; f < 2; f++) {
+        x.sface[f][0] = VK_STENCIL_OP_KEEP;
+        x.sface[f][1] = x.sface[f][2] = VK_STENCIL_OP_REPLACE;
+        x.sface[f][3] = VK_COMPARE_OP_ALWAYS;
+    }
+    return x;
+}
+
 static VkPipeline clear_pipeline(int index, int kind, uint32_t mask, bool depth, bool stencil) {
     uint64_t key = 0xcbf29ce484222325ull;
 #define MIX(v) do { uint64_t v_ = (uint64_t)(v); for (int b_ = 0; b_ < 8; b_++) { key ^= (v_ >> (b_ * 8)) & 0xFF; key *= 0x100000001B3ull; } } while (0)
@@ -1932,7 +1946,12 @@ static VkPipeline clear_pipeline(int index, int kind, uint32_t mask, bool depth,
                                               .attachmentCount = pass_ncolor, .pAttachments = cba};
     VkDynamicState dyn[NDYN + 1];
     memcpy(dyn, DYN, sizeof DYN);
-    uint32_t ndyn = NDYN;
+    uint32_t ndyn = g_vk.eds ? NDYN : NDYN_CORE;
+    if (!g_vk.eds) {
+        DrawFx x = clear_fx(depth, stencil);
+        PipeFx fx = pipe_fx(&x);
+        pipe_fx_apply(&fx, &ia, &rs, &ds);
+    }
     fullscreen_vertex_dyn(dyn, &ndyn, NDYN + 1);
     VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
                                            .dynamicStateCount = ndyn, .pDynamicStates = dyn};
@@ -2548,6 +2567,7 @@ typedef struct {
     uint8_t depth_clamp;  // a draw into the shadow map (shadow_clamp)
     uint8_t recol;  // (maxwell_glsl_tint_branch) built with the HSV recolour (RECOLOUR = true)
     uint32_t write_mask[8];
+    PipeFx fx;  // (no extended dynamic state: the draw's depth, stencil and rasterizer state; else 0)
 } PipeKey;
 
 // state: 0 building, 1 ready, 2 failed; recol_pp: its RECOLOUR variant; t_miss: when the game's first draw needed it
@@ -2572,6 +2592,7 @@ struct PipeMemo {
     VkFormat color[8], depth, stencil;
     uint32_t attrib[16], stream[16][2], rt_fmt[8];
     uint8_t blend[8][8], blend_on, a2c, cls, poly_fill, depth_clamp;
+    PipeFx fx;
     Pipe *pp;
     VtxLayout vl;  // the layout pipe_key_fill made from these inputs (dynamic vertex input leaves it out of pp's key)
 };
@@ -2635,6 +2656,7 @@ typedef struct {
     const uint8_t (*blend)[8];
     uint8_t a2c, topo_class, poly_fill;
     uint8_t depth_clamp;
+    PipeFx fx;
 } PipeIn;
 
 // vl (optional): the vertex layout, also when the key leaves it out (dynamic vertex input)
@@ -2707,6 +2729,7 @@ static void pipe_key_fill(PipeKey *k, Prog *pr, const PipeIn *in, const VkFormat
     k->topo_class = in->topo_class;
     k->poly_fill = in->poly_fill;
     k->depth_clamp = in->depth_clamp && g_vk.depth_clamp;
+    k->fx = in->fx;
 }
 
 // A pipeline's create info from its key (the structures point into each other and into the key: filled in place)
@@ -2798,10 +2821,12 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
     }
     c->cb = (VkPipelineColorBlendStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                                                   .attachmentCount = k->ncolor, .pAttachments = c->cba};
+    pipe_fx_apply(&k->fx, &c->ia, &c->rs, &c->ds);
     memcpy(c->dyn, DYN, sizeof DYN);
-    if (g_vk.vids) c->dyn[NDYN] = VK_DYNAMIC_STATE_VERTEX_INPUT_EXT;
+    uint32_t ndyn = k->fx.on ? NDYN_CORE : NDYN;
+    if (g_vk.vids) c->dyn[ndyn] = VK_DYNAMIC_STATE_VERTEX_INPUT_EXT;
     c->dy = (VkPipelineDynamicStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-                                               .dynamicStateCount = NDYN + g_vk.vids, .pDynamicStates = c->dyn};
+                                               .dynamicStateCount = ndyn + g_vk.vids, .pDynamicStates = c->dyn};
     c->ri = (VkPipelineRenderingCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = k->ncolor,
                                             .pColorAttachmentFormats = k->color, .depthAttachmentFormat = k->depth,
                                             .stencilAttachmentFormat = k->stencil};
@@ -6457,7 +6482,7 @@ static void prep_pipeline(void *arg) {
         if (asp & VK_IMAGE_ASPECT_STENCIL_BIT) stencil = b;
     }
     const PipeIn in = {r->attrib, r->nattrib, r->stream, r->nstream, r->color, r->channel_mask, r->blend_on, r->blend,
-                       r->a2c, r->topo, r->poly_fill, (r->flags & SR_DEPTH_CLAMP) != 0};
+                       r->a2c, r->topo, r->poly_fill, (r->flags & SR_DEPTH_CLAMP) != 0, {0}};
     pipe_key_fill(&a->pp->k, pr, &in, color, ncolor, depth, stencil, r->samples ? r->samples : 1, NULL);
     uint64_t ph = hash_words(0xcbf29ce484222325ull, &a->pp->k, sizeof a->pp->k);
     if (!ph) ph = 1;
@@ -6518,6 +6543,7 @@ bool renderer_prepare(const ShaderRec *r, const ShaderBlob *vsb, const ShaderBlo
         prep_job(compile_program, p);
     }
     if (atomic_load(&p->state) == 2) return false;
+    if (!g_vk.eds) return true;  // (a pipeline then needs the draw's PipeFx, which the records don't have: its program only)
     PrepPipe *a = calloc(1, sizeof *a);
     a->pp = calloc(1, sizeof *a->pp);
     a->pp->k.prog = p;
@@ -6823,6 +6849,7 @@ static int pk_diff(const PipeKey *a, const PipeKey *b, char *out, size_t n) {
     PKD(a->topo_class != b->topo_class, " topo %u/%u;", a->topo_class, b->topo_class);
     PKD(a->poly_fill != b->poly_fill, " fill %u/%u;", a->poly_fill, b->poly_fill);
     PKD(a->depth_clamp != b->depth_clamp, " clamp %u/%u;", a->depth_clamp, b->depth_clamp);
+    PKD(memcmp(&a->fx, &b->fx, sizeof a->fx), " depth / stencil / rasterizer state differs;");
     if (!d && memcmp(a, b, sizeof *a)) {  // (no field differs: other bytes - padding)
         const uint8_t *x = (const uint8_t *)a, *y = (const uint8_t *)b;
         for (size_t i = 0; i < sizeof *a; i++) PKD(x[i] != y[i], " byte %zu %02x/%02x;", i, x[i], y[i]);
@@ -7160,6 +7187,64 @@ static void draw(CmdRec *r, bool indexed) {
     PROF_ADD(prof_draw);
 }
 static uint64_t prof_tp_;
+// The draw's depth, stencil and rasterizer state (vk_fixed_state.h). flip_x: mirror mode's composite; restart: the
+// topology can restart
+static void draw_fx(DrawFx *x, bool flip_x, bool flip_y, VkPrimitiveTopology topo, bool restart) {
+    static int nodt = -1, tol = -1, flipw = -1, nobias = -1;
+    if (nodt < 0) {
+        nodt = getenv("LARECOMP_NO_DEPTH_TEST") != NULL;
+        // EQUAL against a depth pre-pass written by a different vertex shader (foliage, trees) needs both shaders to land
+        // on identical depths. They do since the translator stopped using unpackHalf2x16 (NVIDIA ran the half math after
+        // it in fp16, differently per shader: black slashes in foliage). LARECOMP_VK_EQUAL_TOL=1 brings back the old
+        // workaround: LESS_OR_EQUAL with a few ulps of bias towards the camera, which also let walls paint over the
+        // plants stuck flat on them (beach) - so it is off.
+        tol = getenv("LARECOMP_VK_EQUAL_TOL") != NULL;
+        flipw = getenv("LARECOMP_VK_FLIP_WINDING") != NULL;  // (invert the front-face mapping: A/B against Metal)
+        nobias = getenv("LARECOMP_NO_DEPTH_BIAS") != NULL;
+    }
+    memset(x, 0, sizeof *x);
+    // ---- depth / stencil
+    x->dt = st.ds[0] && !nodt && pass_depth;
+    x->dw = x->dt && st.ds[1];
+    x->dop = x->dt ? compare_fn(st.ds[2]) : VK_COMPARE_OP_ALWAYS;
+    bool equal_tol = x->dop == VK_COMPARE_OP_EQUAL && tol;
+    if (equal_tol) x->dop = VK_COMPARE_OP_LESS_OR_EQUAL;
+    x->sten = (st.ds[3] || sc_mark) && pass_stencil;  // (snow: the marks, snow_cover_check)
+    if (x->sten) {
+        uint32_t ops = st.ds[5] | st.ds[6] << 8 | st.ds[7] << 16;
+        for (int f = 0; f < 2; f++) {
+            uint32_t o = f ? ops >> 12 : ops;
+            uint32_t v[7] = {stencil_op(o & 0xF), stencil_op((o >> 8) & 0xF), stencil_op((o >> 4) & 0xF),
+                             compare_fn(f ? st.ds[4] >> 4 : st.ds[4] & 0xF), st.stencil_vmask[f] & 0xFF, st.stencil_mask[f] & 0xFF,
+                             st.stencil_ref[f]};
+            if (!st.ds[3]) v[0] = v[1] = v[2] = VK_STENCIL_OP_KEEP, v[3] = VK_COMPARE_OP_ALWAYS, v[4] = 0xFF, v[5] = 0;
+            if (sc_mark) {  // (snow, as renderer.m: bits 7 / 6 / 1-3 too where it passes - the game's keep / zero /
+                // replace become a replace whose reference keeps the game's bits)
+                uint32_t p = v[1];
+                if (p == VK_STENCIL_OP_KEEP) v[5] = 0xCE;
+                else if (p == VK_STENCIL_OP_ZERO || p == VK_STENCIL_OP_REPLACE) v[5] |= 0xCE;
+                if (p == VK_STENCIL_OP_KEEP || p == VK_STENCIL_OP_ZERO || p == VK_STENCIL_OP_REPLACE) v[1] = VK_STENCIL_OP_REPLACE;
+                v[6] = (st.ds[3] && ((f ? ops >> 20 : ops >> 8) & 0xF) == 3 ? st.stencil_ref[f] & 0x31 : 0) |
+                       (sc_mark == 2 ? 0x80 : sc_mark == 3 ? 0x40 : sc_mark == 4 ? 0xC0 : 0) | (uint32_t)sc_tree << 1;
+            }
+            memcpy(x->sface[f], v, sizeof v);
+        }
+    }
+    // ---- rasterizer
+    uint8_t cull = flip_x ? 0 : st.poly[0];  // (mirror mode's composite: one full-screen quad, either winding)
+    x->cull = cull == 1 ? VK_CULL_MODE_FRONT_BIT : cull == 2 ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+    bool ccw = st.poly[1] == 1, front_ccw = (ccw != flip_y) != (flipw != 0);
+    x->ff = front_ccw ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
+    x->topo = topo;
+    x->pre = st.prim_restart && restart;
+    x->dbe = (st.poly[3] & 4) && !nobias;
+    if (x->dbe) memcpy(x->db, st.poly_offset, sizeof x->db);
+    NvnTexture *sd = st.rt.depth;  // (the shadow map at another size than the game's: output_scale_shadow_slope)
+    if (x->db[0] && sd && output_scale_is_shadow_map(sd->target, sd->samples, sd->width, sd->height, sd->format, (sd->flags & 8) != 0))
+        x->db[0] *= output_scale_shadow_slope();
+    if (equal_tol) { x->db[1] -= 8; x->dbe = VK_TRUE; }  // (see the EQUAL comment above: a few depth ulps nearer)
+}
+
 static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_tp_ = SDL_GetTicksNS();
     if (!st.program) { SKIP(SK_NO_PROGRAM); return; }
@@ -7304,8 +7389,11 @@ static void draw_(CmdRec *r, bool indexed) {
     // ---- pipeline
     uint32_t rt_fmt[8] = {0};
     for (int i = 0; i < st.rt.ncolor && i < 8; i++) rt_fmt[i] = st.rt.color[i] ? st.rt.color[i]->format : 0;
+    DrawFx fx;
+    draw_fx(&fx, vkey.flip_x, vkey.flip_y, native ? topo : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, native && (mode == 3 || mode == 5));
     const PipeIn in = {st.attrib, st.nattrib, (const uint32_t (*)[2])st.stream, st.nstream, rt_fmt, st.channel_mask,
-                       st.color_state[0], (const uint8_t (*)[8])st.blend, st.ms[0xC] != 0, cls, st.poly[2] != 1, shadow_clamp()};
+                       st.color_state[0], (const uint8_t (*)[8])st.blend, st.ms[0xC] != 0, cls, st.poly[2] != 1, shadow_clamp(),
+                       g_vk.eds ? (PipeFx){0} : pipe_fx(&fx)};
     bool memo_on = key_memo_on();
     if (memo_on && !pr->pmemo) pr->pmemo = calloc(1, sizeof *pr->pmemo);
     struct PipeMemo *pm = memo_on ? pr->pmemo : NULL;
@@ -7318,7 +7406,7 @@ static void draw_(CmdRec *r, bool indexed) {
     if (pm && pm->pp && pm->gen == key_gen && pm->ncolor == pass_ncolor && pm->samples == pass_samples && pm->depth == pass_depth &&
         pm->stencil == pass_stencil && pm->nattrib == st.nattrib && pm->nstream == st.nstream && pm->channel_mask == in.channel_mask &&
         pm->blend_on == in.blend_on && pm->a2c == in.a2c && pm->cls == in.topo_class && pm->poly_fill == in.poly_fill &&
-        pm->depth_clamp == in.depth_clamp &&
+        pm->depth_clamp == in.depth_clamp && mem_same(&pm->fx, &in.fx, sizeof pm->fx) &&
         mem_same(pm->color, pass_color, npc * sizeof pass_color[0]) && mem_same(pm->rt_fmt, rt_fmt, sizeof rt_fmt) &&
         mem_same(pm->attrib, st.attrib, (size_t)nat * 4) && mem_same(pm->stream, st.stream, (size_t)nst * 8) &&
         mem_same(pm->blend, st.blend, sizeof pm->blend)) {
@@ -7360,6 +7448,7 @@ static void draw_(CmdRec *r, bool indexed) {
             pm->gen = key_gen; pm->ncolor = pass_ncolor; pm->samples = pass_samples; pm->depth = pass_depth; pm->stencil = pass_stencil;
             pm->nattrib = st.nattrib; pm->nstream = st.nstream; pm->channel_mask = in.channel_mask; pm->blend_on = in.blend_on;
             pm->a2c = in.a2c; pm->cls = in.topo_class; pm->poly_fill = in.poly_fill; pm->depth_clamp = in.depth_clamp;
+            pm->fx = in.fx;
             memcpy(pm->color, pass_color, sizeof pm->color); memcpy(pm->rt_fmt, rt_fmt, sizeof pm->rt_fmt);
             memcpy(pm->attrib, st.attrib, sizeof pm->attrib); memcpy(pm->stream, st.stream, sizeof pm->stream);
             memcpy(pm->blend, st.blend, sizeof pm->blend);
@@ -7379,46 +7468,17 @@ static void draw_(CmdRec *r, bool indexed) {
     uint64_t prof_td_ = prof ? SDL_GetTicksNS() : 0;
     if (prof) prof_key += prof_td_ - prof_tk_;
 
-    // ---- depth / stencil (dynamic)
-    static int nodt = -1;
-    if (nodt < 0) nodt = getenv("LARECOMP_NO_DEPTH_TEST") != NULL;
-    bool dt = st.ds[0] && !nodt && pass_depth;
-    if (ss_need(SS_DT, ss.dt == (VkBool32)dt)) { ss.dt = dt; rec_CmdSetDepthTestEnable(cb, dt); }
-    VkBool32 dw = dt && st.ds[1];
-    if (ss_need(SS_DW, ss.dw == dw)) { ss.dw = dw; rec_CmdSetDepthWriteEnable(cb, dw); }
-    VkCompareOp dop = dt ? compare_fn(st.ds[2]) : VK_COMPARE_OP_ALWAYS;
-    // EQUAL against a depth pre-pass written by a different vertex shader (foliage, trees) needs both shaders to land
-    // on identical depths. They do since the translator stopped using unpackHalf2x16 (NVIDIA ran the half math after
-    // it in fp16, differently per shader: black slashes in foliage). LARECOMP_VK_EQUAL_TOL=1 brings back the old
-    // workaround: LESS_OR_EQUAL with a few ulps of bias towards the camera, which also let walls paint over the
-    // plants stuck flat on them (beach) - so it is off.
-    static int tol = -1;
-    if (tol < 0) tol = getenv("LARECOMP_VK_EQUAL_TOL") != NULL;
-    bool equal_tol = dop == VK_COMPARE_OP_EQUAL && tol;
-    if (equal_tol) dop = VK_COMPARE_OP_LESS_OR_EQUAL;
-    if (ss_need(SS_DOP, ss.dop == dop)) { ss.dop = dop; rec_CmdSetDepthCompareOp(cb, dop); }
-    bool sten = (st.ds[3] || sc_mark) && pass_stencil;  // (snow: the marks, snow_cover_check)
-    if (ss_need(SS_STEN, ss.sten == (VkBool32)sten)) { ss.sten = sten; rec_CmdSetStencilTestEnable(cb, sten); }
-    if (sten) {
-        uint32_t ops = st.ds[5] | st.ds[6] << 8 | st.ds[7] << 16;
+    // ---- depth / stencil, rasterizer (draw_fx; without extended dynamic state only the calls Vulkan 1.0 has do anything)
+    if (ss_need(SS_DT, ss.dt == fx.dt)) { ss.dt = fx.dt; rec_CmdSetDepthTestEnable(cb, fx.dt); }
+    if (ss_need(SS_DW, ss.dw == fx.dw)) { ss.dw = fx.dw; rec_CmdSetDepthWriteEnable(cb, fx.dw); }
+    if (ss_need(SS_DOP, ss.dop == fx.dop)) { ss.dop = fx.dop; rec_CmdSetDepthCompareOp(cb, fx.dop); }
+    if (ss_need(SS_STEN, ss.sten == fx.sten)) { ss.sten = fx.sten; rec_CmdSetStencilTestEnable(cb, fx.sten); }
+    if (fx.sten) {
         for (int f = 0; f < 2; f++) {
-            uint32_t o = f ? ops >> 12 : ops;
             VkStencilFaceFlags face = f ? VK_STENCIL_FACE_BACK_BIT : VK_STENCIL_FACE_FRONT_BIT;
-            uint32_t v[7] = {stencil_op(o & 0xF), stencil_op((o >> 8) & 0xF), stencil_op((o >> 4) & 0xF),
-                             compare_fn(f ? st.ds[4] >> 4 : st.ds[4] & 0xF), st.stencil_vmask[f] & 0xFF, st.stencil_mask[f] & 0xFF,
-                             st.stencil_ref[f]};
-            if (!st.ds[3]) v[0] = v[1] = v[2] = VK_STENCIL_OP_KEEP, v[3] = VK_COMPARE_OP_ALWAYS, v[4] = 0xFF, v[5] = 0;
-            if (sc_mark) {  // (snow, as renderer.m: bits 7 / 6 / 1-3 too where it passes - the game's keep / zero /
-                // replace become a replace whose reference keeps the game's bits)
-                uint32_t p = v[1];
-                if (p == VK_STENCIL_OP_KEEP) v[5] = 0xCE;
-                else if (p == VK_STENCIL_OP_ZERO || p == VK_STENCIL_OP_REPLACE) v[5] |= 0xCE;
-                if (p == VK_STENCIL_OP_KEEP || p == VK_STENCIL_OP_ZERO || p == VK_STENCIL_OP_REPLACE) v[1] = VK_STENCIL_OP_REPLACE;
-                v[6] = (st.ds[3] && ((f ? ops >> 20 : ops >> 8) & 0xF) == 3 ? st.stencil_ref[f] & 0x31 : 0) |
-                       (sc_mark == 2 ? 0x80 : sc_mark == 3 ? 0x40 : sc_mark == 4 ? 0xC0 : 0) | (uint32_t)sc_tree << 1;
-            }
-            if (!ss_need(f ? SS_SFACE1 : SS_SFACE0, !memcmp(v, ss.sface[f], sizeof v))) continue;
-            memcpy(ss.sface[f], v, sizeof v);
+            const uint32_t *v = fx.sface[f];
+            if (!ss_need(f ? SS_SFACE1 : SS_SFACE0, !memcmp(v, ss.sface[f], sizeof fx.sface[f]))) continue;
+            memcpy(ss.sface[f], v, sizeof fx.sface[f]);
             rec_CmdSetStencilOp(cb, face, (VkStencilOp)v[0], (VkStencilOp)v[1], (VkStencilOp)v[2], (VkCompareOp)v[3]);
             rec_CmdSetStencilCompareMask(cb, face, v[4]);
             rec_CmdSetStencilWriteMask(cb, face, v[5]);
@@ -7426,34 +7486,14 @@ static void draw_(CmdRec *r, bool indexed) {
         }
     }
     if (ss_need(SS_BC, !memcmp(ss.bc, st.blend_color, sizeof ss.bc))) { memcpy(ss.bc, st.blend_color, sizeof ss.bc); rec_CmdSetBlendConstants(cb, st.blend_color); }
-
-    // ---- rasterizer
-    uint8_t cull = st.poly[0];
-    if (vkey.flip_x) cull = 0;  // (mirror mode's composite: one full-screen quad, either winding)
-    VkCullModeFlags cm = cull == 1 ? VK_CULL_MODE_FRONT_BIT : cull == 2 ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
-    if (ss_need(SS_CULL, ss.cull == cm)) { ss.cull = cm; rec_CmdSetCullMode(cb, cm); }
-    bool ccw = st.poly[1] == 1;
-    static int flipw = -1;  // LARECOMP_VK_FLIP_WINDING: invert the front-face mapping (A/B against Metal)
-    if (flipw < 0) flipw = getenv("LARECOMP_VK_FLIP_WINDING") != NULL;
-    bool front_ccw = (ccw != vkey.flip_y) != (flipw != 0);
-    VkFrontFace ff = front_ccw ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
-    if (ss_need(SS_FF, ss.ff == ff)) { ss.ff = ff; rec_CmdSetFrontFace(cb, ff); }
-    VkPrimitiveTopology tp = native ? topo : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    if (ss_need(SS_TOPO, ss.topo == tp)) { ss.topo = tp; rec_CmdSetPrimitiveTopology(cb, tp); }
-    VkBool32 pre = st.prim_restart && native && (mode == 3 || mode == 5);
-    if (ss_need(SS_PRE, ss.pre == pre)) { ss.pre = pre; rec_CmdSetPrimitiveRestartEnable(cb, pre); }
-    {
-        float f[3] = {0, 0, 0};
-        static int off = -1;
-        if (off < 0) off = getenv("LARECOMP_NO_DEPTH_BIAS") != NULL;
-        bool on = (st.poly[3] & 4) && !off;
-        if (on) memcpy(f, st.poly_offset, sizeof f);
-        NvnTexture *sd = st.rt.depth;  // (the shadow map at another size than the game's: output_scale_shadow_slope)
-        if (f[0] && sd && output_scale_is_shadow_map(sd->target, sd->samples, sd->width, sd->height, sd->format, (sd->flags & 8) != 0))
-            f[0] *= output_scale_shadow_slope();
-        if (equal_tol) { f[1] -= 8; on = true; }  // (see the EQUAL comment above: a few depth ulps nearer)
-        if (ss_need(SS_DBE, ss.dbe == (VkBool32)on)) { ss.dbe = on; rec_CmdSetDepthBiasEnable(cb, on); }
-        if (ss_need(SS_DB, !memcmp(ss.db, f, sizeof f))) { memcpy(ss.db, f, sizeof f); rec_CmdSetDepthBias(cb, f[1], f[2], f[0]); }
+    if (ss_need(SS_CULL, ss.cull == fx.cull)) { ss.cull = fx.cull; rec_CmdSetCullMode(cb, fx.cull); }
+    if (ss_need(SS_FF, ss.ff == fx.ff)) { ss.ff = fx.ff; rec_CmdSetFrontFace(cb, fx.ff); }
+    if (ss_need(SS_TOPO, ss.topo == fx.topo)) { ss.topo = fx.topo; rec_CmdSetPrimitiveTopology(cb, fx.topo); }
+    if (ss_need(SS_PRE, ss.pre == fx.pre)) { ss.pre = fx.pre; rec_CmdSetPrimitiveRestartEnable(cb, fx.pre); }
+    if (ss_need(SS_DBE, ss.dbe == fx.dbe)) { ss.dbe = fx.dbe; rec_CmdSetDepthBiasEnable(cb, fx.dbe); }
+    if (ss_need(SS_DB, !memcmp(ss.db, fx.db, sizeof fx.db))) {
+        memcpy(ss.db, fx.db, sizeof fx.db);
+        rec_CmdSetDepthBias(cb, fx.db[1], fx.db[2], fx.db[0]);
     }
 
     // ---- textures first (their scales feed the widescreen decision and the rscale table), then the viewport
