@@ -306,6 +306,9 @@ public class LASRecompActivity extends SDLActivity {
     // would be a background start, which Android 14+ blocks), then this process ends and the system starts a new one
     // for it.
     public void restartApp() {
+        // (a restart the app asked for is no silent end: the driver start check, runtime/nvn/vulkan/android_driver.c -
+        // the same package picked again in its dialog would otherwise ask again at the next start)
+        new File(getFilesDir(), "driver_start_check").delete();
         runOnUiThread(() -> {
             Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
             if (i != null) {
