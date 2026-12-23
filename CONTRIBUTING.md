@@ -158,6 +158,9 @@ setting the runtime reads as the older `settings.json` readers did, without game
 
 `python tools/test_text_speed.py` checks the Text speed hooks (Normal, Fast, Instant) without game data.
 
+`python tools/test_sharp_text.py` checks the glyphs that are drawn at twice the size above 1080p, with whole and damaged
+fonts, and which UI textures count as a pane's own, with the bundled fonts and without game data.
+
 The updater: `tools/test_update.cpp` (manifest, signature, the swap and its rollback; build line at its top) and
 `tools/test_update_e2e.sh` (download, check, swap and restart against a local web server), without game data or network.
 

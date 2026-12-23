@@ -2904,15 +2904,9 @@ static bool is_attachment(NvnTexture *t) {
     return false;
 }
 
-static TexBackend *snapshot_image(NvnTexture *t, TexBackend *src) {
-    Snap *s = NULL;
-    for (int i = 0; i < nsnaps; i++) if (snaps[i].key == t) s = &snaps[i];
-    if (!s) {
-        if (nsnaps == 16) { static int rr; s = &snaps[rr++ & 15]; } else s = &snaps[nsnaps++];
-        s->key = t;
-    }
-    TexBackend *d = &s->copy;
-    if (d->image && (d->width != src->width || d->height != src->height || d->format != src->format)) {
+// An image of src's format at w x h in d, kept until the size changes.
+static void copy_image(TexBackend *d, const TexBackend *src, uint32_t w, uint32_t h, VkImageUsageFlags usage) {
+    if (d->image && (d->width != w || d->height != h || d->format != src->format)) {
         vk_views_forget(d);  // (resolution change)
         vk_defer_image(d->image, d->mem);
         d->image = VK_NULL_HANDLE;
@@ -2920,16 +2914,51 @@ static TexBackend *snapshot_image(NvnTexture *t, TexBackend *src) {
     }
     if (!d->image) {
         VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = src->format,
-                                .extent = {src->width, src->height, 1}, .mipLevels = 1, .arrayLayers = 1,
+                                .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1,
                                 .samples = (VkSampleCountFlagBits)src->samples, .tiling = VK_IMAGE_TILING_OPTIMAL,
-                                .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+                                .usage = usage};
         VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
         VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &d->image, &d->mem, NULL));
-        d->format = src->format; d->width = src->width; d->height = src->height; d->depth = 1; d->layers = 1; d->levels = 1;
+        d->format = src->format; d->width = w; d->height = h; d->depth = 1; d->layers = 1; d->levels = 1;
         d->samples = src->samples; d->aspect = src->aspect; d->base_type = VK_IMAGE_VIEW_TYPE_2D;
         vk_image_init_layout(vk_cmd(), d->image, d->aspect);
     }
-    return d;
+}
+
+static TexBackend *snapshot_image(NvnTexture *t, TexBackend *src) {
+    Snap *s = NULL;
+    for (int i = 0; i < nsnaps; i++) if (snaps[i].key == t) s = &snaps[i];
+    if (!s) {
+        if (nsnaps == 16) { static int rr; s = &snaps[rr++ & 15]; } else s = &snaps[nsnaps++];
+        s->key = t;
+    }
+    copy_image(&s->copy, src, src->width, src->height, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    return &s->copy;
+}
+
+// Sharp text: a copy of a pane's own texture (textures.c tex_pane) at the size the game gave it, a texel per layout
+// unit, for the blur of the pane's shadow. The blur takes a sample every two of those texels, between them, so that
+// linear filtering reads both; in the enlarged texture it skipped texels, which left stripes in the shadow. Scaled down
+// by two at most at a time, for the same reason. Made for each such draw; panes of one size share the images.
+static TexBackend *pane_small(NvnTexture *t, TexBackend *src) {
+    static TexBackend img[32];  // (the dungeon maker's panels: ten sizes on a page)
+    static int nimg;
+    VkCommandBuffer cb = vk_cmd();
+    while (src->width > t->width || src->height > t->height) {
+        uint32_t w = src->width >= 4 * t->width ? src->width / 2 : src->width > 2 * t->width ? 2 * t->width : t->width;
+        uint32_t h = src->height >= 4 * t->height ? src->height / 2 : src->height > 2 * t->height ? 2 * t->height : t->height;
+        TexBackend *d = NULL;
+        for (int i = 0; i < 32 && !d; i++)
+            if (img[i].image && img[i].width == w && img[i].height == h && img[i].format == src->format) d = &img[i];
+        if (!d) d = &img[nimg++ & 31];
+        copy_image(d, src, w, h, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        VkImageBlit bl = {.srcSubresource = {src->aspect, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {(int)src->width, (int)src->height, 1}},
+                          .dstSubresource = {src->aspect, 0, 0, 1}, .dstOffsets = {{0, 0, 0}, {(int)w, (int)h, 1}}};
+        vk_full_barrier(cb);
+        rec_CmdBlitImage(cb, src->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
+        src = d;
+    }
+    return src;
 }
 
 // (debug frames) a depth image's depth values as a greyscale PGM, stretched over its own min..max
@@ -3140,6 +3169,13 @@ static void alias_draw_check(void) {
     if (writes || is_dst) alias_before_write(d, 0, writes ? "depth write" : "dst bound");
 }
 
+// (sharp text) A pane's own texture drawn into one that isn't enlarged: the first pass of its shadow's blur.
+static bool pane_blur_source(NvnTexture *t) {
+    TexBackend *b = t ? t->backend : NULL;
+    NvnTexture *c = st.rt.ncolor ? st.rt.color[0] : NULL;
+    return b && b->pane && c && !vk_tex(c, true)->scalable;
+}
+
 static void resolve_feedback(Prog *pr) {
     nfeedback = 0;
     static int off = -1;
@@ -3149,10 +3185,20 @@ static void resolve_feedback(Prog *pr) {
     for (int sg = 0; sg < 2; sg++)
         for (int i = 0; i < infos[sg]->ntex; i++) {
             NvnTexture *t = shader_texture_object(sg, &infos[sg]->tex[i]);
-            if (!is_attachment(t)) continue;
+            bool att = is_attachment(t), small = !att && pane_blur_source(t);
+            if (!att && !small) continue;
             bool have = false;
             for (int k = 0; k < nfeedback; k++) have |= feedback_tex[k] == t;
             if (have || nfeedback == 4) continue;
+            static const VkComponentMapping id = {0};
+            if (small) {
+                vk_end_pass();
+                TexBackend *d = pane_small(t, t->backend);
+                feedback_tex[nfeedback] = t;
+                feedback_view[nfeedback++] = vk_image_view(d, VK_IMAGE_VIEW_TYPE_2D, d->format, 0, 1, 0, 1, id, d->aspect);
+                st.rt_dirty = true;
+                continue;
+            }
             static int nosnap = -1;
             if (nosnap < 0) nosnap = getenv("LARECOMP_NO_SNAPSHOT_REUSE") != NULL;
             int si = -1;
@@ -3162,7 +3208,6 @@ static void resolve_feedback(Prog *pr) {
             Snap *existing = NULL;
             for (int k = 0; k < nsnaps; k++) if (snaps[k].key == t && snaps[k].copy.image) existing = &snaps[k];
             VkImageAspectFlags sa = src->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : src->aspect;
-            static const VkComponentMapping id = {0};
             if (!nosnap && si >= 0 && (snap_ok[si] || self_write) && existing) {
                 feedback_tex[nfeedback] = t;
                 feedback_view[nfeedback++] = vk_image_view(&existing->copy, VK_IMAGE_VIEW_TYPE_2D, src->format, 0, 1, 0, 1, id, sa);
@@ -5995,6 +6040,8 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
                 memo[ms].type = (uint8_t)st_->type; memo[ms].has_view = e->has_view; memo[ms].view = view;
             }
             renderer_texture_scale(e->tex, &sc[0], &sc[1]);
+            // (a pane's own texture is no scene: the widescreen decision goes by the scales)
+            if (e->tex->backend && ((TexBackend *)e->tex->backend)->pane) sc[0] = sc[1] = 1;
             renderer_texture_fraction(e->tex, &fr[0], &fr[1]);
             wh[0] = e->tex->width; wh[1] = e->tex->height;
             for (int k = 0; k < nfeedback; k++)
