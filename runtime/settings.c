@@ -259,6 +259,7 @@ static bool settings_apply(const char *key, const char *val) {
             if (!strcmp(val, corners[i])) g_settings.show_fps = i;
     }
     else if (!strcmp(key, "skip_menu")) g_settings.skip_menu = atoi(val) != 0;
+    else if (!strcmp(key, "skip_tarin_intro")) g_settings.skip_tarin_intro = atoi(val) != 0;
     else if (!strcmp(key, "notify_devices")) g_settings.notify_devices = atoi(val) != 0;
     else if (!strcmp(key, "discord_presence")) g_settings.discord_presence = atoi(val) != 0;
     else if (!strcmp(key, "fps_advanced")) g_settings.fps_advanced = atoi(val) != 0;
@@ -349,6 +350,7 @@ static bool settings_apply(const char *key, const char *val) {
     else if (!strcmp(key, "popups_asked")) g_settings.popups_asked = atoi(val) != 0;
     else if (!strcmp(key, "onedrive_kept")) g_settings.onedrive_kept = atoi(val) != 0;
     else if (!strcmp(key, "crash_reports")) g_settings.crash_reports = atoi(val) > 0 ? 1 : atoi(val) == 0 ? 0 : -1;
+    else if (!strcmp(key, "desktop_asked")) g_settings.desktop_asked = atoi(val) != 0;
     else if (!strcmp(key, "old_app_asked")) g_settings.old_app_asked = atoi(val) != 0;
     else if (!strcmp(key, "chaos_letters"))
         g_settings.chaos_letters = !strcmp(val, "off") ? CHAOS_LETTERS_OFF : !strcmp(val, "explored") ? CHAOS_LETTERS_EXPLORED : CHAOS_LETTERS_MAP;
@@ -611,6 +613,7 @@ static void write_settings(FILE *f) {
         fprintf(f, "fps_advanced = %d\n", g_settings.fps_advanced);
     }
     fprintf(f, "skip_menu = %d\n", g_settings.skip_menu);
+    fprintf(f, "skip_tarin_intro = %d\n", g_settings.skip_tarin_intro);
     fprintf(f, "notify_devices = %d\n", g_settings.notify_devices);
     fprintf(f, "discord_presence = %d\n", g_settings.discord_presence);
     fprintf(f, "frame_interp = %d\n", g_settings.frame_interp);
@@ -669,6 +672,9 @@ static void write_settings(FILE *f) {
     fprintf(f, "popups_asked = %d\n", g_settings.popups_asked);
     fprintf(f, "onedrive_kept = %d\n", g_settings.onedrive_kept);
     fprintf(f, "old_app_asked = %d\n", g_settings.old_app_asked);
+#if defined(__linux__) && !defined(__ANDROID__)
+    fprintf(f, "desktop_asked = %d\n", g_settings.desktop_asked);
+#endif
     fprintf(f, "crash_reports = %d\n", g_settings.crash_reports);
     static const char *const letters[] = {"off", "explored", "map"};
     fprintf(f, "chaos_letters = %s\n", letters[g_settings.chaos_letters]);

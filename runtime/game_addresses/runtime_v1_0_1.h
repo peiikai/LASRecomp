@@ -87,3 +87,15 @@ GA_ADDR(ENEMY_LIFE_VTABLE,               0x7001b5be00)
 GA_ADDR(MAIN_CODE_SIZE,                  0x16a0000)
 GA_ADDR(DELEGATE_JOB_VTABLE_LIVE,         0x7001c51308)
 GA_ADDR(DELEGATE_JOB_VTABLE_BASE,         0x7001c51358)
+
+// Arabic text layout and glyph cache
+GA_ADDR(ARABIC_PRINT_IMPL,               0x7001125ca0)
+GA_ADDR(ARABIC_CHAR_PRINT,               0x700111a230)
+GA_ADDR(ARABIC_REGISTER_CHAR,            0x700111e990)
+GA_ADDR(ARABIC_REGISTER_BULK,            0x7001120fb0)
+
+// sharp_text.c: return addresses, after a glyph is in the sheet and after nn::ui2d has made a pane's texture
+GA_ADDR(FONT_GLYPH_DRAWN_LR,             0x7001121bc0)
+GA_ADDR(PANE_SHADOW_TEXTURE_LR,          0x7001169860)
+GA_ADDR(PANE_CAPTURE_TEXTURE_LR,         0x70011560c4)
+GA_ADDR(PANE_CAPTURE_RESULT_LR,          0x7001156118)

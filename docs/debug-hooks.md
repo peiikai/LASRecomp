@@ -91,6 +91,7 @@ lasrecomp --play --data-dir ~/Games/LAS --no-update-check --set resolution=2
 | `LARECOMP_HIDDEN` | 1 | Never show the window: renders off screen without taking focus. The game also keeps running when unfocused. |
 | `LARECOMP_SCALE` | number | Force the render height in units of 1080 lines (`0.5` = 540 lines, `1` = 1080, `2` = 2160). Overrides the resolution setting. |
 | `LARECOMP_SHARP_UI` | 0 / 1 | `0`: draw the HUD, text and menus at the render resolution, as before. By default they are drawn at the window's size whenever the game image is enlarged. |
+| `LARECOMP_SHARP_TEXT` | 0 | Text from the game's own 42 pixel glyphs and pane-sized textures at any output size, as before. By default panes with a shadow or a mask are drawn at the window's resolution above 1080p, and glyphs at twice the size from 1620 lines on. The log has a `[text]` line for each. |
 | `LARECOMP_PRESENT_AREA` | 0 | Downscale with one bilinear tap again (as before the area average) when the game renders larger than the window. For A/B shots. |
 | `LARECOMP_WINDOW_SHOT` | frame | Save the final window image (game and menus) at that frame. |
 | `LARECOMP_SHOT_PATH` | file path | Where `LARECOMP_WINDOW_SHOT` (and the start screen shot) is saved. Default `build/window.png`. |
@@ -339,6 +340,9 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | Variable | Values | What it does |
 |---|---|---|
 | `LARECOMP_GPU` | index | Use this GPU (the index from the `[vk] gpu N:` log lines) instead of the first discrete one. |
+| `LARECOMP_VK_API` | `1.1`, `1.2` | Android: use a newer driver as that Vulkan version, with extensions for the rest (tests the path of older drivers). |
+| `LARECOMP_VK_DEMOTE` | 0 | Android, a driver used as Vulkan 1.1 or 1.2: leave a shader's `discard` as it is there (the pixel ends) instead of a demote (#1022). |
+| `LARECOMP_VK_SYNC2` | 0 | Android: Vulkan 1.0's barriers and submissions instead of synchronization2, as on drivers without it. |
 | `LARECOMP_VK_PIPELINE_CACHE` | 0 | Start with an empty Vulkan pipeline cache (the saved one is written over as usual). The Android emulator hangs loading a large one. |
 | `LARECOMP_VK_VALIDATION` | 1 | Turn the Khronos validation layer on (it must be installed) and log its warnings and errors (first 500). |
 | `LARECOMP_VK_VALIDATION_STOP` | 1 | As `LARECOMP_VK_VALIDATION`, and exit at the first validation error. |
@@ -391,6 +395,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_INTERP_HZ` | Hz | Use this display refresh rate for frame generation instead of the one reported. |
 | `LARECOMP_PCORE` | 0 | Linux / Windows: no pinning to performance cores. |
 | `LARECOMP_PCORE_GUEST` | 0 | Linux: let game threads run on all cores. |
+| `LARECOMP_AVX512` | 0 | x86-64: the plain loops also on a CPU with AVX-512 (`runtime/avx512.h`; the results are the same). The log's `[info]` line says `AVX-512` when it's used. |
 | `LARECOMP_THREAD_QOS` | 0 | macOS: don't raise game threads' QoS class. |
 
 ## Game-code build

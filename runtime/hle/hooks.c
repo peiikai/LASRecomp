@@ -13,6 +13,8 @@
 #include "../rt.h"
 #include "../settings.h"
 
+int rt_arabic(Cpu *c, uint64_t site);
+
 void rt_mb_seen(uint64_t o);  // miniboss.c
 int rt_shadow_link_appear(uint64_t o);
 int rt_shadow_link_bgm(void);
@@ -29,8 +31,19 @@ uint32_t rt_powerup_music_flags(Cpu *c, uint32_t flags, bool update);
 uint32_t rt_text_rate(uint32_t game_bits);  // text_speed.c
 int rt_text_snap(void);
 
-// The hook sites (game_addresses.h): which one a site is, by the selected game version's table
+// The hook sites (game_addresses.h): which one a site is, by the selected game version's table.
+// Keep the ten ARABIC_ entries together at the top, READ first and BULK last: rt_hook sends that range to rt_arabic.
 #define HOOK_SITES(X) \
+    X(ARABIC_READ_SITE) \
+    X(ARABIC_GLYPH_SITE) \
+    X(ARABIC_PRINT_SITE) \
+    X(ARABIC_PRINT_LINES_SITE) \
+    X(ARABIC_BEGIN_SITE) \
+    X(ARABIC_END_LINES_SITE) \
+    X(ARABIC_END_SITE) \
+    X(ARABIC_REGISTER_SITE) \
+    X(ARABIC_REGISTER_UTF8_SITE) \
+    X(ARABIC_BULK_SITE) \
     X(MB_SEEN_SITE) \
     X(SHADOW_LINK_APPEAR_SITE) \
     X(SHADOW_LINK_BGM_SITE) \
@@ -72,6 +85,7 @@ enum {
     HOOK_SITES(X)
 #undef X
 };
+_Static_assert(H_ARABIC_READ_SITE == 0 && H_ARABIC_BULK_SITE == 9, "rt_hook takes the ARABIC_ sites as one range");
 static const size_t hook_field[] = {
 #define X(name) offsetof(GameAddrs, name),
     HOOK_SITES(X)
@@ -85,7 +99,10 @@ static int hook_id(uint64_t site) {
 }
 
 int rt_hook(Cpu *c, uint64_t site) {
-    switch (hook_id(site)) {
+    int id = hook_id(site);
+    if (id >= H_ARABIC_READ_SITE && id <= H_ARABIC_BULK_SITE)
+        return rt_arabic(c, site);
+    switch (id) {
     case H_MB_SEEN_SITE:  // MB_SEEN_SITE - ldr x8, [x21]: an actor seen
         rt_mb_seen(c->x[21]);
         return 0;

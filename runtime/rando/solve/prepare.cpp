@@ -370,6 +370,17 @@ Prepared prepare(const Value &request, const GameFiles &game) {
         say("pets: " + s);
     }
 
+    // Wallet (shuffle-wallet): the wallet into the pool, one junk rupee less. No rupees until it's found: its logic
+    // is wallet_patch_logic (generate.cpp, after every other logic rewrite), the game side runtime/hle/wallet.c.
+    if (settings.get("shuffle-wallet").truthy()) {
+        Value item = Value::new_dict();
+        item.set("type", "important"), item.set("quantity", 1), item.set("item-key", WALLET_ITEM_KEY);
+        item.set("model-path", "ObjClothBag.bfres"), item.set("model-name", "ClothBag"), item.set("npc-key", "ObjClothBag");
+        item_defs.set("wallet", item);
+        add_qty(item_defs, most_junk(item_defs, Value(List{"rupee-50", "rupee-20", "rupee-100", "rupee-300"})), -1);
+        say("wallet: in the pool");
+    }
+
     // triforce.counts / add_to_pool
     Value th = settings.get("triforce-hunt", 0), te = settings.get("triforce-extra", 0);
     int64_t needed = th.truthy() ? th.to_int() : 0;
@@ -390,6 +401,23 @@ Prepared prepare(const Value &request, const GameFiles &game) {
     settings.set("excluded-locations", Value(std::move(ex)));
     st.settings = settings, st.item_defs = item_defs, st.logic_defs = logic_defs;
     return st;
+}
+
+const char *const WALLET_ITEM_KEY = "Wallet";
+const int WALLET_INDEX = 93;
+
+int wallet_patch_logic(Value &logic_defs) {  // (wallet.patch_logic)
+    int n = 0;
+    for (const char *k : {"can-farm-rupees", "can-shop"}) and_atom(logic_defs, k, "wallet"), n++;
+    for (const std::string &k : logic_defs.dict().keys()) {  // the Rapids Ride and its race (paid at the raft shop)
+        const Value &v = logic_defs.at(k);
+        if (!v.is_dict() || v.get("type") != Value("item")) continue;
+        if (v.get("region") != Value("rapids") && !starts_with(k, "rapids-race")) continue;  // (not the raft shop's pots)
+        Value basic = v.get("condition-basic");
+        if (basic.truthy() && find_token(py_str(basic), "can-farm-rupees", 0, false) != std::string::npos) continue;
+        and_atom(logic_defs, k, "can-farm-rupees"), n++;
+    }
+    return n;
 }
 
 void finish_prefill(Prepared &st, const std::vector<std::string> &shuffled) {

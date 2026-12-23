@@ -1,5 +1,5 @@
 // fsp-srv: RomFS as a raw storage image, save data and SD card backed by host directories.
-#include <dirent.h>
+#include "../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -24,6 +24,8 @@
 #include "../platform.h"
 #include "../game_addresses.h"
 #include "../romfs_build.h"
+#include "../saves.h"
+#include "../settings.h"
 #include "../ui/menu.h"
 
 #define FS_PATH_NOT_FOUND MAKE_RESULT(2, 1)
@@ -481,6 +483,7 @@ static void seed_build(const uint8_t *dmeta, uint64_t dsz) {
     memcpy(g_game_files, rom_files, sizeof *g_game_files * rom_nfiles);
     g_ngame_files = rom_nfiles;
     qsort(g_game_files, g_ngame_files, sizeof *g_game_files, by_path_cmp);
+    rando_build_set_player(g_settings.skip_tarin_intro);  // (Randomizer > Global: read again at every seed load)
     bool built = rando_build_seed(json, len, build_read, build_list, NULL);
     free(json);
     char p[1100];
@@ -1227,6 +1230,7 @@ static Service *open_host_fs(const char *sub) {
         if (g_live_mounts[i] && !strcmp(g_live_mounts[i]->root, fs->root)) other_live = true;
     if (fs->journaled && other_live) LOG("[save] %s is still mounted: its working copies are left alone\n", fs->root);
     if (fs->journaled && !other_live) {  // (a working copy left by a crash: never committed - dropped, as on the Switch)
+        saves_finish_dir(fs->root);  // (a cut-off import's set-aside files: back before the dropped working copies)
         if (!recover_save_flags(fs->root)) {
             int error = errno;
             pthread_mutex_unlock(&g_mount_lock);

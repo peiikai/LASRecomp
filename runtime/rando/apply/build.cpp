@@ -34,6 +34,7 @@ RandoGameRead g_read;
 void *g_ctx;
 // the deferred file built last (one at a time: a level reads its own bank)
 std::string g_cached_path, g_cached;
+bool g_skip_tarin_intro;  // (rando_build_set_player)
 
 double now_ms() {
     struct timespec t;
@@ -106,6 +107,7 @@ extern "C" bool rando_build_seed(const char *json, size_t len, RandoGameRead rea
     }
     g_read = read, g_ctx = ctx;
     rando::SeedBuild b(game_read, d);
+    b.set_skip_tarin_intro(g_skip_tarin_intro);
     // LARECOMP_RANDO_DEFER=0: every file kept as built, the write log too (the build before files were built when
     // read: A/B checks of memory and load time)
     const char *defer = getenv("LARECOMP_RANDO_DEFER");
@@ -163,6 +165,11 @@ extern "C" bool rando_build_seed(const char *json, size_t len, RandoGameRead rea
                 now_ms() - t1);
     fprintf(stderr, "\n");
     return true;
+}
+
+extern "C" void rando_build_set_player(bool skip_tarin_intro) {
+    std::lock_guard<std::mutex> lk(g_lock);
+    g_skip_tarin_intro = skip_tarin_intro;
 }
 
 extern "C" void rando_build_clear(void) {

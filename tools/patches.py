@@ -1125,6 +1125,16 @@ BUFF_MUSIC_FLAGS_SITES = [A.BUFF_MUSIC_FLAGS_SITES_0, A.BUFF_MUSIC_FLAGS_SITES_1
                         A.BUFF_MUSIC_FLAGS_SITES_2, A.BUFF_MUSIC_FLAGS_SITES_3]
 
 HOOKS = {
+    A.ARABIC_READ_SITE: (0x2a0803e0, (), 'Arabic: read'),
+    A.ARABIC_GLYPH_SITE: (0x97ffcfad, (), 'Arabic: glyph'),
+    A.ARABIC_PRINT_SITE: (0x94000030, (), 'Arabic: print'),
+    A.ARABIC_PRINT_LINES_SITE: (0x9400000f, (), 'Arabic: print lines'),
+    A.ARABIC_BEGIN_SITE: (0x97fea232, (), 'Arabic: begin'),
+    A.ARABIC_END_LINES_SITE: (0x97fea22c, (), 'Arabic: end lines'),
+    A.ARABIC_END_SITE: (0x97fea219, (), 'Arabic: end'),
+    A.ARABIC_REGISTER_SITE: (0x97fffed5, (), 'Arabic: register'),
+    A.ARABIC_REGISTER_UTF8_SITE: (0x97fffee6, (), 'Arabic: register utf8'),
+    A.ARABIC_BULK_SITE: (0x97ffff34, (), 'Arabic: bulk'),
     BUFF_MUSIC_PICKUP_SITE: (0x97ccd77b, (), 'bl main+0xaf560: Guardian Acorn / Piece of Power music'),
     BUFF_MUSIC_FLAGS_SITES[0]: (0xb95b8d15, (), 'ldr w21, [x8, #0x1b8c]: music update, power-up sound flag'),
     BUFF_MUSIC_FLAGS_SITES[1]: (0xb95b8d14, (), 'ldr w20, [x8, #0x1b8c]: zone music, power-up sound flag'),

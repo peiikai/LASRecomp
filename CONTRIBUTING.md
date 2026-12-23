@@ -147,6 +147,9 @@ folder layouts and zip import, without game data.
 
 `python tools/test_save.py` exercises the production save handlers against temporary files, without game data.
 
+`tools/test_saves.c` (built and run by `tools/test_saves.py`) checks saves files (`runtime/saves.c`): export, import with backups,
+damaged saves, unsafe names and seeds, without game data.
+
 `python tools/test_powerup_music.py` checks power-up music toggles, guest-state preservation and reboot resets without game data.
 
 The randomizer's native random numbers: `tools/test_pyrandom.cpp` (build line at its top) checks
@@ -157,6 +160,12 @@ setting the runtime reads as the older `settings.json` readers did, without game
 `lasrando` and adding an option: [docs/randomizer.md](docs/randomizer.md).
 
 `python tools/test_text_speed.py` checks the Text speed hooks (Normal, Fast, Instant) without game data.
+
+`python tools/test_arabic.py` checks the Arabic shaping and right-to-left layout hooks, off and on, and the
+checks on Arabic text and its font, without game data.
+
+`python tools/test_sharp_text.py` checks the glyphs that are drawn at twice the size above 1080p, with whole and damaged
+fonts, and which UI textures count as a pane's own, with the bundled fonts and without game data.
 
 The updater: `tools/test_update.cpp` (manifest, signature, the swap and its rollback; build line at its top) and
 `tools/test_update_e2e.sh` (download, check, swap and restart against a local web server), without game data or network.
@@ -171,6 +180,12 @@ pages: Linux, or macOS with `-arch x86_64` (Rosetta).
 
 `tools/test_vk_zero_binding.c` (build line at its top) checks where the Vulkan backend puts the constant stream of
 unbound vertex attributes on drivers that allow only 16 vertex input bindings, without a GPU.
+
+`tools/test_avx512.c` (build line at its top) checks the AVX-512 loops (`runtime/avx512.c`) against the plain ones. On a
+CPU without AVX-512 only the plain ones run.
+
+`tools/test_vk_compat.c` (build line at its top) checks which drivers below Vulkan 1.3 the Android build accepts, without
+a GPU. `tools/test_vk_sync1.c` checks what reaches a driver without synchronization2. Both need the Vulkan headers.
 
 Build-cache regression tests use synthetic inputs and the production scheduler:
 `python tools/test_build_cache.py` and `python tools/test_gamebuild_resume.py`.

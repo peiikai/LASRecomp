@@ -46,7 +46,11 @@ typedef struct {
     uint32_t ts_bits;          // the queue's timestampValidBits (0: no timestamps)
     VmaAllocator vma;
     VkPhysicalDeviceProperties props;
+    uint32_t api;          // the Vulkan version in use: 1.3, or on Android 1.1 / 1.2 with extensions (vk_compat.h)
     VkDriverId driver_id;  // (device.c; 0 when the driver doesn't say)
+    bool sync2;  // synchronization2 in use; off on Android drivers without it (vk_sync1.h) or with LARECOMP_VK_SYNC2=0
+    bool pipe_feedback, format_list;  // VkPipelineCreationFeedbackCreateInfo (1.3) / VkImageFormatListCreateInfo (1.2) can be chained
+    bool demote;    // below 1.3: GLSL's discard is compiled to a demote, as the 1.3 shaders' is (vk_compat.h vk_compat_demote)
     bool cpu_astc;  // ASTC decoded on the CPU although the driver lists it (device.c)
     VkPipelineCache pcache;
     VkSemaphore timeline;      // value = last completed submission number
@@ -129,6 +133,9 @@ typedef struct TexBackend {
     bool scalable, presented;
     bool ao;             // (scalable) the game's ambient occlusion: at its own scale (textures.c tex_ao)
     bool shadow;         // (scalable) the game's shadow map: at its own scale (textures.c tex_shadow)
+    bool pane;           // (scalable) a UI pane's own texture: at the window's scale (textures.c tex_pane)
+    bool glyphs;         // the game's glyph sheet, shown from the one at twice the size (textures.c tex_glyphs)
+    uint64_t glyphs_seen;  // (glyphs) sharp_text_update's
     bool out;            // (scalable) a presented image at the window's size: sharp UI (textures.c tex_out)
     uint64_t touched_frame, frame_cleared;
     uint32_t level_gen;
