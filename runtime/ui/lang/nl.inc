@@ -2339,3 +2339,4 @@
 {"Puts ReAwakening and its icon in your desktop's app menu.", "Zet ReAwakening en het pictogram in het appmenu van je bureaublad."},
 {"Remove from app menu", "Uit appmenu verwijderen"},
 {"Takes ReAwakening out of your desktop's app menu. The AppImage stays where it is.", "Haalt ReAwakening uit het appmenu van je bureaublad. De AppImage blijft waar hij is."},
+{"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "Kon de mod niet toevoegen: een bestand in de zip heeft een naam die Windows voor apparaten reserveert (NUL, CON, COM1...). Geef het een andere naam en voeg de zip opnieuw toe."},

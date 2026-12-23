@@ -2339,3 +2339,4 @@
 {"Puts ReAwakening and its icon in your desktop's app menu.", "將 ReAwakening 及其圖示加入桌面的應用程式選單。"},
 {"Remove from app menu", "從應用程式選單移除"},
 {"Takes ReAwakening out of your desktop's app menu. The AppImage stays where it is.", "將 ReAwakening 從桌面的應用程式選單移除。AppImage 本身保留在原處。"},
+{"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "無法新增模組：zip 中有檔案使用了 Windows 為裝置保留的名稱（NUL、CON、COM1 等）。請重新命名後再次新增該 zip。"},

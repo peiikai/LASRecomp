@@ -2339,3 +2339,4 @@
 {"Puts ReAwakening and its icon in your desktop's app menu.", "Mette ReAwakening e la sua icona nel menu delle app del tuo desktop."},
 {"Remove from app menu", "Rimuovi dal menu delle app"},
 {"Takes ReAwakening out of your desktop's app menu. The AppImage stays where it is.", "Toglie ReAwakening dal menu delle app del tuo desktop. L'AppImage resta dov'è."},
+{"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "Impossibile aggiungere la mod: un file nello zip ha un nome che Windows riserva ai dispositivi (NUL, CON, COM1...). Rinominalo, poi aggiungi di nuovo lo zip."},

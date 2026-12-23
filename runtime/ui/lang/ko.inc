@@ -2339,3 +2339,4 @@
 {"Puts ReAwakening and its icon in your desktop's app menu.", "ReAwakening과 아이콘을 데스크톱의 앱 메뉴에 추가합니다."},
 {"Remove from app menu", "앱 메뉴에서 제거"},
 {"Takes ReAwakening out of your desktop's app menu. The AppImage stays where it is.", "데스크톱의 앱 메뉴에서 ReAwakening을 제거합니다. AppImage는 그대로 남습니다."},
+{"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "모드를 추가할 수 없습니다: zip 안의 파일 이름이 Windows가 장치용으로 예약한 이름(NUL, CON, COM1...)입니다. 이름을 바꾼 뒤 zip을 다시 추가하세요."},

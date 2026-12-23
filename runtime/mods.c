@@ -58,9 +58,10 @@ static const char *dir_next(ModDir *d) {
 #ifdef _WIN32
     while (d->more) {
         int ok = WideCharToMultiByte(CP_UTF8, 0, d->fd.cFileName, -1, d->name, sizeof d->name, NULL, NULL);
-        // (only these two tags: OneDrive's files on demand are reparse points too, and they're real files)
-        d->link = (d->fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
-                  (d->fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT || d->fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK);
+        // a link: any reparse point but a cloud file's (OneDrive's files on demand are real files) - the rule the
+        // folder removal follows too (platform/windows.c remove_tree_w): what's walked as a folder is removed as one
+        DWORD tag = d->fd.dwReserved0;
+        d->link = (d->fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && (tag & 0xFFFF0FFF) != 0x9000001A;
         d->more = FindNextFileW(d->h, &d->fd);
         if (ok > 1) return d->name;
     }
@@ -80,6 +81,27 @@ static void dir_close(ModDir *d) {
 #endif
 }
 
+// the name dir_next just gave (at path) is a link: a junction or symbolic link (Windows: by its reparse tag, read with
+// the listing), a symbolic link elsewhere. Links in a mod are never followed: one could reach anywhere (C:\, ~)
+static bool entry_is_link(const ModDir *d, const char *path) {
+#ifdef _WIN32
+    (void)path;
+    return d->link;
+#else
+    (void)d;
+    struct stat sb;
+    return lstat(path, &sb) == 0 && S_ISLNK(sb.st_mode);
+#endif
+}
+// logged once per path, not at every scan (the Mods page scans at every change)
+static void log_link(const char *path) {
+    static char **seen;
+    static int n;
+    for (int i = 0; i < n; i++) if (!strcmp(seen[i], path)) return;
+    if (n < 64) { seen = realloc(seen, sizeof *seen * (n + 1)); seen[n++] = strdup(path); }
+    LOG("[mods] a link, skipped: %s\n", path);
+}
+
 static bool is_dir(const char *p) {
     struct stat sb;
     return stat(p, &sb) == 0 && S_ISDIR(sb.st_mode);
@@ -89,11 +111,13 @@ static bool same_ci(const char *a, const char *b);
 // Windows' reserved device names, with or without an extension (CON, NUL, COM1...): the first len bytes of s, before
 // its first '.', spaces at the end not counted (Windows drops them too)
 static bool is_device(const char *s, size_t len) {
-    static const char *const dev[] = {"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
-                                      "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8",
-                                      "lpt9"};
+    // (COM0 / LPT0 and the superscript digits ¹ ² ³ too: Windows reserves them; CONIN$ / CONOUT$, the console)
+    static const char *const dev[] = {"con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6",
+                                      "com7", "com8", "com9", "com\xC2\xB9", "com\xC2\xB2", "com\xC2\xB3", "lpt0", "lpt1",
+                                      "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9", "lpt\xC2\xB9",
+                                      "lpt\xC2\xB2", "lpt\xC2\xB3", "conin$", "conout$"};
     while (len && s[len - 1] == ' ') len--;
-    char base[8];
+    char base[12];
     if (len >= sizeof base) return false;
     memcpy(base, s, len), base[len] = 0;
     for (size_t k = 0; k < sizeof dev / sizeof *dev; k++)
@@ -150,14 +174,9 @@ static void walk(const char *root, const char *rel, Names *out, int depth) {
             LOG("[mods] path too long, skipped: %s/%s/%s\n", root, rel, nm);
             continue;
         }
+        if (entry_is_link(&d, h2)) { log_link(h2); continue; }
         struct stat sb;
-#ifdef _WIN32
-        if (d.link) { LOG("[mods] a link, skipped: %s\n", h2); continue; }
         int r = stat(h2, &sb);
-#else
-        int r = lstat(h2, &sb);
-        if (!r && S_ISLNK(sb.st_mode)) { LOG("[mods] a link, skipped: %s\n", h2); continue; }
-#endif
         if (r) { LOG("[mods] can't read %s (%s), skipped\n", h2, strerror(errno)); continue; }
         if (S_ISDIR(sb.st_mode)) { if (depth < 16) walk(root, r2, out, depth + 1); }
         else if (S_ISREG(sb.st_mode)) names_add(out, r2);
@@ -187,7 +206,11 @@ static bool find_named(const char *dir, const char *name, char *out, size_t cap)
                 if (nm[0] == '.') continue;
                 char p[1400];
                 if (!strcmp(nm, "__MACOSX")) continue;  // (a Mac zip's ._ copies: every file there is skipped)
-                if ((size_t)snprintf(p, sizeof p, "%s/%s", level.v[i], nm) >= sizeof p || !is_dir(p)) continue;
+                if ((size_t)snprintf(p, sizeof p, "%s/%s", level.v[i], nm) >= sizeof p) continue;
+                // (a link isn't searched or picked: a romfs that is a junction to C:\ was walked 16 deep at every
+                // scan; the mod's own folder in mods/ may be one - a mod moved to another drive)
+                if (entry_is_link(&d, p)) { log_link(p); continue; }
+                if (!is_dir(p)) continue;
                 if (same_ci(nm, name)) names_add(&hits, p);
                 else if (depth < 4) names_add(&next, p);
             }
@@ -477,17 +500,19 @@ bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t
     mkdir(ADDING, 0755);
     char zwhy[300] = "";
     ZipReader *z = zip_open(zip, zwhy, sizeof zwhy);
-    bool ok = z != NULL;
+    bool ok = z != NULL, device = false;
     for (int i = 0, nz = ok ? zip_count(z) : 0; i < nz && ok; i++) {  // (refused on every system: the mod is for all)
         ZipEntry e;
         if (zip_entry_at(z, i, &e) && has_device_part(e.name))
-            snprintf(zwhy, sizeof zwhy, "%s: named like a Windows device", e.name), ok = false;
+            snprintf(zwhy, sizeof zwhy, "%s: named like a Windows device", e.name), ok = false, device = true;
     }
     ok = ok && zip_extract(z, NULL, ADDING, zwhy, sizeof zwhy, NULL);
     if (z) zip_close(z);
     if (!ok) {
         LOG("[mods] can't unpack %s: %s\n", zip, zwhy);
-        snprintf(why, why_size, "%s", LN("Couldn't unpack the zip."));
+        snprintf(why, why_size, "%s", device ? LN("Couldn't add the mod: a file in the zip has a name Windows keeps for "
+                                                  "devices (NUL, CON, COM1...). Rename it, then add the zip again.")
+                                             : LN("Couldn't unpack the zip."));
         plat_remove_tree(ADDING);
         return false;
     }
