@@ -292,19 +292,22 @@ static void loose_sort_and_place(void) {
                 g_same[i] = 1;
     }
     g_from.assign(g_loose.n, "");
+    std::vector<std::string> when(g_loose.n);
+    for (int i = 0; i < g_loose.n; i++) when[i] = saved_when(g_loose.f[i].mtime);
     for (int i = 0; i < g_loose.n; i++) {
         const SavesLoose &f = g_loose.f[i];
+        if (f.problem) continue;  // (not shown)
         if (*f.entry) { g_from[i] = base_of(f.path); continue; }
-        int k = 0, same = 0, same_time = 0;  // (k: its place among the files of its name)
-        std::string when = saved_when(f.mtime);
+        int same = 0, k = 0, same_time = 0;  // (among the shown files picked on their own of its name; k: its place
+                                             // among those with its time too)
         for (int j = 0; j < g_loose.n; j++) {
             const SavesLoose &o = g_loose.f[j];
-            if (j == i || *o.entry || SDL_strcasecmp(f.name, o.name)) continue;
-            same++, k += j < i;
-            same_time += saved_when(o.mtime) == when;
+            if (j == i || o.problem || *o.entry || SDL_strcasecmp(f.name, o.name)) continue;
+            same++;
+            if (when[j] == when[i]) same_time++, k += j < i;
         }
         if (!same) continue;
-        g_from[i] = when.empty() || same_time ? when + (when.empty() ? "#" : " #") + std::to_string(k + 1) : when;
+        g_from[i] = same_time ? when[i] + (when[i].empty() ? "#" : " #") + std::to_string(k + 1) : when[i];
     }
     g_dest_game = 0;
     loose_place();

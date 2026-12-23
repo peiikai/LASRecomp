@@ -487,11 +487,13 @@ public class LASRecompActivity extends SDLActivity {
             String name = null;
             long modified = 0;
             try (Cursor c = getContentResolver().query(f, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-                if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
+                int k = c != null ? c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME) : -1;
+                if (k >= 0 && c.moveToFirst() && !c.isNull(k)) name = c.getString(k);
             } catch (Exception ignored) {
             }
             try (Cursor c = getContentResolver().query(f, new String[] {android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
-                if (c != null && c.moveToFirst() && !c.isNull(0)) modified = c.getLong(0);
+                int k = c != null ? c.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED) : -1;
+                if (k >= 0 && c.moveToFirst() && !c.isNull(k)) modified = c.getLong(k);
             } catch (Exception ignored) {  // (not every provider has it)
             }
             if (name == null || name.isEmpty() || name.contains("/") || name.equals(".") || name.equals("..")) name = "picked";
