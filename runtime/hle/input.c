@@ -427,18 +427,22 @@ static bool pad_at_rest(void) {
     return !pad_buttons && abs(lx) < 8000 && abs(ly) < 8000 && abs(rx) < 8000 && abs(ry) < 8000;
 }
 #ifdef __ANDROID__
-// A gamepad with no axis at all isn't a controller to play with: a phone's fingerprint sensor can register one (the
-// OnePlus 7 Pro's "gf_input": navigation keys and a BTN_EAST, so Android and SDL call it a gamepad); taken as the pad,
-// the touch controls hid and never came back. Never the pad read, so the touch controls stay. After mamcjr's
-// LASRecompAndroid (MIT, 71f6a4a; from its author's BOTWRecomp #477). LARECOMP_PAD_ANY=1: every gamepad counts.
+// A gamepad with no axis and no Start button isn't a controller to play with: a phone's fingerprint sensor can register
+// one (the OnePlus 7 Pro's "gf_input": navigation keys and a BTN_EAST, so Android and SDL call it a gamepad); taken as
+// the pad, the touch controls hid and never came back. Never the pad read, so the touch controls stay, and its presses
+// never reach the game. A pad with no sticks (NES / SNES style) still counts by its Start button: its hat D-pad can't
+// tell it apart, as SDL's Android backend turns a hat into D-pad buttons and reports no hats or axes for it. After
+// mamcjr's LASRecompAndroid (MIT, 71f6a4a; from its author's BOTWRecomp #477). LARECOMP_PAD_ANY=1: every gamepad counts.
 static bool pad_usable(SDL_Gamepad *g) {
     static int any = -1;
     if (any < 0) any = getenv("LARECOMP_PAD_ANY") && atoi(getenv("LARECOMP_PAD_ANY"));
-    if (any || SDL_GetNumJoystickAxes(SDL_GetGamepadJoystick(g)) != 0) return true;
+    if (any || SDL_GetNumJoystickAxes(SDL_GetGamepadJoystick(g)) != 0 || SDL_GamepadHasButton(g, SDL_GAMEPAD_BUTTON_START))
+        return true;
     static SDL_JoystickID logged;
     if (logged != SDL_GetGamepadID(g)) {
         logged = SDL_GetGamepadID(g);
-        LOG("[input] %s has no axes: not a controller, left out (LARECOMP_PAD_ANY=1: counted)\n", SDL_GetGamepadName(g));
+        LOG("[input] %s has no axes and no Start: not a controller, left out (LARECOMP_PAD_ANY=1: counted)\n",
+            SDL_GetGamepadName(g));
     }
     return false;
 }
@@ -563,6 +567,9 @@ void input_handle_event(const SDL_Event *e) {
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
         if (e->gbutton.down && e->gbutton.which != TEST_DEVICE && !host_test) use_pad(e->gbutton.which, " (switched)");
         if (pad && e->gbutton.which != TEST_DEVICE && e->gbutton.which != SDL_GetGamepadID(pad)) break;  // (another pad)
+#ifdef __ANDROID__
+        if (!pad && e->gbutton.which != TEST_DEVICE && !host_test) break;  // (a pad use_pad left out: pad_usable)
+#endif
         if (e->gbutton.down && !host_test) touch_pad_used();  // (the touch controls hide)
         if (!host_test || e->gbutton.which == TEST_DEVICE) {  // (the press as the event has it, before reading the pad)
             uint64_t b = pad_bits(e->gbutton.button);
