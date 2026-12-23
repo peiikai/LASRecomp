@@ -188,6 +188,7 @@ struct GenOpts {
     bool fast_egg = true;
     bool no_start_mambo = false;  // Manbo's Mambo not given at the start (before the split: with the Ocarina)
     bool weather_cycle = false;  // weather-cycle: the seasons go round and the overworld's weather changes on its own (runtime/nvn/weather_cycle.c)
+    bool wallet = false;        // shuffle-wallet: no rupees until the wallet is found (runtime/hle/wallet.c)
     bool mix_dungeons = false;  // mix-dungeon-entrances: dungeon doors shuffled with the houses' (entrance_logic.py)
 };
 static GenOpts g_opts;
@@ -255,9 +256,9 @@ static bool *opt_flags(GenOpts &o, int i) {  // the yes/no options, in ID order 
                  &o.digs, &o.miniboss_souls, &o.no_start_sword, &o.no_start_shield, &o.no_start_ocarina,
                  &o.tunic_upgrades, &o.shellsanity, &o.race, &o.random_cosmetics, &o.apples, &o.chest_looks,
                  &o.retired_key_rings, &o.hints, &o.rocks, &o.fast_egg, &o.compass_differs, &o.no_start_mambo,
-                 &o.weather_cycle, &o.retired_labyrinth, &o.mix_dungeons, &o.ohko};
+                 &o.weather_cycle, &o.retired_labyrinth, &o.mix_dungeons, &o.ohko, &o.wallet};
                  // (order after random_cosmetics: apples, chest_looks, key rings (retired), hints, rocks, fast_egg,
-                 // compass_differs, no_start_mambo, weather_cycle, labyrinth (retired), mix_dungeons, ohko)
+                 // compass_differs, no_start_mambo, weather_cycle, labyrinth (retired), mix_dungeons, ohko, wallet)
     return i < (int)(sizeof f / sizeof *f) ? f[i] : NULL;
 }
 
@@ -330,7 +331,10 @@ static std::string seed_id_decode(const char *text, GenOpts &o) {
     t.seashells = (int)x.get(3); t.tunic = (int)x.get(4); t.entrances = (int)x.get(2); t.start_rupees = (int)x.get(10);
     t.room_shuffle = ver >= 3 ? (int)x.get(2) : 0;
     t.shopsanity = ver >= 4 ? (int)x.get(2) : 0;
-    for (int i = 0; bool *f = opt_flags(t, i); i++) *f = ver >= 4 || i < SEED_ID_FLAGS_V3 ? x.get(1) : 0;
+    // (the flags stop at the ID's first fixed place: a v4 ID's stealing bits and checksum aren't flags added since)
+    int flags_end = bits == SEED_ID_BITS ? id_startinst(bits) : bits == SEED_ID_BITS_V4 ? id_stealsword(bits) : bits;
+    for (int i = 0; bool *f = opt_flags(t, i); i++)
+        *f = (ver >= 4 || i < SEED_ID_FLAGS_V3) && x.n < flags_end ? x.get(1) : 0;
     bool v4up = bits != SEED_ID_BITS_V3;
     if (v4up) { x.n = id_mbfreq(bits); t.miniboss_freq = (int)x.get(2); } else t.miniboss_freq = 0;
     if (v4up) { x.n = id_enemymode(bits); t.enemy_mode = (int)x.get(1); } else t.enemy_mode = 0;
@@ -513,7 +517,8 @@ static void start_generation(void) {
     fprintf(f, " \"open-mabe\": %s, \"fast-songs\": %s, \"OHKO\": %s, \"boss-cutscenes\": %s, \"create-spoiler\": %s,\n",
             g_opts.open_mabe ? "true" : "false", g_opts.fast_songs ? "true" : "false", g_opts.ohko ? "true" : "false",
             g_opts.boss_cutscenes ? "true" : "false", g_opts.spoiler ? "true" : "false");
-    fprintf(f, " \"starting-rupees\": %d, \"blur-removal\": false,\n", g_opts.start_rupees);
+    fprintf(f, " \"starting-rupees\": %d, \"blur-removal\": false,\n", g_opts.wallet ? 0 : g_opts.start_rupees);
+    if (g_opts.wallet) fprintf(f, " \"shuffle-wallet\": true,\n");  // (off: not written, seeds as before)
     {  // what Link starts with (the rest of the pool is placed with logic)
         std::string st;
         if (!g_opts.no_start_sword) st += "\"sword\", ";
@@ -786,6 +791,9 @@ static void rows_items(void) {
                "gaps this can help cross that a normal Hookshot couldn't.");
     opt_toggle("Bomb Bag", &g_opts.bomb_bag, false, "You must find your bomb bag to collect and carry bombs.");
     opt_toggle("Powder Bag", &g_opts.powder_bag, false, "You must find your powder bag to collect and carry Magic Powder.");
+    if (opt_toggle("Wallet", &g_opts.wallet, false, "You must find your wallet before you can start carrying Rupees.") &&
+        g_opts.wallet)
+        g_opts.start_rupees = 0;
     static const char *traps[] = {LN("None"), LN("Few"), LN("Several"), LN("Many"), LN("Trapsanity")};
     opt_choice("Traps", &g_opts.traps, traps, 5, 1, "How many traps hide among the items.");
     opt_toggle("Chest looks match contents", &g_opts.chest_looks, false,
@@ -798,6 +806,7 @@ static void rows_items(void) {
         static const int rup[] = {0, 50, 100, 200, 300, 500, 999};
         int ri = 0;
         for (int i = 0; i < 7; i++) if (abs(rup[i] - g_opts.start_rupees) < abs(rup[ri] - g_opts.start_rupees)) ri = i;
+        if (g_opts.wallet) opt_disable_next(), ri = 0;  // (no rupees before the wallet)
         if (opt_choice("Starting rupees", &ri, rup_names, 7, 0, "Rupees in Link's wallet at the start.")) g_opts.start_rupees = rup[ri];
     }
 }
@@ -1108,7 +1117,7 @@ static const OptName kOptNames[] = {  // (names the built-in presets use; inv: t
     {"enemy_minibosses", &GenOpts::enemy_minibosses}, {"miniboss_freq", nullptr, &GenOpts::miniboss_freq},
     {"boss_souls", &GenOpts::boss_souls}, {"miniboss_souls", &GenOpts::miniboss_souls}, {"no_buffs", &GenOpts::no_buffs},
     {"hints", &GenOpts::hints}, {"chest_looks", &GenOpts::chest_looks}, 
-    {"rocks", &GenOpts::rocks},
+    {"rocks", &GenOpts::rocks}, {"wallet", &GenOpts::wallet},
 };
 static const OptName *opt_by_name(const char *n) {
     for (const OptName &o : kOptNames) if (!strcmp(o.name, n)) return &o;
@@ -1126,7 +1135,7 @@ static const std::vector<Builtin> &builtins(void) {
         {"steal_without_sword", {1, 0, 0, 0}},
         {"dungeon_items", {3, 0, 0, 0}}, {"compass_differs", {0, 0, 0, 0}}, {"keysanity", {0, 0, 2, 3}},
         {"bomb_bag", {0, 0, 1, 1}}, {"powder_bag", {0, 0, 1, 1}}, {"traps", {0, 1, 2, 4}}, {"seashells", {2, 2, 3, 5}},
-        {"start_rupees", {200, 0, 0, 0}}, {"hints", {1, 1, 1, 0}}, {"chest_looks", {1, 1, 0, 0}},
+        {"wallet", {0, 0, 1, 1}}, {"start_rupees", {200, 0, 0, 0}}, {"hints", {1, 1, 1, 0}}, {"chest_looks", {1, 1, 0, 0}},
         {"bushes", {0, 0, 0, 1}}, {"digs", {0, 0, 0, 1}}, {"rocks", {0, 0, 0, 1}}, {"shellsanity", {0, 0, 0, 1}},
         {"apples", {0, 0, 0, 1}}, {"pots", {0, 0, 0, 1}}, {"shopsanity", {0, 0, 2, 2}}, {"stealing", {1, 1, 1, 0}},
         {"trendsanity", {0, 0, 0, 1}}, {"fishing", {0, 0, 0, 1}}, {"rapids", {0, 0, 0, 1}}, {"dampe", {0, 0, 0, 1}},

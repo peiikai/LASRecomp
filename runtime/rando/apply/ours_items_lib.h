@@ -34,6 +34,7 @@ void refill_gets_apply(SeedBuild &b);
 void arrow_bow_text_apply(SeedBuild &b);
 void bomb_bag_text_apply(SeedBuild &b);
 void powder_bag_text_apply(SeedBuild &b);
+void wallet_apply(SeedBuild &b);  // (wallet.py)
 void silent_pickups_apply(SeedBuild &b);
 void quick_pickups_apply(SeedBuild &b);  // ours_items_tables.cpp
 void seed_tables_write_flags(SeedBuild &b);

@@ -860,6 +860,8 @@
 {"You must find your bomb bag to collect and carry bombs.", "Devi trovare la sacca per raccogliere e portare bombe."},
 {"Powder Bag", "Sacchetto polvere"},
 {"You must find your powder bag to collect and carry Magic Powder.", "Devi trovare il sacchetto per raccogliere e portare la polvere magica."},
+{"Wallet", "Borsellino"},
+{"You must find your wallet before you can start carrying Rupees.", "Devi trovare il borsellino prima di poter portare con te delle rupie."},
 {"Few", "Poche"},
 {"Several", "Diverse"},
 {"Many", "Tante"},

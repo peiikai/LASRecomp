@@ -395,6 +395,7 @@ const StrMap SV_ITEMS = {
     {"rooster", "Flying Rooster (pet)"},
     {"ghost", "Ghost (pet)"},
     {"marin-companion", "Marin (pet)"},
+    {"wallet", "Wallet"},
     {"seashell", "Secret Seashell"},
     {"heart-piece", "Piece of Heart"},
     {"heart-container", "Heart Container"},

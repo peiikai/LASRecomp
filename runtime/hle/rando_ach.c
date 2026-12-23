@@ -20,7 +20,7 @@
 #include "../hle.h"
 #include "../rt.h"
 
-enum { ROWS = 41 };
+enum { ROWS = 42 };
 
 static _Atomic uint64_t g_met;  // rows met (bit n-1 = LR-00n), not yet taken by the overlay
 uint64_t rando_ach_take(void) { return atomic_exchange(&g_met, 0); }
@@ -115,6 +115,7 @@ static bool row_on(int row) {
     case 39: return !on("hints") && !marker("ach_hint_sheet_used");
     case 40: return decoupled() && !marker("ach_tracker_used");
     case 41: return on("OHKO");  // (the seed's own One-hit KO, which the Gameplay setting can't turn off)
+    case 42: return on("shuffle-wallet");  // (no rupees until the wallet is found: wallet.c)
     }
     return false;
 }

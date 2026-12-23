@@ -181,12 +181,25 @@ static float rupee_dx(void) {
     return -RUPEE_DX * (1 - at * at * (3 - 2 * at));
 }
 
+// Wallet seeds (runtime/hle/wallet.c): no rupee count at all until the wallet is found, so the Items page shows at a
+// glance whether Link has it. The pane's visible bit (+0x58 bit 0) is cleared each update (the game may set it again)
+// and given back once, when the wallet turns up or the seed has none.
+static uint64_t g_rupee_hid;  // (the pane we hid: only that one gets its bit back)
+static void wallet_rupee_vis(uint64_t p) {
+    extern bool wallet_hides_rupees(void);
+    uint8_t *fl = (uint8_t *)(uintptr_t)(p + 0x58);
+    if (wallet_hides_rupees()) *fl &= ~1, g_rupee_hid = p;
+    else if (g_rupee_hid == p) *fl |= 1, g_rupee_hid = 0;
+    else g_rupee_hid = 0;  // (a new HUD: its pane was never hidden)
+}
+
 // runtime/gen/patches.cpp ITEMS_PAGE_SITE (via runtime/ui/inventory_overlay.mm): the Items page's update, game thread.
 // The HUD's own update (rt_hud_corners_tick) isn't counted on while the pause menu is up: the count moves from here too.
 void hud_corners_items_page_tick(void) {
     uint64_t p = g_pane[RUPEE];
     if (!p || !name_is(p, "N_Rupee_00") || !child_of_hud(p)) return;
     set_xy(RUPEE, g_authored[RUPEE] + g_right + rupee_dx(), *(const float *)(uintptr_t)(p + 0x34));
+    wallet_rupee_vis(p);
 }
 
 // The Seashell Sensor sits under the X button too, on the cross's right arm and its item (#1046): it moves down (layout
@@ -210,6 +223,7 @@ void rt_hud_corners_tick(uint64_t hud) {
         find_panes(hud);
     }
     if (g_pane[RUPEE]) set_xy(RUPEE, g_authored[RUPEE] + rupee_dx(), *(const float *)(uintptr_t)(g_pane[RUPEE] + 0x34));
+    if (g_pane[RUPEE]) wallet_rupee_vis(g_pane[RUPEE]);
     if (g_pane[SHELL]) set_xy(SHELL, *(const float *)(uintptr_t)(g_pane[SHELL] + 0x30), g_authored_y[SHELL] + shell_dy());
     float f = widescreen_factor();
     bool in = game_in_play() && world_on_screen();

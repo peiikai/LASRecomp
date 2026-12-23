@@ -134,6 +134,7 @@ const StrTable ITEM = {
     {"bow-wow", "BowWow"},
     {"ghost", "the Ghost"},
     {"marin-companion", "Marin"},
+    {"wallet", "the Wallet"},
 };
 
 const StrTable DUNGEON_ITEM = {

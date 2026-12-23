@@ -860,6 +860,8 @@
 {"You must find your bomb bag to collect and carry bombs.", "バクダンを拾って持ち歩くには、バクダン袋を見つける必要があります。"},
 {"Powder Bag", "粉袋"},
 {"You must find your powder bag to collect and carry Magic Powder.", "魔法の粉を拾って持ち歩くには、粉袋を見つける必要があります。"},
+{"Wallet", "サイフ"},
+{"You must find your wallet before you can start carrying Rupees.", "ルピーを持ち歩くには、まずサイフを見つける必要があります。"},
 {"Few", "少し"},
 {"Several", "そこそこ"},
 {"Many", "たくさん"},
