@@ -277,12 +277,14 @@ int main(void) {
     zip_add_mem(w, "lasrecomp-saves.txt", man, strlen(man));
     CHECK(zip_finish(w));
     // old backups, one made in the same second as the oldest: the oldest goes first when the import makes the 21st
-    write_bytes("backups/saves-20200101-000000.zip", "x", 1, 0);
-    write_bytes("backups/saves-20200101-000000-2.zip", "x", 1, 0);
+    // (each modified when its name says, as backups are pruned by that: not now, which is newer than the backup an
+    // earlier step made)
+    write_bytes("backups/saves-20200101-000000.zip", "x", 1, 1577836800);
+    write_bytes("backups/saves-20200101-000000-2.zip", "x", 1, 1577836800);
     for (int i = 1; i <= 17; i++) {
         char p[100];
         snprintf(p, sizeof p, "backups/saves-20200101-0000%02d.zip", i);
-        write_bytes(p, "x", 1, 0);
+        write_bytes(p, "x", 1, 1577836800 + i);
     }
     CHECK(count_files("backups") == 20);
     CHECK(saves_inspect(bad, &info, err, sizeof err) && info.n == 2);
