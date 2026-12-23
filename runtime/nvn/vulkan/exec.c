@@ -3165,7 +3165,7 @@ static VkSpan rscale_dedupe(int sg, const float rs[66][4], int nt) {
 #define SNAP_HALF (8ull << 20)
 #define SNAP_RING (2 * SNAP_HALF)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
-typedef struct { uint64_t addr, size, copy, pristine, hash, frame, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage)
+typedef struct { uint64_t addr, size, copy, pristine, hash, frame, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound, cs_out, as_input; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun, cs_out, as_input: snap_storage)
 static RangeState rs_tab[512];
 static uint64_t rs_store_frame[512];  // (watch: the frame of the previous CPU write seen on a range's own pages)
 static int nrs;
@@ -3252,7 +3252,7 @@ static void rs_level_tick(void) {  // (a new level: every range is probed again 
 }
 static void rs_log(RangeState *e, const char *what, bool cs_slot, uint64_t f) {  // (rare: a new range, a decision)
     static int n;
-    bool out = (e->wclass & 1) && strncmp(what, "new", 3);  // (a GPU output's decision - BowWow's 1552-byte teeth / eyes: rare, always shown)
+    bool out = ((e->wclass & 1) || e->cs_out) && strncmp(what, "new", 3);  // (a GPU output's decision - BowWow's 1552-byte teeth / eyes: rare, always shown)
     if (e->size >= 2040 || out ? n < 100000 : n++ < 200)  // (the small per-object ranges are many: capped)
         LOG("[snap] %llx+%llu %s (%s bind, frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, what, cs_slot ? "compute" : "draw", (unsigned long long)f);
 }
@@ -3501,7 +3501,7 @@ static int watch_check(RangeState *e) {
     watch_why = "a page of a small range";
     if (e->size < 256) return w;
     watch_why = "a page of an input";
-    if (e->wclass == 2) {  // (only ever bound where its programs don't store: an input - every dirty page counts, e69a0df)
+    if (e->wclass == 2 && !e->cs_out) {  // (only ever bound where its programs don't store: an input - every dirty page counts, e69a0df)
         if (w != 1) return 0;
         for (uint64_t plo = e->addr & ~(WATCH_PAGE - 1); plo < e->addr + e->size; plo += WATCH_PAGE)
             if (!watch_small_mate(e, plo) && pages_seen_written(plo, WATCH_PAGE, since) == 1) return 1;
@@ -3591,7 +3591,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         rs_store_frame[e - rs_tab] = 0;
         e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f;
         e->cs_bound = cs_slot;
-        if (cs_slot) e->wclass = wclass_bit(snap_slot_class);
+        if (cs_slot) e->wclass = wclass_bit(snap_slot_class), e->cs_out = snap_slot_class == 1;
         if (!cs_slot) e->mode = RS_COPY, e->draw_bound = true;  // a draw's storage read: copied for good (see above)
         else if (watch_on()) {  // a compute-only range: in place; the first CPU write its pages' tracking shows makes it a copy
             e->mode = RS_PLACE;
@@ -3611,6 +3611,25 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         return c;
     }
     if (cs_slot) e->cs_bound = true; else e->draw_bound = true;
+    // A slot its program stores into: the range is a GPU output (cs_out, kept when the learning below starts again). A
+    // copy made because only reading slots had bound it since that restart (wclass 2: an input, copied at the CPU's
+    // second write) goes back in place: the dispatch wrote the copy while the draws read the original, so a part froze
+    // and drew as stray triangles until the area changed - BowWow's 3104-byte teeth / eyes outputs, copied at the
+    // level load into the Moblins' cave, before his skinning dispatch first bound them there (#1131; as #555). The
+    // dispatch rewrites the output whole, so the original is current again from this frame on. (A remake drops a live
+    // copy the same way.)
+    if (cs_slot && snap_slot_class == 1) {
+        e->cs_out = true;
+        if (e->mode == RS_COPY && e->as_input && !e->draw_bound) {
+            int k = (int)(e - rs_tab);
+            e->mode = RS_PLACE, e->as_input = false, e->copy = e->pristine = 0;
+            e->wclass |= 1, e->level = rs_level_gen, e->frame = f, e->wrun = f;
+            rs_store_frame[k] = 0;
+            watch_check(e);  // (from now: the look stamps its pages again)
+            rs_log(e, "copy -> in place (a program stores into it: copied as an input before)", cs_slot, f);
+            return addr;
+        }
+    }
     if (e->frame == f) {  // (bound again this frame)
         if (cs_slot) e->wclass |= wclass_bit(snap_slot_class);
         if (e->mode == RS_PLACE && cs_slot) return addr;
@@ -3654,8 +3673,9 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         // renderer (8.7 s on lavapipe, 4 frames: everything of his copied); first entering his room in the Moblins'
         // cave (Windows / AMD). The light / exposure lists the CPU rewrites every frame are copied 30 frames after
         // their first write (on the logo screens).
-        if (e->wclass != 2 && f - e->wrun < 30) { rs_store_frame[k] = f; return addr; }
+        if ((e->wclass != 2 || e->cs_out) && f - e->wrun < 30) { rs_store_frame[k] = f; return addr; }
         e->mode = RS_COPY;
+        e->as_input = e->wclass == 2 && !e->cs_out;  // (snap_storage above: back in place once a storing slot binds it)
         {   // (written on a page wholly its own: the CPU rewrites the range itself - its allocation's other ranges count its pages now)
             uint64_t p1 = (addr + WATCH_PAGE - 1) & ~(WATCH_PAGE - 1), pe = (addr + size) & ~(WATCH_PAGE - 1);
             e->rewrites = p1 < pe && pages_seen_written(p1, pe - p1, since) == 1;
@@ -3663,7 +3683,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         {
             char why[160];
             snprintf(why, sizeof why, "-> copy (CPU writes keep coming on its own pages: %s; %s)", watch_why,  // (wclass: is it a GPU output?)
-                     e->wclass & 1 ? "a program stores into it" : e->wclass == 2 ? "an input" : "use not known yet");
+                     (e->wclass & 1) || e->cs_out ? "a program stores into it" : e->wclass == 2 ? "an input" : "use not known yet");
             rs_log(e, why, cs_slot, f);
         }
         c = rs_copy_make(e, range_hash(addr, size));
