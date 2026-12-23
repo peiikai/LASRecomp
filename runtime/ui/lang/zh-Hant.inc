@@ -193,9 +193,9 @@
 {"Restore default controls", "恢復預設操作"},
 {"Puts every controller button back to its default.", "將所有控制器按鈕恢復為預設。"},
 {"Puts every key back to its default.", "將所有按鍵恢復為預設。"},
+{"Reset to controller conventions", "恢復為手把慣例"},
 {"Press a button...  %d", "請按下按鈕...  %d"},
 {"Press a key...  %d", "請按下按鍵...  %d"},
-{"Reset to controller conventions", "恢復為手把慣例"},
 {"Press one button, or two together. Esc cancels.", "按一個按鈕，或同時按兩個。按Esc取消。"},
 {"Esc cancels.", "按Esc取消。"},
 {"%s or Delete clears a shortcut.", "按%s或Delete清除快捷鍵。"},
@@ -732,6 +732,10 @@
 {"Holding 30 fps", "保持 30 fps"},
 {"Game", "遊戲"},
 {"Render", "渲染"},
+// runtime/ui/mobile/touch_controls.mm
+{"Equip", "裝備"},
+{"Tap a file to play", "點擊檔案開始遊戲"},
+{"Tap to start", "點擊開始"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "需要將「%s」設為「%s」。"},
 {"Needs %s.", "需要開啟「%s」。"},

@@ -193,9 +193,9 @@
 {"Restore default controls", "Restaurar controles padrão"},
 {"Puts every controller button back to its default.", "Volta todos os botões do controle ao padrão."},
 {"Puts every key back to its default.", "Volta todas as teclas ao padrão."},
+{"Reset to controller conventions", "Restaurar convenções do controle"},
 {"Press a button...  %d", "Pressione um botão...  %d"},
 {"Press a key...  %d", "Pressione uma tecla...  %d"},
-{"Reset to controller conventions", "Restaurar convenções do controle"},
 {"Press one button, or two together. Esc cancels.", "Pressione um botão, ou dois juntos. Esc cancela."},
 {"Esc cancels.", "Esc cancela."},
 {"%s or Delete clears a shortcut.", "%s ou Delete limpa um atalho."},
@@ -732,6 +732,10 @@
 {"Holding 30 fps", "Fixo em 30 fps"},
 {"Game", "Jogo"},
 {"Render", "Render"},
+// runtime/ui/mobile/touch_controls.mm
+{"Equip", "Equipar"},
+{"Tap a file to play", "Toque em um arquivo para jogar"},
+{"Tap to start", "Toque para começar"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "Requer \"%s\" em \"%s\"."},
 {"Needs %s.", "Requer \"%s\"."},

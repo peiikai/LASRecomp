@@ -193,9 +193,9 @@
 {"Restore default controls", "Сбросить управление"},
 {"Puts every controller button back to its default.", "Возвращает всем кнопкам контроллера стандартные назначения."},
 {"Puts every key back to its default.", "Возвращает всем клавишам стандартные назначения."},
+{"Reset to controller conventions", "Сбросить к схеме контроллера"},
 {"Press a button...  %d", "Нажмите кнопку...  %d"},
 {"Press a key...  %d", "Нажмите клавишу...  %d"},
-{"Reset to controller conventions", "Сбросить к схеме контроллера"},
 {"Press one button, or two together. Esc cancels.", "Нажмите одну кнопку или две вместе. Esc — отмена."},
 {"Esc cancels.", "Esc — отмена."},
 {"%s or Delete clears a shortcut.", "%s или Delete очищает быстрый вызов."},
@@ -732,6 +732,10 @@
 {"Holding 30 fps", "Держит 30 fps"},
 {"Game", "Игра"},
 {"Render", "Рендер"},
+// runtime/ui/mobile/touch_controls.mm
+{"Equip", "Экипировать"},
+{"Tap a file to play", "Нажмите на файл, чтобы играть"},
+{"Tap to start", "Нажмите, чтобы начать"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "Нужно «%s»: «%s»."},
 {"Needs %s.", "Нужно «%s»."},
