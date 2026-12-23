@@ -4,6 +4,8 @@
 
 #include <string.h>
 
+#include "../avx512.h"
+
 static uint32_t div_up(uint32_t a, uint32_t b) { return (a + b - 1) / b; }
 static uint64_t align_up(uint64_t a, uint64_t b) { return (a + b - 1) / b * b; }
 
@@ -120,6 +122,7 @@ static void copy_surface(const uint8_t *src, uint8_t *dst, uint32_t wb, uint32_t
 
 void tegra_deswizzle(const uint8_t *src, uint8_t *dst, uint32_t wb, uint32_t hb, uint32_t d, uint32_t bpb,
                      uint32_t bh_log2, uint32_t bd_log2) {
+    if (avx512_on()) { avx512_deswizzle(src, dst, wb, hb, d, bpb, bh_log2, bd_log2); return; }
     copy_surface(src, dst, wb, hb, d, bpb, bh_log2, bd_log2, true);
 }
 

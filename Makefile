@@ -524,7 +524,8 @@ $(LASRANDO): $(LASRANDO_C) $(LASRANDO_CXX) $(wildcard runtime/rando/*.h runtime/
 	$(CC) -std=gnu11 -O2 -c runtime/rando/json.c -o build/lasrando.o/json.o
 	$(CC) -std=gnu11 -O2 -c runtime/rando/sha512.c -o build/lasrando.o/sha512.o
 	$(CC) -std=gnu11 -O2 -c runtime/nvn/tegra.c -o build/lasrando.o/tegra.o
-	$(CXX) -std=c++17 -O2 -pthread $(LASRANDO_CXX) build/lasrando.o/seed.o build/lasrando.o/json.o build/lasrando.o/sha512.o build/lasrando.o/tegra.o -o $@
+	$(CC) -std=gnu11 -O2 -c runtime/avx512.c -o build/lasrando.o/avx512.o
+	$(CXX) -std=c++17 -O2 -pthread $(LASRANDO_CXX) build/lasrando.o/seed.o build/lasrando.o/json.o build/lasrando.o/sha512.o build/lasrando.o/tegra.o build/lasrando.o/avx512.o -o $@
 
 # The game code generator on the command line (runtime/gen/cli.cpp; the app runs the same code in-process): `make gen`,
 # tools/test_gen_cpp.py

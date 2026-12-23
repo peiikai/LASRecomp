@@ -13,6 +13,7 @@
 #include <windows.h>  // (rt_cli_print: the inherited stdout handle)
 #endif
 
+#include "avx512.h"
 #include "game_addresses.h"
 #include "gamelib.h"
 #include "paths.h"
@@ -269,8 +270,8 @@ static void log_startup_info(void) {
     char ram[32] = "RAM unknown";
     if (si.ram && tenths % 10) snprintf(ram, sizeof ram, "%llu.%llu GB RAM", tenths / 10, tenths % 10);
     else if (si.ram) snprintf(ram, sizeof ram, "%llu GB RAM", tenths / 10);
-    fprintf(stderr, "[info] LAS Recomp %s, %s, %s%s, %s%s%s\n", larecomp_version(), si.os[0] ? si.os : "unknown OS",
-            si.cpu[0] ? si.cpu : "unknown CPU", cores, ram, si.package ? ", " : "", si.package ? si.package : "");
+    fprintf(stderr, "[info] LAS Recomp %s, %s, %s%s%s, %s%s%s\n", larecomp_version(), si.os[0] ? si.os : "unknown OS",
+            si.cpu[0] ? si.cpu : "unknown CPU", cores, avx512_on() ? ", AVX-512" : "", ram, si.package ? ", " : "", si.package ? si.package : "");
 }
 
 #ifdef __APPLE__

@@ -6,6 +6,7 @@
 // texpatch.c recognises the tunic). The renderers ask recolour_class_of for each texture a draw samples and, for a
 // draw with a class, set the per-draw tint from recolour_tint.
 #include "recolour.h"
+#include "tex_hash.h"
 
 #include "../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <pthread.h>
@@ -76,19 +77,6 @@ typedef struct {
 static CRef *g_cr;
 static int g_ncr, g_cap;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
-
-static uint64_t hash64(const uint8_t *p, size_t n) {
-    uint64_t h = 0x9E3779B97F4A7C15ull ^ n;
-    size_t i = 0;
-    for (; i + 8 <= n; i += 8) {
-        uint64_t v;
-        memcpy(&v, p + i, 8);
-        h = (h ^ v) * 0x100000001B3ull;
-        h ^= h >> 29;
-    }
-    for (; i < n; i++) h = (h ^ p[i]) * 0x100000001B3ull;
-    return h;
-}
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -167,7 +155,7 @@ static int scan_file(const RecolourOption *o, int src) {
                 if (!size || size > (64u << 20) || !rd_at(f, (uint64_t)base + data_ptrs, dp, 8)) continue;
                 uint8_t *data = malloc(size);
                 if (rd_at(f, (uint64_t)base + rd64(dp), data, size)) {
-                    add((uint16_t)w, (uint16_t)h, (uint16_t)levels, size, hash64(data, size), cls, name);
+                    add((uint16_t)w, (uint16_t)h, (uint16_t)levels, size, tex_hash_full(data, size), cls, name);
                     got++;
                 }
                 free(data);
@@ -205,7 +193,7 @@ int recolour_identify(const NvnTexture *t, uint64_t total) {
         for (; k < nh && hsize[k] != r->size; k++) {}
         if (k < nh) h = hval[k];
         else {
-            h = hash64((const uint8_t *)(uintptr_t)t->addr, r->size);
+            h = tex_hash_full((const uint8_t *)(uintptr_t)t->addr, r->size);
             if (nh < 4) hsize[nh] = r->size, hval[nh] = h, nh++;
         }
         if (h == r->hash) {

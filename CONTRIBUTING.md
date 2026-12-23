@@ -175,6 +175,9 @@ pages: Linux, or macOS with `-arch x86_64` (Rosetta).
 `tools/test_vk_zero_binding.c` (build line at its top) checks where the Vulkan backend puts the constant stream of
 unbound vertex attributes on drivers that allow only 16 vertex input bindings, without a GPU.
 
+`tools/test_avx512.c` (build line at its top) checks the AVX-512 loops (`runtime/avx512.c`) against the plain ones. On a
+CPU without AVX-512 only the plain ones run.
+
 `tools/test_vk_compat.c` (build line at its top) checks which drivers below Vulkan 1.3 the Android build accepts, without
 a GPU. It needs the Vulkan headers.
 
