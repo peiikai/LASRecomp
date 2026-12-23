@@ -163,19 +163,42 @@ static bool cid_subrs(const SharpFont *f, int index, stbtt__buf *subrs) {  // st
     return own_subrs(f->info.cff, index_item(f->info.fontdicts, set), subrs);
 }
 
-// Does stb_truetype come to the end of a CFF glyph? This goes the same way without drawing, up to a number of steps:
-// subroutines that call others many times could keep it busy for good.
-static bool charstring_ok(const SharpFont *f, int index) {  // stbtt__run_charstring
+// The glyph that stb_truetype draws, in memory of its own: it reads one several times, and counts on finding the same.
+// What it gets is a font of this glyph and its parts only: units per em, the list of the glyphs, and their data. (Each
+// has two entries in the list, its start and where the next one would be.)
+enum { LIST = 20, MAX_PARTS = 1000, MAX_COPY = 5 * MAX_STEPS + 64 };
+typedef struct {
+    stbtt_fontinfo info;
+    int size, points, parts;
+    uint8_t data[LIST + 8 * MAX_PARTS + MAX_COPY];
+} Outline;
+static void put16(uint8_t *p, int v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
+static void put32(uint8_t *p, int v) { put16(p, v >> 16); put16(p + 2, v); }
+static uint8_t *take(Outline *o, const SharpFont *f, int64_t from, int64_t n) {
+    if (!has(f, from, n) || n > (int64_t)sizeof o->data - o->size) return NULL;
+    uint8_t *to = memcpy(o->data + o->size, f->info.data + from, (size_t)n);
+    o->size += (int)n;
+    return to;
+}
+
+// A CFF glyph's program without subroutines (what they hold is there instead) and hints. This goes the way of
+// stb_truetype's own reader, stbtt__run_charstring, up to a number of steps: subroutines that call others many times
+// could keep it busy for good.
+static bool copy_program(Outline *o, const SharpFont *f, int index) {
     stbtt__buf b = index_item(f->info.charstrings, index), own = f->info.subrs, back[10];
     bool header = true, found = !f->info.fdselect.size;
-    int sp = 0, depth = 0, hints = 0;
+    int sp = 0, depth = 0, hints = 0, n = 0, at[48];
     float stack[48];
+    uint8_t *list = o->data + LIST, *to = list + 11;
     for (int steps = 0; b.cursor < b.size && steps < MAX_STEPS; steps++) {
         int op = stbtt__buf_get8(&b);
         if (op >= 32 || op == 28) {  // a number
             if (sp == 48) return false;
-            if (op != 255) stbtt__buf_skip(&b, -1);
-            stack[sp++] = op == 255 ? (float)(int32_t)stbtt__buf_get32(&b) / 0x10000 : (float)(int16_t)stbtt__cff_int(&b);
+            at[sp] = n;
+            to[n++] = (uint8_t)op;
+            for (int i = op == 255 ? 4 : op == 28 ? 2 : op >= 247; i; i--) to[n++] = stbtt__buf_get8(&b);
+            stbtt__buf number = stbtt__new_buf(to + at[sp], 5);
+            stack[sp++] = op == 255 ? (float)ttLONG(number.data + 1) / 0x10000 : (float)(int16_t)stbtt__cff_int(&number);
         } else if (op == 10 || op == 29) {  // a subroutine: the glyph's own, or one for all
             if (op == 10 && !found && !cid_subrs(f, index, &own)) return false;
             if (op == 10) found = true;
@@ -184,72 +207,111 @@ static bool charstring_ok(const SharpFont *f, int index) {  // stbtt__run_charst
             int count = stbtt__cff_index_count(&from);
             back[depth++] = b;
             b = index_item(from, (int)stack[--sp] + (count >= 33900 ? 32768 : count >= 1240 ? 1131 : 107));
+            n = at[sp];
         } else if (op == 11) {  // return
             if (!depth) return false;
             b = back[--depth];
-        } else if (op == 14) {  // the end
-            return true;
-        } else {
+        } else if (op == 1 || op == 3 || op == 18 || op == 23 || op == 19 || op == 20) {  // hints, or which of them count
             bool mask = op == 19 || op == 20;
-            if (op == 1 || op == 3 || op == 18 || op == 23 || (mask && header)) hints += sp / 2;
+            if (!mask || header) hints += sp / 2;
             if (mask) stbtt__buf_skip(&b, (hints + 7) / 8);
-            if (op == 12) stbtt__buf_get8(&b);
-            if (mask || op == 4 || op == 21 || op == 22) header = false;
+            if (mask) header = false;
+            if (sp) n = at[0];
+            sp = 0;
+        } else {
+            to[n++] = (uint8_t)op;
+            if (op == 12) to[n++] = stbtt__buf_get8(&b);
+            if (op == 14) {  // the end
+                memcpy(list, "\0\1\4\0\0\0\1", 7);
+                put32(list + 7, n + 1);
+                o->info.cff = o->info.charstrings = stbtt__new_buf(list, 11 + (size_t)n);
+                return true;
+            }
+            if (op == 4 || op == 21 || op == 22) header = false;
             sp = 0;
         }
     }
     return false;
 }
 
-// Can stb_truetype load the glyph's outline? points: how many it has so far
-static bool outline_ok(const SharpFont *f, int index, int depth, int *points) {
-    if (f->info.cff.size) return charstring_ok(f, index);
+static int part_size(int flags) { return 4 + (flags & 1 ? 4 : 2) + (flags & 8 ? 2 : flags & 0x40 ? 4 : flags & 0x80 ? 8 : 0); }
+
+// A TrueType glyph with its parts. false: there is less of it than it says, or more than stb_truetype can load
+static bool copy_glyph(Outline *o, const SharpFont *f, int index, int depth) {
     int entry = f->info.indexToLocFormat ? 4 : 2;
-    if (index >= f->info.numGlyphs || !has(f, f->info.loca + (int64_t)index * entry, 2 * entry)) return false;
+    if (o->parts == MAX_PARTS || index >= f->info.numGlyphs || !has(f, f->info.loca + (int64_t)index * entry, 2 * entry)) return false;
+    uint8_t *list = memset(o->data + LIST + 8 * o->parts++, 0, 8);
     int64_t p = stbtt__GetGlyfOffset(&f->info, index);
     if (p < 0) return true;  // (empty)
-    if (!has(f, p, 10)) return false;
-    int contours = ttSHORT(f->info.data + p);
+    uint8_t *glyph = take(o, f, p, 10);
+    if (!glyph) return false;
+    put32(list, (int)(glyph - o->data));
+    put32(list + 4, (int)(glyph - o->data) + 1);
+    int contours = ttSHORT(glyph);
     p += 10;
     if (contours < 0) {  // made of other glyphs
-        for (int flags = 0x20; flags & 0x20;) {
-            if (!has(f, p, 4)) return false;
-            flags = u16(f, p);
-            int part = u16(f, p + 2), rest = (flags & 1 ? 4 : 2) + (flags & 8 ? 2 : flags & 0x40 ? 4 : flags & 0x80 ? 8 : 0);
+        uint8_t *part;
+        int flags;
+        do {
+            if (depth == 8 || !(part = take(o, f, p, 4))) return false;
+            flags = ttUSHORT(part);
             // (without 2: placed by matching points, which stb_truetype can't)
-            if (!(flags & 2) || !has(f, p + 4, rest) || depth == 8 || ++*points > MAX_POINTS || !outline_ok(f, part, depth + 1, points))
-                return false;
-            p += 4 + rest;
-        }
+            if (!(flags & 2) || !take(o, f, p + 4, part_size(flags) - 4)) return false;
+            p += part_size(flags);
+        } while (flags & 0x20);
+        part = glyph + 10;
+        do {
+            int child = o->parts;
+            flags = ttUSHORT(part);
+            if (!copy_glyph(o, f, ttUSHORT(part + 2), depth + 1)) return false;
+            put16(part + 2, 2 * child);
+            part += part_size(flags);
+        } while (flags & 0x20);
         return true;
     }
     if (!contours) return true;
-    if (!has(f, p, 2 * contours + 2)) return false;
+    uint8_t *ends = take(o, f, p, 2 * contours + 2);
+    if (!ends) return false;
     int n = 0, start = 0;
-    for (int i = 0; i < contours; i++, p += 2) {
-        int end = u16(f, p) + 1;
+    for (int i = 0; i < contours; i++) {
+        int end = ttUSHORT(ends + 2 * i) + 1;
         if (end <= n) return false;
         start = n;
         n = end;
     }
-    if ((*points += n) > MAX_POINTS) return false;
-    p += 2 + u16(f, p);  // (the instructions)
+    if ((o->points += n) > MAX_POINTS) return false;
+    p += 2 * contours + 2 + ttUSHORT(ends + 2 * contours);  // (the instructions: left out)
+    put16(ends + 2 * contours, 0);
     int64_t coords = 0;
     int flags = 0;
     for (int i = 0; i < n;) {
-        if (!has(f, p, 1)) return false;
-        flags = f->info.data[p++];
-        int run = 1;
-        if (flags & 8) {
-            if (!has(f, p, 1)) return false;
-            run += f->info.data[p++];
-        }
+        uint8_t *flag = take(o, f, p, 1), *times = NULL;
+        if (!flag || (*flag & 8 && !(times = take(o, f, p + 1, 1)))) return false;
+        flags = *flag;
+        int run = times ? *times + 1 : 1;
+        p += times ? 2 : 1;
         if (run > n - i) run = n - i;
         i += run;
         coords += run * ((flags & 2 ? 1 : flags & 16 ? 0 : 2) + (flags & 4 ? 1 : flags & 32 ? 0 : 2));
     }
     // (stb_truetype looks at the point after a contour's first one if that is off the curve)
-    return has(f, p, coords) && (start < n - 1 || flags & 1);
+    return take(o, f, p, coords) && (start < n - 1 || flags & 1);
+}
+
+// The glyph's outline, as glyph 0 of o->info. false: it's damaged
+static bool copy_outline(Outline *o, const SharpFont *f, int index) {
+    int em = u16(f, f->info.head + 18);
+    if (em < 16) return false;
+    memset(&o->info, 0, sizeof o->info);
+    o->info.data = o->data;  // (the em is 18 bytes from there, as in a font's head table)
+    put16(o->data + 18, em);
+    if (f->info.cff.size) return copy_program(o, f, index);
+    o->info.loca = LIST;
+    o->info.indexToLocFormat = 1;
+    o->info.numGlyphs = 2 * MAX_PARTS;
+    o->size = LIST + 8 * MAX_PARTS;
+    o->points = o->parts = 0;
+    return copy_glyph(o, f, index, 0);
 }
 
 static uint8_t low_at(const SharpGlyph *g, const uint8_t *px, int x, int y) {
@@ -288,22 +350,23 @@ static bool fit(float *scale, float *shift, float from, float to, float lo, floa
 
 // The outline, drawn into the place with the pen and the baseline where the game's bitmap has them. The game's
 // hinting makes that bitmap up to a pixel or two lower than the outline (round tops): its size is no limit here.
-static bool draw_outline(uint8_t *out, Cell p, const stbtt_fontinfo *font, int index, const SharpGlyph *g) {
+static bool draw_outline(uint8_t *out, Cell p, const Outline *o, const SharpGlyph *g) {
+    const stbtt_fontinfo *font = &o->info;
     int bx0, by0, bx1, by1;
-    if (!stbtt_GetGlyphBox(font, index, &bx0, &by0, &bx1, &by1)) return false;
+    if (!stbtt_GetGlyphBox(font, 0, &bx0, &by0, &bx1, &by1)) return false;
     float sx = stbtt_ScaleForMappingEmToPixels(font, (float)(g->size * S)), sy = sx, dx, dy;
     int pen = p.x - g->left * S, base = p.y + g->top * S;
     if (!fit(&sx, &dx, (float)bx0 * sx, (float)bx1 * sx, (float)(1 - pen), (float)(p.w - 1 - pen)) ||
         !fit(&sy, &dy, (float)-by1 * sy, (float)-by0 * sy, (float)-base, (float)(p.h - 1 - base)))
         return false;
     int x0, y0, x1, y1;
-    stbtt_GetGlyphBitmapBoxSubpixel(font, index, sx, sy, dx, dy, &x0, &y0, &x1, &y1);
+    stbtt_GetGlyphBitmapBoxSubpixel(font, 0, sx, sy, dx, dy, &x0, &y0, &x1, &y1);
     x0 += pen; x1 += pen; y0 += base; y1 += base;
     // (a rounding error of fit() can touch one pixel more)
     if (x0 < 0 || y0 < -1 || x1 > p.w || y1 > p.h || x1 <= x0 || y1 <= y0) return false;
     uint8_t *ink = calloc((size_t)(x1 - x0) * (y1 - y0), 1);
     if (!ink) return false;
-    stbtt_MakeGlyphBitmapSubpixel(font, ink, x1 - x0, y1 - y0, x1 - x0, sx, sy, dx, dy, index);
+    stbtt_MakeGlyphBitmapSubpixel(font, ink, x1 - x0, y1 - y0, x1 - x0, sx, sy, dx, dy, 0);
     for (int y = y0 < 0 ? 0 : y0; y < y1; y++)
         memcpy(out + (size_t)y * p.w + x0, ink + (size_t)(y - y0) * (x1 - x0), (size_t)(x1 - x0));
     free(ink);
@@ -346,14 +409,16 @@ int sharp_text_draw(SharpPlace *r, int sheet_w, int sheet_h, const SharpFont *fo
     int how = SHARP_GLYPH_ENLARGED;
     uint8_t *out = calloc((size_t)p.w * p.h, 1);
     if (!out) return SHARP_GLYPH_NONE;
-    int index = font ? find_glyph(font, g->code) : 0, points = 0;
-    if (index && outline_ok(font, index, 0, &points) && draw_outline(out, p, &font->info, index, g) && same_glyph(g, px, out, p)) {
+    int index = font ? find_glyph(font, g->code) : 0;
+    Outline *o = index ? malloc(sizeof *o) : NULL;
+    if (o && copy_outline(o, font, index) && draw_outline(out, p, o, g) && same_glyph(g, px, out, p)) {
         how = SHARP_GLYPH_OUTLINE;
     } else {
         memset(out, 0, (size_t)p.w * p.h);
         for (int y = p.y > 0 ? -1 : -p.y; y <= g->h * S; y++)
             for (int x = -1; x <= g->w * S; x++) out[(size_t)(y + p.y) * p.w + x + p.x] = enlarged(g, px, x, y);
     }
+    free(o);
     // the sheet's first row is its last one in memory
     for (int a = 0, b = p.h - 1; a < b; a++, b--)
         for (int x = 0; x < p.w; x++) {

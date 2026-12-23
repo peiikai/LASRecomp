@@ -2,6 +2,8 @@
 // the renderer gets, damaged fonts, and which textures are a pane's own.
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define SHARP_TEXT_TEST
 #define LOG(...) ((void)0)
@@ -14,6 +16,14 @@
 static uint64_t guest[64];
 #define GUEST_LO ((uint64_t)(uintptr_t)guest)
 #define GUEST_HI ((uint64_t)(uintptr_t)(guest + 64))
+// What the guest writes while a glyph is drawn: stb_truetype gets memory for an outline in the middle of reading it.
+static struct { uint8_t *at; const void *bytes; size_t n; } meanwhile;
+static void *stb_malloc(size_t n) {
+    if (meanwhile.n) memcpy(meanwhile.at, meanwhile.bytes, meanwhile.n);
+    return malloc(n);
+}
+#define STBTT_malloc(n, u) ((void)(u), stb_malloc(n))
+#define STBTT_free(p, u) ((void)(u), free(p))
 #ifdef __clang__  // (stb_truetype on a damaged font: bytes shifted into the sign bit, coordinates too large for their type)
 #pragma clang attribute push(__attribute__((no_sanitize("shift", "float-cast-overflow"))), apply_to = function)
 #endif
@@ -197,6 +207,23 @@ static int with(SharpFont *f, uint32_t code, uint8_t *at, const void *bytes, siz
     memcpy(at, was, n);
     return how;
 }
+// The same outline as before when the font changes while the glyph is drawn (run with a sanitizer)
+static void changing(SharpFont *f, const SharpGlyph *g, const uint8_t *px, uint8_t *at, const void *bytes, size_t n) {
+    static uint8_t before[sizeof copy];
+    uint8_t *was = malloc(n);
+    uint32_t rows[2];
+    memset(copy, 0, sizeof copy);
+    assert(draw(f, g, px, rows) == SHARP_GLYPH_OUTLINE);
+    memcpy(before, copy, sizeof copy);
+    memset(copy, 0, sizeof copy);
+    assert(memcmp(at, bytes, n));
+    memcpy(was, at, n);
+    meanwhile.at = at; meanwhile.bytes = bytes; meanwhile.n = n;
+    assert(draw(f, g, px, rows) == SHARP_GLYPH_OUTLINE && !memcmp(copy, before, sizeof copy) && !memcmp(at, bytes, n));
+    meanwhile.n = 0;
+    memcpy(at, was, n);
+    free(was);
+}
 static void damaged(const uint8_t *file, size_t size) {
     static const uint32_t some[] = {'A', 'j', '@', 0xC5, 0xE9, 0x15E, 0x3A9, 0x416};
     enum { N = sizeof some / sizeof *some };
@@ -225,6 +252,31 @@ static void damaged(const uint8_t *file, size_t size) {
     set16(b, ttUSHORT(e + 10) & ~2);
     assert(with(&f, 0xE9, e + 10, b, 2) == SHARP_GLYPH_ENLARGED);  // placed by matching points
     assert(with(&f, 'A', map, "\0\2", 2) == SHARP_GLYPH_ENLARGED);  // a kind of map that isn't supported
+    // every point starts a contour: more outline than there is memory for, if the list is read a second time
+    for (int i = 0; i < 16; i++) set16(b + 2 * i, i);
+    assert(ttSHORT(a) == 2 && ttUSHORT(a + 14) >= 26);
+    changing(&f, &g[0], px[0], a + 10, b, 32);
+    // a glyph of more parts than are copied, and one of more data
+    for (int n = 1200; n <= 9000; n += 7800) {
+        uint8_t *end = data + size - 10 - 16 * n;
+        int to = (int)(end - data) - f.info.glyf;
+        memset(end, 0, (size_t)(10 + 16 * n));
+        set16(end, -1);
+        for (int i = 0; i < n; i++) {  // ('A' at 0, 0, with a two by two scale of 1)
+            uint8_t *one = end + 10 + 16 * i;
+            set16(one, i < n - 1 ? 0xA3 : 0x83);
+            set16(one + 2, stbtt_FindGlyphIndex(&f.info, 'A'));
+            set16(one + 8, 0x4000);
+            set16(one + 14, 0x4000);
+        }
+        int other = stbtt_FindGlyphIndex(&f.info, 'B');
+        set16(data + f.info.loca + other * 4, to >> 16);
+        set16(data + f.info.loca + other * 4 + 2, to);
+        Outline *o = malloc(sizeof *o);
+        assert(!copy_outline(o, &f, other));
+        free(o);
+        memcpy(data, file, size);
+    }
     // a glyph at the end of the file that goes on past it, with the box of the real one
     static const struct { int n; uint8_t bytes[26]; } last[] = {
         {5, {0, 1}},                                                     // no box
@@ -456,6 +508,13 @@ static void cff(const uint8_t *file, size_t size) {
         assert(draw_cff(c, &g, px) == SHARP_GLYPH_OUTLINE && !memcmp(copy, first, sizeof copy));
         data = cff_font(c, &size);
         damaged_cff(data, size, (const uint32_t[]){'O'}, 1, 1, 20000);
+        // lines instead of curves, four times as many: more than was counted
+        uint8_t *was = memcpy(malloc(size), data, size);
+        for (size_t i = 640; i < size - 1; i++) if (data[i] == 31 && data[i + 1] == 11) data[i] = 6;
+        assert(open_font(&f, was, size));
+        changing(&f, &g, px, was, data, size);
+        free(data);
+        data = was;
         // the first font of a collection
         uint8_t *collection = malloc(16 + size);
         memcpy(collection, "ttcf\0\1\0\0\0\0\0\1\0\0\0\20", 16);
