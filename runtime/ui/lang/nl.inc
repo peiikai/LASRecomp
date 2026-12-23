@@ -837,6 +837,10 @@
 {"The tunic effects stack, so with both tunics Link has double defense and double attack.", "De effecten van de outfits tellen op, dus met beide outfits heeft Link dubbele verdediging en dubbele aanval."},
 {"Fast Egg", "Snel ei"},
 {"First drop in the Wind Fish Egg drops you to the boss.", "De eerste val in het Windvis-ei brengt je meteen bij de eindbaas."},
+// Randomizer > Global (player settings, for every seed): Skip Tarin's Introduction
+{"Global", "Globaal"},
+{"Skip Tarin's Introduction", "Introductie van Tarin overslaan"},
+{"Tarin hands over just his one item. You still start with the Escape Bottle and the Hint Sheet, without their messages.", "Tarin geeft alleen zijn eigen voorwerp. Je begint nog steeds met de ontsnappingsfles en het hintblad, zonder hun berichten."},
 {"Starting Instruments", "Startinstrumenten"},
 {"%d", "%d"},
 {"How many instruments you start with.", "Hoeveel instrumenten je aan het begin hebt."},

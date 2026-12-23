@@ -20,6 +20,9 @@ typedef char **(*RandoGameList)(void *ctx, const char *dir, size_t *count);
 // built when they're read (rando_built_deferred) read the game's files again then.
 bool rando_build_seed(const char *decisions_json, size_t len, RandoGameRead read, RandoGameList list, void *ctx);
 void rando_build_clear(void);
+// the player's own settings the build reads (not part of the seed: the seed's decisions and ID stay the same), for the
+// next rando_build_seed. skip_tarin_intro: Tarin's Escape Bottle and Hint Sheet come without their get scenes.
+void rando_build_set_player(bool skip_tarin_intro);
 
 // the built file at a romfs path (NULL: not one the seed changes, or one built when read); the bytes stay valid
 // until the next build / clear

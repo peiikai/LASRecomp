@@ -4,11 +4,12 @@
 //                                                  settings.json + seed_id.txt), to <out.json> or stdout
 //   lasrando get <seed folder> <key>...            settings as the runtime reads them: one line per key,
 //                                                  "<key> bool=<0|1> int=<n|-> str=<s|->"
-//   lasrando dump <romfs> <seed folder | decisions.json> <out folder>
+//   lasrando dump <romfs> <seed folder | decisions.json> <out folder> [--skip-tarin-intro]
 //                                                  the seed's game-file changes, built in memory as the game will
 //                                                  (every ported step in the generator's order), written to
 //                                                  <out>/romfs and <out>/exefs: what the runtime serves, and
-//                                                  the seed's tables (<out>/pots.tsv, ...)
+//                                                  the seed's tables (<out>/pots.tsv, ...); --skip-tarin-intro:
+//                                                  as with the player's Skip Tarin's Introduction on
 //   lasrando generate <romfs> <request.json> <out folder> [--legacy]
 //                                                  a whole seed made natively from the request (solve/generate.h);
 //                                                  --legacy: also a seed folder's old files (romfs/, the tables,
@@ -77,7 +78,7 @@
 static int usage(void) {
     fprintf(stderr, "usage: lasrando convert <seed folder> [<out.json>]\n"
                     "       lasrando get <seed folder> <key>...\n"
-                    "       lasrando dump <romfs> <seed folder|decisions.json> <out folder>\n"
+                    "       lasrando dump <romfs> <seed folder|decisions.json> <out folder> [--skip-tarin-intro]\n"
                     "       lasrando generate <romfs> <request.json> <out folder> [--legacy]\n"
                     "       lasrando serve-check <romfs> <seed folder|decisions.json> <dump folder>\n"
                     "       lasrando room-facts <romfs>\n"
@@ -134,12 +135,13 @@ static bool read_decisions(const std::string &path, std::string &dj) {
 }
 
 // lasrando dump: the full build, written out
-static int dump(const std::string &romfs, const std::string &decisions, const std::string &out) {
+static int dump(const std::string &romfs, const std::string &decisions, const std::string &out, bool skip_tarin_intro) {
     std::string dj;
     if (!read_decisions(decisions, dj)) return 2;
     rando::Decisions d;
     if (!d.load(dj)) { fprintf(stderr, "bad decisions\n"); return 2; }
     rando::SeedBuild b([&](const std::string &p, std::string &o) { return slurp(romfs + "/" + p, o); }, d);
+    b.set_skip_tarin_intro(skip_tarin_intro);
     b.set_game_list([&](const std::string &dir, std::vector<std::string> &names) { return list_dir(romfs + "/" + dir, names); });
     for (const rando::BuildStep &st : rando::build_steps()) {
         if (!rando::build_step_known(st.name)) { fprintf(stderr, "step %s has no place in the order\n", st.name); return 1; }
@@ -528,7 +530,8 @@ static int room_cases_stairs(const std::string &romfs, const std::string &seed_d
 }
 
 int main(int argc, char **argv) {
-    if (argc >= 5 && !strcmp(argv[1], "dump")) return dump(argv[2], argv[3], argv[4]);
+    if (argc >= 5 && !strcmp(argv[1], "dump"))
+        return dump(argv[2], argv[3], argv[4], argc >= 6 && !strcmp(argv[5], "--skip-tarin-intro"));
     if (argc >= 5 && !strcmp(argv[1], "serve-check")) return serve_check(argv[2], argv[3], argv[4]);
     if (argc >= 5 && !strcmp(argv[1], "generate"))
         return rando::solve::generate_main(argv[2], argv[3], argv[4], argc > 5 && !strcmp(argv[5], "--legacy"));

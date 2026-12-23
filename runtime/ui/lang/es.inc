@@ -837,6 +837,10 @@
 {"The tunic effects stack, so with both tunics Link has double defense and double attack.", "Los efectos de las ropas se acumulan: con las dos, Link tiene el doble de defensa y el doble de ataque."},
 {"Fast Egg", "Huevo rápido"},
 {"First drop in the Wind Fish Egg drops you to the boss.", "La primera caída en el Huevo del Pez del Viento te lleva directo al jefe."},
+// Randomizer > Global (player settings, for every seed): Skip Tarin's Introduction
+{"Global", "Global"},
+{"Skip Tarin's Introduction", "Omitir la introducción de Tarin"},
+{"Tarin hands over just his one item. You still start with the Escape Bottle and the Hint Sheet, without their messages.", "Tarin solo te da su objeto. Sigues empezando con la botella de escape y la hoja de pistas, sin sus mensajes."},
 {"Starting Instruments", "Instrumentos iniciales"},
 {"%d", "%d"},
 {"How many instruments you start with.", "Cuántos instrumentos tienes al empezar."},

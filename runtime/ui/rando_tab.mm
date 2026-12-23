@@ -726,6 +726,16 @@ static void row_door_letters(bool room_shuffle) {
     }
 }
 
+// Tarin hands over only his own item: the Escape Bottle and the Hint Sheet are added without their get scenes (read
+// when a seed's files are built: services/fs.c seed_build, rando/apply build.h rando_build_set_player)
+static void row_skip_tarin_intro(void) {
+    opt_own_next();
+    if (opt_toggle("Skip Tarin's Introduction", &g_settings.skip_tarin_intro, false,
+                   "Tarin hands over just his one item. You still start with the Escape Bottle and the Hint Sheet, "
+                   "without their messages."))
+        settings_save();
+}
+
 // ---- the categories' rows
 static void rows_general(void) {
     {  // starting items (part of the seed)
@@ -744,8 +754,13 @@ static void rows_general(void) {
                "The tunic effects stack, so with both tunics Link has double defense and double attack.");
     opt_toggle("Disable Guardian Acorns / Pieces of Power", &g_opts.no_buffs, false,
                "Disables Guardian Acorns and Pieces of Power from spawning.");
-    row_tracker();
     opt_toggle("Fast Egg", &g_opts.fast_egg, true, "First drop in the Wind Fish Egg drops you to the boss.");
+    // Global: the player's own rows, for every seed, in their own section under the seed's (user 2026-12-22: the door
+    // letters from World too). The door letters stay open here: they apply to any room shuffle seed played later.
+    opt_section("Global");
+    row_skip_tarin_intro();
+    row_tracker();
+    row_door_letters(true);
 }
 
 static void rows_goal(void) {
@@ -900,7 +915,6 @@ static void rows_world(float scale) {
                        "Experimental. Shuffles dungeon rooms, creating new layouts."))
             g_opts.room_shuffle = ids[i];
     }
-    row_door_letters(g_opts.room_shuffle != 0);
     opt_toggle("Shuffle instruments", &g_opts.shuffle_instruments, false,
                "The Siren Instruments are items in the pool instead of each dungeon's reward.");
     opt_toggle("Open Mabe Village", &g_opts.open_mabe, false, "Mabe Village's paths are open from the start.");

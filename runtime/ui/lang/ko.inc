@@ -837,6 +837,10 @@
 {"The tunic effects stack, so with both tunics Link has double defense and double attack.", "옷의 효과가 겹쳐서, 두 옷을 모두 가지면 방어력과 공격력이 모두 2배가 됩니다."},
 {"Fast Egg", "빠른 알"},
 {"First drop in the Wind Fish Egg drops you to the boss.", "성스러운 알에서 처음 떨어지면 바로 보스에게 갑니다."},
+// Randomizer > Global (player settings, for every seed): Skip Tarin's Introduction
+{"Global", "공통"},
+{"Skip Tarin's Introduction", "타린의 소개 건너뛰기"},
+{"Tarin hands over just his one item. You still start with the Escape Bottle and the Hint Sheet, without their messages.", "타린이 자기 아이템 하나만 건네줍니다. 탈출의 병과 힌트 시트는 메시지 없이 처음부터 가지고 있습니다."},
 {"Starting Instruments", "시작 악기"},
 {"%d", "%d"},
 {"How many instruments you start with.", "처음부터 가지고 시작하는 악기 수입니다."},

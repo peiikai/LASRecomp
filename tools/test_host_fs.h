@@ -53,6 +53,8 @@ char *rando_seed_decisions_json(const RandoSeed *s, size_t *len) { (void)s, (voi
 bool rando_seed_has_table(const RandoSeed *s, const char *t) { (void)s, (void)t; return false; }
 bool rando_build_seed(const char *j, size_t l, RandoGameRead r, RandoGameList li, void *c) { (void)j, (void)l, (void)r, (void)li, (void)c; return false; }
 void rando_build_clear(void) {}
+void rando_build_set_player(bool skip_tarin_intro) { (void)skip_tarin_intro; }
+Settings g_settings;
 const uint8_t *rando_built_file(const char *p, size_t *size) { (void)p, (void)size; return NULL; }
 bool rando_built_deferred(const char *p, uint64_t *size) { (void)p, (void)size; return false; }
 bool rando_built_has(const char *p) { (void)p; return false; }

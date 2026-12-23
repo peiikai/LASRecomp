@@ -837,6 +837,10 @@
 {"The tunic effects stack, so with both tunics Link has double defense and double attack.", "Эффекты туник складываются: с обеими туниками у Линка двойная защита и двойная атака."},
 {"Fast Egg", "Быстрое Яйцо"},
 {"First drop in the Wind Fish Egg drops you to the boss.", "Первый же спуск в Яйце Рыбы ветров ведет прямо к боссу."},
+// Randomizer > Global (player settings, for every seed): Skip Tarin's Introduction
+{"Global", "Глобальные"},
+{"Skip Tarin's Introduction", "Пропустить вступление Тарина"},
+{"Tarin hands over just his one item. You still start with the Escape Bottle and the Hint Sheet, without their messages.", "Тарин отдаёт только свой предмет. Бутылка побега и лист подсказок всё равно есть у вас с самого начала, но без сообщений."},
 {"Starting Instruments", "Инструменты на старте"},
 {"%d", "%d"},
 {"How many instruments you start with.", "Сколько инструментов у тебя в начале."},

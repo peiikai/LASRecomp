@@ -837,6 +837,10 @@
 {"The tunic effects stack, so with both tunics Link has double defense and double attack.", "服の効果が重なるので、両方の服があれば守備力も攻撃力も2倍になります。"},
 {"Fast Egg", "タマゴの近道"},
 {"First drop in the Wind Fish Egg drops you to the boss.", "聖なるタマゴの最初の穴に落ちると、ボスのところまで行けます。"},
+// Randomizer > Global (player settings, for every seed): Skip Tarin's Introduction
+{"Global", "グローバル"},
+{"Skip Tarin's Introduction", "タリンの説明をスキップ"},
+{"Tarin hands over just his one item. You still start with the Escape Bottle and the Hint Sheet, without their messages.", "タリンは自分のアイテムだけを渡します。エスケープボトルとヒントシートは、メッセージなしで最初から持っています。"},
 {"Starting Instruments", "最初の楽器"},
 {"%d", "%d"},
 {"How many instruments you start with.", "最初から持っている楽器の数です。"},

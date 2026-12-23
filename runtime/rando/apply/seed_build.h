@@ -107,6 +107,9 @@ public:
     // (deferred()); otherwise (the tools) it's built and written at once, as write_bytes
     void write_deferred(const std::string &path, const DeferredFile &f);
     void set_defer(bool on) { defer_ = on; }
+    // the player's Skip Tarin's Introduction (rando_build_set_player): off in decide mode, so seeds never depend on it
+    void set_skip_tarin_intro(bool on) { skip_tarin_intro_ = on; }
+    bool skip_tarin_intro() const { return skip_tarin_intro_; }
     const std::map<std::string, DeferredFile> &deferred() const { return deferred_; }
     // the game's own file, whatever this seed wrote (a step reading the original game, as the Python's rom path)
     bool read_game(const std::string &path, std::string &out) const { return game_(path, out); }
@@ -161,6 +164,7 @@ private:
     std::map<std::string, std::string> files_;  // path -> bytes written
     std::map<std::string, DeferredFile> deferred_;  // path -> its recipe (defer_ on)
     bool defer_ = false;
+    bool skip_tarin_intro_ = false;
     std::vector<Write> log_;
     bool keep_log_ = true;
     uint32_t idgen_ = 0;
