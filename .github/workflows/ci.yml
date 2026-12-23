@@ -123,6 +123,8 @@ jobs:
         run: python3 tools/test_save.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Movie extractor lifecycle regression
         run: |
           clang -std=gnu11 -O1 tools/test_movie_extractor.c $(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -pthread -o build/test-movie-extractor
@@ -303,6 +305,8 @@ jobs:
         run: python3 tools/test_save.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Movie extractor lifecycle regression
         run: |
           clang -std=gnu11 -O1 tools/test_movie_extractor.c $(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -pthread -o build/test-movie-extractor
@@ -432,6 +436,8 @@ jobs:
         run: python3 tools/test_save.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Movie extractor lifecycle regression
         run: |
           clang -std=gnu11 -O1 -I"$(brew --prefix ffmpeg)/include" -L"$(brew --prefix ffmpeg)/lib" tools/test_movie_extractor.c -lavformat -lavcodec -lavutil -lswscale -pthread -o build/test-movie-extractor
@@ -656,6 +662,8 @@ jobs:
         run: python3 tools/test_save.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Game-files delete guard (junctions, outside the data folder)
         run: python3 tools/test_delete_guard.py
       - name: AVX-512 loops against the plain ones (the plain ones alone when the runner has no AVX-512)
@@ -797,6 +805,8 @@ jobs:
         run: python3 tools/test_save.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Game-files delete guard (junctions, outside the data folder)
         run: python3 tools/test_delete_guard.py
       - name: Game-file links never change the player's files

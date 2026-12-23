@@ -158,6 +158,9 @@ setting the runtime reads as the older `settings.json` readers did, without game
 
 `python tools/test_text_speed.py` checks the Text speed hooks (Normal, Fast, Instant) without game data.
 
+`python tools/test_arabic.py` checks the Arabic shaping and right-to-left layout hooks, off and on, and the
+checks on Arabic text and its font, without game data.
+
 `python tools/test_sharp_text.py` checks the glyphs that are drawn at twice the size above 1080p, with whole and damaged
 fonts, and which UI textures count as a pane's own, with the bundled fonts and without game data.
 
