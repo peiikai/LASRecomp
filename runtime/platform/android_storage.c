@@ -240,3 +240,54 @@ JNIEXPORT void JNICALL Java_com_lasrecomp_LASRecompActivity_nativePromptDone(JNI
     prompt_answer(serial, 1, (const char *)b, (size_t)n);
     (*env)->ReleaseByteArrayElements(env, text, b, JNI_ABORT);
 }
+
+// ---- saves (runtime/saves.h): the activity's pickers
+static void (*g_saves_picked)(const char *const *);
+static void (*g_saves_exported)(int);
+
+bool android_pick_saves(void (*done)(const char *const *files)) {
+    g_saves_picked = done;
+    return android_call("pickSaves");
+}
+JNIEXPORT void JNICALL Java_com_lasrecomp_LASRecompActivity_nativeSavesPicked(JNIEnv *env, jclass cls, jobjectArray paths) {
+    (void)cls;
+    void (*done)(const char *const *) = g_saves_picked;
+    if (!done) return;
+    if (!paths) { done(NULL); return; }
+    jsize n = (*env)->GetArrayLength(env, paths);
+    const char **files = calloc((size_t)n + 1, sizeof *files);
+    jstring *js = calloc((size_t)n + 1, sizeof *js);
+    if (!files || !js) { free(files), free(js); done(NULL); return; }
+    int k = 0;
+    for (jsize i = 0; i < n; i++) {
+        js[k] = (jstring)(*env)->GetObjectArrayElement(env, paths, i);
+        files[k] = js[k] ? (*env)->GetStringUTFChars(env, js[k], NULL) : NULL;
+        if (files[k]) k++;
+        else if (js[k]) (*env)->DeleteLocalRef(env, js[k]);
+    }
+    files[k] = NULL;
+    done(files);
+    for (int i = 0; i < k; i++) (*env)->ReleaseStringUTFChars(env, js[i], files[i]), (*env)->DeleteLocalRef(env, js[i]);
+    free(files), free(js);
+}
+
+bool android_export_saves(const char *local, const char *name, void (*done)(int result)) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = (jobject)SDL_GetAndroidActivity();
+    if (!env || !act) return false;
+    jmethodID m = activity_method(env, act, "exportSaves", "(Ljava/lang/String;Ljava/lang/String;)V");
+    bool ok = m != NULL;
+    if (ok) {
+        g_saves_exported = done;
+        jstring jl = (*env)->NewStringUTF(env, local), jn = (*env)->NewStringUTF(env, name);
+        (*env)->CallVoidMethod(env, act, m, jl, jn);
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env), ok = false;
+        (*env)->DeleteLocalRef(env, jl), (*env)->DeleteLocalRef(env, jn);
+    }
+    (*env)->DeleteLocalRef(env, act);
+    return ok;
+}
+JNIEXPORT void JNICALL Java_com_lasrecomp_LASRecompActivity_nativeSavesExported(JNIEnv *env, jclass cls, jint result) {
+    (void)env, (void)cls;
+    if (g_saves_exported) g_saves_exported((int)result);
+}

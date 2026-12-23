@@ -125,9 +125,40 @@ ZipWriter *zip_create(const char *path, char *why, size_t why_size) {
     return w;
 }
 
+// The file's time, kept within what a zip can hold (1980-2107). miniz's own add_file passes the raw mtime to
+// localtime, which on Windows returns NULL for a time before 1970 in local time (stat gives -1 there) and miniz then
+// reads through it; a save imported with a bogus time, or a reset clock, would crash the backup.
+static time_t zip_time_of(const struct stat *st) {
+    const time_t lo = 315619200, hi = 4102358400;  // (1980-01-02 and 2099-12-31, a day inside either end in any zone)
+    time_t t = st->st_mtime;
+    return t < lo ? lo : t > hi ? hi : t;
+}
+
 bool zip_add_file(ZipWriter *w, const char *name, const char *path, bool compress) {
     if (w->failed) return false;
-    if (!mz_zip_writer_add_file(&w->z, name, path, NULL, 0, compress ? MZ_DEFAULT_LEVEL : MZ_NO_COMPRESSION)) w->failed = true;
+    struct stat st;
+    FILE *f = stat(path, &st) == 0 ? fopen(path, "rb") : NULL;
+    if (!f) return !(w->failed = true);
+    time_t t = zip_time_of(&st);
+#ifdef _WIN32
+    _fseeki64(f, 0, SEEK_END);
+    long long size = _ftelli64(f);
+    _fseeki64(f, 0, SEEK_SET);
+#else
+    fseeko(f, 0, SEEK_END);
+    long long size = (long long)ftello(f);
+    fseeko(f, 0, SEEK_SET);
+#endif
+    if (size < 0 || !mz_zip_writer_add_cfile(&w->z, name, f, (mz_uint64)size, &t, NULL, 0,
+                                             compress ? MZ_DEFAULT_LEVEL : MZ_NO_COMPRESSION, NULL, 0, NULL, 0))
+        w->failed = true;
+    fclose(f);
+    return !w->failed;
+}
+
+bool zip_add_mem(ZipWriter *w, const char *name, const void *data, size_t size) {
+    if (w->failed) return false;
+    if (!mz_zip_writer_add_mem(&w->z, name, data, size, MZ_DEFAULT_LEVEL)) w->failed = true;
     return !w->failed;
 }
 

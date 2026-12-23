@@ -33,6 +33,7 @@ typedef struct NvnTexture {
     uint64_t debug_id;
     uint32_t pool_refs;  // texture pool entries that name it (cleared when it is finalized: runtime/nvn/objects.c)
     bool format_views;   // named through a view in a format the backend can only give with a flag (Metal: PixelFormatView)
+    bool pane;           // a UI pane's own texture (runtime/sharp_text.h)
     char label[64];
 } NvnTexture;
 

@@ -50,6 +50,7 @@ uint64_t renderer_present_count(void);
 int kernel_data_regions(uint64_t *addr, uint64_t *size, int max);
 const char *souls_at(int i, int *kind, bool *owned);  // runtime/hle/souls.c
 bool triforce_counts(int *have, int *needed);         // runtime/hle/triforce.c
+bool wallet_found(void);                              // runtime/hle/wallet.c
 }
 
 #define SAVE GA(LIVE_SAVE)
@@ -378,6 +379,7 @@ static void inventory(void) {
         auto f = g_flag_idx.find(t.flag);
         give(t.tok, f != g_flag_idx.end() && flag_set(f->second));
     }
+    give("wallet", wallet_found());  // (runtime/hle/wallet.c)
     for (int i = 0;; i++) {  // boss / mini-boss souls (runtime/hle/souls.c): token soul-<name, lower case, dashes>
         int kind;
         bool owned;
