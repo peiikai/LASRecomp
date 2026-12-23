@@ -37,6 +37,12 @@ enum { RANDO_PRESETS_MAX = 20 };  // (the Randomizer tab's own presets: settings
 
 enum { AUDIO_OUT_STEREO, AUDIO_OUT_51, N_AUDIO_OUTS };
 enum { FPS_OFF, FPS_TOP_LEFT, FPS_TOP_RIGHT, FPS_BOTTOM_LEFT, FPS_BOTTOM_RIGHT, N_FPS_CORNERS };
+// Stereoscopic 3D: how the two eyes' pictures reach the display - both in the window, side by side or one over the other
+// (3D TVs, projectors, headsets), or woven for a LeiaSR display (Acer SpatialLabs, Samsung Odyssey 3D)
+enum { STEREO_OFF, STEREO_SBS, STEREO_OU, STEREO_LEIASR, STEREO_COUNT };
+#define STEREO_DEPTH_MAX 30.0f
+const char *stereo_mode_key(int mode);  // its larecomp.ini word: "off", "sbs", "ou", "leiasr"
+int stereo_mode_of(const char *key);    // (an unknown word: STEREO_OFF)
 
 typedef struct {
     int aspect;          // ASPECT_*: unlocked = fill the window (wider/taller views), original = 16:9 with bars
@@ -61,6 +67,14 @@ typedef struct {
     bool menu_sounds;    // LAS Recomp's own menu sounds (runtime/menu_sfx.c)
     bool frame_interp;   // Frame Generation: extra images between the game's frames (runtime/nvn/interp.c)
     bool achievement_popups;  // a popup when an achievement is earned (runtime/ui/achievements_overlay.mm); off: vanilla
+    // Stereoscopic 3D (Video tab "3D display"; runtime/nvn/stereo.c, Vulkan)
+    int stereo_mode;            // STEREO_*
+    float stereo_depth;         // 0..STEREO_DEPTH_MAX (%): how far apart the two pictures of the far distance are, in percent of the width
+    bool stereo_auto_converge;  // the screen plane follows what the camera looks at, and jumps with a camera cut
+    int stereo_converge_scale;  // 50..200 (%): automatic - the plane at this share of the subject's distance (lower: the
+                                // plane nearer, more of the picture behind the screen)
+    float stereo_convergence;   // 1..200: manual - the screen plane's distance in the game's units (Link is ~1 high)
+    bool stereo_swap_eyes;      // the left eye's picture for the right eye and the other way round
     bool metal_hud;      // macOS: Apple's Metal Performance HUD over the game (runtime/nvn/metal.m metal_hud_apply)
     int show_fps;        // FPS_*: the frame rate counter's corner (FPS_OFF: none)
     int fps_corner;      // FPS_* (not off): the corner Show FPS goes back to when turned on (the menu's Position row)

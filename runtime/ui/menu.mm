@@ -32,6 +32,13 @@ extern "C" void vk_imgui_fonts_rebuild(void);
 // runtime/nvn/vulkan/device.c: the command buffer ImGui records into (a secondary one the recorder thread executes in
 // the window image's commands, or that buffer itself after the recorder caught up), then handed back
 extern "C" void *vk_overlay_begin(void *window_cmd);
+extern "C" void *vk_overlay_eyes_begin(void);
+extern "C" void vk_overlay_eyes_end(void *cmd);
+extern "C" void vk_plastic_part(float x, float y, float w, float h);
+extern "C" {
+#include "../nvn/stereo.h"
+#include "../nvn/vulkan/leiasr.h"
+}
 extern "C" void vk_overlay_end(void *window_cmd, void *cmd);
 extern "C" VkImageView g_vk_scene_view;  // (runtime/nvn/vulkan/exec.c: the game image drawn this frame)
 extern "C" float g_vk_scene_uv[4];
@@ -120,6 +127,7 @@ static void push(const QEvent &e) {
 }
 
 bool menu_is_open(void) { return g_open.load(); }
+bool menu_covers_game(void) { return g_open.load() && !preview_active(); }
 static void set_open(bool open);
 // The menu in game: a bar drops down from the top over the game, its entries in a row (the one the cursor is on lit),
 // a close X at its right end; each entry opens its page in a window under it. The start screen's Settings is
@@ -651,7 +659,16 @@ static void drain_events(ImGuiIO &io) {
             io.AddKeyAnalogEvent(q.key, q.value > 0.1f, lstick ? 0.0f : q.value);
             break;
         }
-        case QEvent::MOUSE_POS: io.AddMousePosEvent(q.x, q.y); break;
+        case QEvent::MOUSE_POS: {
+            float x = q.x, y = q.y;
+#ifndef __APPLE__
+            // (stereoscopic 3D, the UI in both halves of the window: either one takes the mouse)
+            if (stereo_on() == STEREO_SBS && g_win_px_w > 1) x = fmodf(x, g_win_px_w * 0.5f) * 2;
+            if (stereo_on() == STEREO_OU && g_win_px_h > 1) y = fmodf(y, g_win_px_h * 0.5f) * 2;
+#endif
+            io.AddMousePosEvent(x, y);
+            break;
+        }
         case QEvent::MOUSE_BUTTON: io.AddMouseButtonEvent(q.button, q.down); break;
         case QEvent::WHEEL: io.AddMouseWheelEvent(q.x, q.y); break;
         case QEvent::FINGER:
@@ -696,6 +713,46 @@ static void metal_hud_restart_popup(float scale) {
         ImGui::IsKeyPressed(ImGuiKey_Escape, false))
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
+}
+#endif
+
+#ifndef __APPLE__
+// Stereoscopic 3D (nvn/stereo.c: the scene from two cameras; nvn/vulkan/exec.c: the two pictures in the window;
+// nvn/vulkan/leiasr.c, leiasr_linux.c: the Leia SR weaver)
+static void rows_stereo(void) {
+    static const char *modes[] = {LN("Off"), LN("Side by side"), LN("Over-under"), LN("LeiaSR")};
+    static_assert(sizeof modes / sizeof modes[0] == STEREO_COUNT, "a name for each mode");
+    bool sr = vk_leiasr_available() || g_settings.stereo_mode == STEREO_LEIASR;  // (listed where its software is installed)
+    std::string d = L("Draws the game from two cameras, one for each eye. It takes about twice the GPU work.\n\n"
+                      "Side by side and Over-under are for 3D TVs, projectors and headsets that take those pictures. LeiaSR is "
+                      "for Acer SpatialLabs and Samsung Odyssey 3D screens.");
+    const char *st = vk_leiasr_status();
+    if (g_settings.stereo_mode == STEREO_LEIASR && *st) d += std::string("\n\n") + st;
+    else if (!sr) d += std::string("\n\n") + L("LeiaSR needs the screen's own 3D software installed.");
+    opt_section("3D");
+    preview_text(LN("Draws the game from two cameras, one for each eye."), NULL);
+    opt_preview("3D display", &g_settings.stereo_mode, modes, sr ? STEREO_COUNT : STEREO_LEIASR, STEREO_OFF, d.c_str());
+    bool on = g_settings.stereo_mode != STEREO_OFF, autoc = g_settings.stereo_auto_converge;
+    opt_child_begin(on);
+    if (!on) opt_disable_next(), opt_needs_next("3D display");
+    opt_slider("3D depth", &g_settings.stereo_depth, 0.0f, STEREO_DEPTH_MAX, 0.25f, 3.0f, "%.2f%%",
+               "How far apart the two eyes' pictures are. Less is easier on the eyes and shows less ghosting, more looks "
+               "deeper.");
+    if (!on) opt_disable_next(), opt_needs_next("3D display");
+    opt_toggle("Auto convergence", &g_settings.stereo_auto_converge, true,
+               "Keeps what the camera looks at near the depth of the screen, also through camera moves and cutscenes. Off "
+               "keeps the distance set below.");
+    if (!on) opt_disable_next(), opt_needs_next("3D display");
+    else if (!autoc) opt_disable_next(), opt_needs_next("Auto convergence");
+    opt_int("Screen depth", &g_settings.stereo_converge_scale, 50, 200, 5, 100, "%d%%",
+            "Lower brings more of the scene out in front of the screen, higher puts more of it behind.");
+    if (!on) opt_disable_next(), opt_needs_next("3D display");
+    else if (autoc) opt_disable_next(), opt_needs_next("Auto convergence", "Off");
+    opt_slider("Screen distance", &g_settings.stereo_convergence, 1.0f, 100.0f, 0.5f, 22.0f, "%.1f",
+               "The distance from the camera that sits at the depth of the screen. Nearer things stand out of it.");
+    if (!on) opt_disable_next(), opt_needs_next("3D display");
+    opt_toggle("Swap eyes", &g_settings.stereo_swap_eyes, false, "Turn this on if near things look far away.");
+    opt_child_end();
 }
 #endif
 
@@ -755,6 +812,9 @@ static void tab_display(void) {
     if (!PLAT_TOUCH)  // (a phone's window is the screen)
         opt_toggle("Remember window size", &g_settings.remember_window, false,
                    "The window opens at the size it was when you quit.");
+#ifndef __APPLE__
+    if (!PLAT_TOUCH) rows_stereo();
+#endif
 
     opt_section("Rendering");
     // (user 2026-11-12) Resolution first, then Dynamic resolution - its own toggle, Resolution set aside while it's
@@ -2304,6 +2364,36 @@ static bool render_needed(bool open, bool kbd, bool inv, bool trk, bool trkd, bo
     return open || kbd || g_settings.show_fps || inv || trk || trkd || chaos || race || flyin || dpad || touch || hint || pops;
 }
 
+#ifndef __APPLE__
+// ImGui's draw data into part (x, y, w, h) of an image fw x fh large: the whole UI, squeezed where the part is smaller
+static void draw_part(ImDrawData *dd, void *cmd, float x, float y, float w, float h, float fw, float fh) {
+    ImVec2 size = dd->DisplaySize, pos = dd->DisplayPos, scale = dd->FramebufferScale;
+    float kx = w / size.x, ky = h / size.y;
+    dd->FramebufferScale = ImVec2(kx, ky);
+    dd->DisplaySize = ImVec2(fw / kx, fh / ky);
+    dd->DisplayPos = ImVec2(-x / kx, -y / ky);
+    vk_plastic_part(x, y, w, h);
+    ImGui_ImplVulkan_RenderDrawData(dd, (VkCommandBuffer)cmd);
+    vk_plastic_part(0, 0, 0, 0);
+    dd->DisplaySize = size, dd->DisplayPos = pos, dd->FramebufferScale = scale;
+}
+// Stereoscopic 3D: the same UI for each eye, so it lies at the screen's own depth - in each half of the window, or in
+// each eye's picture of a LeiaSR display
+static void draw_overlay(ImDrawData *dd, void *cmd) {
+    float w = dd->DisplaySize.x, h = dd->DisplaySize.y;
+    if (void *ec = vk_overlay_eyes_begin()) {
+        for (int eye = 0; eye < 2; eye++) draw_part(dd, ec, eye * w, 0, w, h, 2 * w, h);
+        vk_overlay_eyes_end(ec);
+    }
+    void *oc = vk_overlay_begin(cmd);
+    int mode = stereo_on();
+    if (mode == STEREO_SBS) for (int eye = 0; eye < 2; eye++) draw_part(dd, oc, eye * w * 0.5f, 0, w * 0.5f, h, w, h);
+    else if (mode == STEREO_OU) for (int eye = 0; eye < 2; eye++) draw_part(dd, oc, 0, eye * h * 0.5f, w, h * 0.5f, w, h);
+    else ImGui_ImplVulkan_RenderDrawData(dd, (VkCommandBuffer)oc);
+    vk_overlay_end(cmd, oc);
+}
+#endif
+
 #ifdef __APPLE__
 void menu_render(id<MTLDevice> dev, id<MTLCommandBuffer> cb, id<MTLTexture> target) {
     const double tw = target.width, th = target.height;
@@ -2389,9 +2479,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             ImGui_ImplMetal_RenderDrawData(dd, cb, enc);
             [enc endEncoding];
 #else
-            void *oc = vk_overlay_begin(cmd);  // (as below)
-            ImGui_ImplVulkan_RenderDrawData(dd, (VkCommandBuffer)oc);
-            vk_overlay_end(cmd, oc);
+            draw_overlay(dd, cmd);  // (as below)
 #endif
             return;
         }
@@ -2616,8 +2704,6 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     // 20-30 ms a frame on the Steam Deck): into a secondary command buffer of device.c's, which the recorder executes
     // in cmd in order - after the uploads queued above (overlay icons). Decided right here, where the draw data is
     // final, so an overlay turning on during this function can't miss it. (Recorder off: into cmd directly.)
-    void *oc = vk_overlay_begin(cmd);
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)oc);  // inside the window image's rendering
-    vk_overlay_end(cmd, oc);
+    draw_overlay(ImGui::GetDrawData(), cmd);  // inside the window image's rendering
 #endif
 }

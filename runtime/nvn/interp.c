@@ -44,6 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "stereo.h"
 #include "../rt.h"
 #include "../platform.h"
 #include "../settings.h"
@@ -61,6 +62,9 @@ int interp_wanted(void) {
         if (env >= 0) LOG("[interp] LARECOMP_INTERP=%s\n", e);
     }
     if (env >= 0) return env;
+#ifndef __APPLE__
+    if (stereo_mode_wanted()) return INTERP_OFF;  // (3D: the GPU's time goes to the second eye)
+#endif
     return g_settings.frame_interp ? INTERP_ON : INTERP_OFF;
 }
 

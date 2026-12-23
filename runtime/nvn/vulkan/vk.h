@@ -101,6 +101,7 @@ VkCommandBuffer vk_cmd(void);         // current command buffer (outside any ren
 VkCommandBuffer vk_upload_cmd(void);  // upload command buffer of the pending submission
 uint64_t vk_pending_seq(void);        // number the pending submission will get
 uint64_t vk_completed_seq(void);
+uint64_t vk_free_seq(void);           // what submissions up to it used may be reused (3D: a frame is held until its second drawing)
 void vk_wait_seq(uint64_t seq);
 void vk_full_barrier(VkCommandBuffer cb);
 void vk_end_pass(void);

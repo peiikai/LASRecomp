@@ -23,6 +23,8 @@
 #include "record.h"
 #include "vk_fixed_state.h"
 #include "vk_zero_binding.h"
+#include "leiasr.h"
+#include "../stereo.h"
 #include "../renderer.h"
 #include "../interp.h"
 #include "../hud_stats.h"
@@ -93,6 +95,7 @@ typedef struct {
 } Sub;
 static Sub subs[SUBS];
 static int cur_sub;
+static int subs_used = VK_SUBS_2D;  // the slots in rotation (3D: all of them - a frame's descriptor sets live until it was drawn twice)
 static void ss_forget(void);
 static uint64_t submit_seq;  // last handed to the recorder (= submitted, with the recorder off)
 static pthread_mutex_t seq_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -194,6 +197,42 @@ static void wait_account(uint64_t ns) {
 }
 
 static void cq_resolve_done(uint64_t done);
+
+// ---- the second eye's hold (stereoscopic 3D)
+// A frame in 3D is drawn again at its present, from the recorder's tape (record.c): what its submissions used - the
+// transient memory, descriptor sets, buffers and images about to be destroyed, the game's own vertex data - is read
+// again then. So nothing of a frame is reused before its second drawing is done: vk_free_seq is vk_completed_seq for
+// everyone who recycles by it, held back at the frame being taped and at frames whose second drawing the GPU has not
+// finished; and the game's fence on a submission (vk_hold_seq) is the second drawing's.
+static struct { uint64_t first, last; } eye_frames[8];  // (seq_lock) taped frames: their first submission, their second drawing's last
+static uint64_t eye_first;                              // (seq_lock) the frame being taped: its first submission; 0: none
+uint64_t vk_free_seq(void) {
+    uint64_t done = vk_completed_seq(), free = done;
+    pthread_mutex_lock(&seq_lock);
+    if (eye_first && free >= eye_first) free = eye_first - 1;
+    for (int i = 0; i < 8; i++)
+        if (eye_frames[i].last > done && free >= eye_frames[i].first) free = eye_frames[i].first - 1;
+    pthread_mutex_unlock(&seq_lock);
+    return free;
+}
+static uint64_t vk_hold_seq(uint64_t seq) {
+    pthread_mutex_lock(&seq_lock);
+    for (int i = 0; i < 8; i++)
+        if (seq >= eye_frames[i].first && seq < eye_frames[i].last) seq = eye_frames[i].last;
+    pthread_mutex_unlock(&seq_lock);
+    return seq;
+}
+static void eye_drop(const char *why) {  // (render thread) the frame being taped won't be drawn again: it holds nothing
+    rec_tape_drop(why);
+    pthread_mutex_lock(&seq_lock);
+    eye_first = 0;
+    pthread_mutex_unlock(&seq_lock);
+}
+// Waits until what submission seq used may be reused
+static void vk_wait_free(uint64_t seq, const char *what) {
+    if (eye_first && seq >= eye_first) eye_drop(what);
+    vk_wait_seq(vk_hold_seq(seq));
+}
 
 void vk_wait_seq(uint64_t seq) {
     if (!seq) { wait_why = NULL; return; }
@@ -392,7 +431,7 @@ static Sub *sub(void) {
     if (s->seq != submit_seq + 1) {  // slot reused: its previous submission must be done
         wait_why = "ring slot";
         uint64_t tw = prof ? SDL_GetTicksNS() : 0;
-        vk_wait_seq(s->seq);
+        vk_wait_free(s->seq, "more submissions than slots");
         if (prof) prof_slot_wait += SDL_GetTicksNS() - tw;
         cq_resolve_done(s->seq);
         if (s->ts) {  // GPU time of that submission
@@ -425,6 +464,7 @@ VkCommandBuffer vk_cmd(void) {
     Sub *s = sub();
     if (!s->main_begun) {
         begin_cb(&s->main, &s->main_begun);
+        rec_tape_cb(s->main);
         ss_forget();  // (a new command buffer starts with no state)
         if (vk_counter_mode() == 2) {  // this slot's timing counter queries (reset outside any render pass)
             CounterQ *q = &cq[cur_sub];
@@ -631,7 +671,7 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     rec_QueueSubmit2(&si, submit_seq + 1);  // (the recorder: in order with the commands; its vkQueueSubmit2 time is in RecStats)
     pthread_mutex_lock(&seq_lock);
     submit_seq++;
-    cur_sub = (cur_sub + 1) % SUBS;
+    cur_sub = (cur_sub + 1) % subs_used;
     pthread_mutex_unlock(&seq_lock);
     if (g_vk.cb_early_reset) cb_early_reset(s);
     passes_in_sub = 0;
@@ -676,7 +716,7 @@ void renderer_sync(void) {
     uint64_t s = submit_seq;
     pthread_mutex_unlock(&seq_lock);
     wait_why = "QueueFinish / sync all";
-    vk_wait_seq(s);
+    vk_wait_seq(vk_hold_seq(s));
     overlap_clear();
     gmir_writeback();
 }
@@ -719,6 +759,7 @@ void renderer_wait_seq(uint64_t seq) {
     pthread_mutex_unlock(&seq_lock);
     wait_why = seq > s ? "SyncWait (fence not submitted yet)" : "SyncWait";
     if (seq > s) seq = s;  // not queued yet (other thread): everything queued so far (vk_wait_seq: the recorder, then the GPU)
+    seq = vk_hold_seq(seq);
     if (overlap_on()) {  // (see deferred_seq) wait for the fence deferred last time, defer this one
         uint64_t done = vk_completed_seq();  // (the timeline's value: a submission the recorder hasn't made yet isn't done)
         pthread_mutex_lock(&seq_lock);
@@ -732,7 +773,7 @@ void renderer_wait_seq(uint64_t seq) {
             gmir_writeback();  // (copies: what the GPU stored in the submissions done so far)
             return;
         }
-        seq = w;
+        seq = vk_hold_seq(w);
     }
     vk_wait_seq(seq);
     gw_inval_done(vk_completed_seq());  // (non-coherent heap: the GPU's writes the game may read now)
@@ -836,15 +877,16 @@ VkSpan vk_transient(uint64_t size, uint64_t align) {
             return (VkSpan){c->buf, off, c->ptr + off};
         }
     }
-    uint64_t done = vk_completed_seq();
+    uint64_t done = vk_free_seq();
     int pick = -1;
     for (int i = 0; i < nchunks; i++)
         if (i != active && chunks[i].seq <= done && chunks[i].size >= size) { pick = i; break; }
     if (pick < 0) pick = new_chunk(size > CHUNK_SIZE ? size : CHUNK_SIZE);
     if (pick < 0) {  // no memory for another chunk (a GTX 1060 with 6 GB: issue #45): wait for the work already submitted,
         // which frees the chunks only it used, and take one of those (the recording in progress keeps its own)
+        if (eye_first) eye_drop("no memory to keep it");
         vk_wait_seq(submit_seq);
-        done = vk_completed_seq();
+        done = vk_free_seq();
         for (int i = 0; i < nchunks; i++)
             if (i != active && chunks[i].seq <= done && chunks[i].size >= size) { pick = i; break; }
         if (pick < 0) FATAL("the graphics card ran out of memory for uploads (%llu MB needed, %d chunks in use)\n",
@@ -901,18 +943,69 @@ static VkSpan copy_dedupe(int slot, const void *data, uint64_t size, uint64_t al
 
 // Guest memory copied once per submission: draws binding the same range share the copy.
 #define GCOPY_TAB 4096
-static struct { uint64_t addr, size, seq; VkSpan span; uint64_t scanned; } gcopy[GCOPY_TAB];  // (scanned: heap size then, 0 not)
+static struct { uint64_t addr, size, seq; VkSpan span; uint64_t scanned; VkSpan right; uint8_t eyes; } gcopy[GCOPY_TAB];  // (scanned: heap size then, 0 not; eyes: 1 two versions, 2 the shared one)
 static uint64_t gcopy_gen;  // bumped to drop every shared copy (guest memory written mid-list)
+
+// ---- a uniform block for two eyes (stereoscopic 3D, ../stereo.c)
+// In 3D a block that holds a camera is copied twice, with each eye's matrices; the pair lies in one buffer, so that the
+// eyes differ in the bind's dynamic offset only. eye_block: the block's two versions in host memory (the push constants
+// are taken from them), looked at once per submission as the shared copies are. A dispatch that writes no image runs once
+// for both eyes (record.c rec_tape_plan) and gets a third version, the game's own camera (stereo_patch's `both`):
+// eye_shared, while its set is made.
+#define EYE_TAB 2048
+#define EYE_BLOCK_MAX 0x2000
+typedef struct { uint64_t addr, stamp; uint32_t whole; bool hit; uint8_t *v[3]; } EyeBlock;
+static EyeBlock eye_tab[EYE_TAB];
+static uint8_t *eye_mem;  // the frame's blocks
+static size_t eye_mem_used;
+#define EYE_MEM (16u << 20)
+static bool eye_same;  // (draw_) the draw's blocks stay the game's (a mesh around the camera: widescreen.c)
+static const EyeBlock *eye_block(uint64_t addr, uint64_t whole) {  // NULL: the same for both eyes
+    if (!stereo_on() || eye_same || whole < 48 || whole > EYE_BLOCK_MAX) return NULL;
+    uint64_t stamp = vk_pending_seq() + (gcopy_gen << 40), h = addr * 0x9E3779B97F4A7C15ull;
+    EyeBlock *e = &eye_tab[(uint32_t)(h ^ (h >> 32)) & (EYE_TAB - 1)];
+    if (e->addr != addr || e->stamp != stamp || e->whole != whole) {
+        static uint8_t v[3][EYE_BLOCK_MAX];
+        e->addr = addr, e->stamp = stamp, e->whole = (uint32_t)whole;
+        e->hit = stereo_patch((const void *)(uintptr_t)addr, (uint32_t)whole, (uint32_t)whole, v[0], v[1], v[2]);
+        if (e->hit) {
+            if (!eye_mem && !(eye_mem = malloc(EYE_MEM))) FATAL("out of memory\n");
+            if (eye_mem_used + 3 * whole > EYE_MEM) e->hit = false;
+            for (int i = 0; i < 3 && e->hit; i++) {
+                e->v[i] = eye_mem + eye_mem_used;
+                memcpy(e->v[i], v[i], whole);
+                eye_mem_used += whole;
+            }
+        }
+    }
+    return e->hit ? e : NULL;
+}
+static NvnTexture *eye_depth;  // the depth buffer of the frame's last draw with a camera, as large as they come
+static bool eye_hit;       // (cbuf_info) the block it returned is the left eye's; the right eye's:
+static VkSpan eye_right;
+static bool eye_shared;    // (dispatch_compute) both eyes use the results: the block's shared version
+static VkSpan eye_spans(const void *left, const void *right, uint64_t size) {
+    uint64_t step = (size + 255) & ~255ull;
+    VkSpan s = vk_transient(step + size, 256);
+    memcpy(s.ptr, left, size);
+    memcpy((uint8_t *)s.ptr + step, right, size);
+    eye_right = (VkSpan){s.buf, s.off + step, (uint8_t *)s.ptr + step};
+    eye_hit = true;
+    return s;
+}
 static void guest_copy_flush(void) { gcopy_gen++; }
 // scan: (lazy heap chunks, a uniform buffer of a shader with global memory) the range is also scanned for heap
 // pointers (gc_scan_pointers), once per shared copy: its contents can't change while the copy is shared (again if the
 // heap grew since: pointers past its end were passed over).
 static bool gc_scan_needed(void);
 static uint64_t prof_scan_calls, prof_scan_bytes, prof_scan_skipped;  // (VK_PROF, lazy chunks) pointer scans
-static VkSpan guest_copy_ex(uint64_t addr, uint64_t size, bool scan) {
+// whole: (a uniform block) the bytes the game bound there, which may hold a camera (eye_block); 0: other data
+static VkSpan guest_copy_ex(uint64_t addr, uint64_t size, bool scan, uint64_t whole) {
+    const EyeBlock *eb = whole ? eye_block(addr, whole > size ? whole : size) : NULL;
     uint64_t seq = vk_pending_seq() + (gcopy_gen << 40), h = (addr * 0x9E3779B97F4A7C15ull) ^ (size * 0xC2B2AE3D27D4EB4Full);
     uint32_t slot = (uint32_t)(h ^ (h >> 32)) & (GCOPY_TAB - 1);
-    bool hit = gcopy[slot].seq == seq && gcopy[slot].addr == addr && gcopy[slot].size == size;
+    uint8_t eyes = !eb ? 0 : eye_shared ? 2 : 1;
+    bool hit = gcopy[slot].seq == seq && gcopy[slot].addr == addr && gcopy[slot].size == size && gcopy[slot].eyes == eyes;
     uint64_t heap = 0;
     if (scan) {
         heap = gmem_heap_size();
@@ -921,13 +1014,16 @@ static VkSpan guest_copy_ex(uint64_t addr, uint64_t size, bool scan) {
     }
     if (hit) {
         if (scan) gcopy[slot].scanned = heap;
+        if (eyes == 1) eye_hit = true, eye_right = gcopy[slot].right;
         return gcopy[slot].span;
     }
-    VkSpan s = vk_transient_copy((const void *)(uintptr_t)addr, size, 256);
+    VkSpan s = eyes == 1 ? eye_spans(eb->v[0], eb->v[1], size) : vk_transient_copy(eyes ? eb->v[2] : (const void *)(uintptr_t)addr, size, 256);
     gcopy[slot].addr = addr; gcopy[slot].size = size; gcopy[slot].seq = seq; gcopy[slot].span = s; gcopy[slot].scanned = heap;
+    gcopy[slot].eyes = eyes;
+    if (eyes == 1) gcopy[slot].right = eye_right;
     return s;
 }
-static VkSpan guest_copy(uint64_t addr, uint64_t size) { return guest_copy_ex(addr, size, false); }
+static VkSpan guest_copy(uint64_t addr, uint64_t size) { return guest_copy_ex(addr, size, false, 0); }
 
 // ================================================================== worker threads (shader / pipeline builds)
 // First-use compiles run off the render thread; draws needing them are skipped until ready (as on Metal).
@@ -3473,11 +3569,11 @@ static uint64_t ring_take(uint64_t need) {
     uint64_t at = rs_ring_fit((snap_off + 255) & ~255ull, need);
     if (at == ~0ull) {  // this half is full: the other one, once the GPU is done with what it held
         int other = snap_half ^ 1;
-        uint64_t seq = snap_half_seq[other], done = vk_completed_seq();
+        uint64_t seq = snap_half_seq[other], done = vk_free_seq();
         if (seq > done) {
             if (seq > renderer_issued_seq()) return 0;  // (still being recorded: can't be waited for - in place this once)
             wait_why = "storage snapshot ring";
-            vk_wait_seq(seq);
+            vk_wait_free(seq, "its storage copies' room is needed");
         }
         snap_half_seq[snap_half] = vk_pending_seq();
         snap_half = other;
@@ -4010,6 +4106,7 @@ static VkSpan drv_dedupe(int stage, uint64_t size) {
 // Constant buffer k of a stage (renderer.m bind_cbufs), copied into transient memory.
 static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32_t gx, uint32_t gy, uint32_t gz) {
     static const uint8_t zeros[0x10000];
+    eye_hit = false;
     if (k == 0) {
         if (stage != 5 && cbuf_lean()) {  // (the size as below)
             uint64_t size = si->cbuf_size[0] > 0x800 ? 0x800 : (si->cbuf_size[0] ? si->cbuf_size[0] : 256);
@@ -4063,9 +4160,10 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
         const void *src = interp_cbuf(stage, k, idx, (const void *)(uintptr_t)r.addr, size, used);
         if (src != (const void *)(uintptr_t)r.addr) return ubo_span(vk_transient_copy(src, size, 256), size);
     }
-    if (gc_lazy && si->uses_gmem && scan_once) return ubo_span(guest_copy_ex(r.addr, size, true), size);
+    uint64_t whole = r.size > size ? r.size : size;
+    if (gc_lazy && si->uses_gmem && scan_once) return ubo_span(guest_copy_ex(r.addr, size, true, whole), size);
     if (gc_lazy && si->uses_gmem) gc_scan_pointers((const uint32_t *)(uintptr_t)r.addr, size);
-    return ubo_span(guest_copy(r.addr, size), size);
+    return ubo_span(guest_copy_ex(r.addr, size, false, whole), size);
 }
 
 // Global memory (shader LDG/STG, maxwell_gmem_base = HEAP_BASE): the guest heap imported as a GPU buffer
@@ -5282,7 +5380,7 @@ static void gmir_init(void) {
 static uint64_t gmir_ring_alloc(uint64_t size) {
     size = (size + 255) & ~255ull;
     if (size > GMIR_RING / 4) return ~0ull;
-    uint64_t pending = vk_pending_seq(), done = vk_completed_seq(), wait = 0;
+    uint64_t pending = vk_pending_seq(), done = vk_free_seq(), wait = 0;
     while (gmir_ft != gmir_fh && gmir_fifo[gmir_ft].seq <= done) gmir_ft = (gmir_ft + 1) % GMIR_FIFO;
     if ((gmir_fh + 1) % GMIR_FIFO == gmir_ft) return ~0ull;
     if (gmir_head + size > GMIR_RING) gmir_head = 0;
@@ -5294,7 +5392,7 @@ static uint64_t gmir_ring_alloc(uint64_t size) {
     }
     if (wait) {
         wait_why = "gmem copies ring";
-        vk_wait_seq(wait);
+        vk_wait_free(wait, "its shader memory copies' room is needed");
     }
     gmir_fifo[gmir_fh].lo = lo, gmir_fifo[gmir_fh].hi = hi, gmir_fifo[gmir_fh].seq = pending;
     gmir_fh = (gmir_fh + 1) % GMIR_FIFO;
@@ -5371,7 +5469,7 @@ static void gmir_slot_drop(GmirSlot *m) {
 }
 // Idle slots unused since before submission `before` go; none of those and lru: the least recently used idle one
 static bool gmir_slot_reclaim(uint64_t before, bool lru) {
-    uint64_t done = vk_completed_seq();
+    uint64_t done = vk_free_seq();
     GmirSlot *oldest = NULL;
     bool any = false;
     for (int i = 0; i < GMIR_SLOTS; i++) {
@@ -5637,7 +5735,7 @@ static int vc_on = -1;
 uint64_t prof_vc_hits, prof_vc_bypass, prof_vc_copied, prof_vc_queries, prof_vc_scan_pages, prof_vc_scan_ns;
 
 static void vc_free_dead(bool all) {
-    uint64_t done = vk_completed_seq();
+    uint64_t done = vk_free_seq();
     int k = 0;
     for (int i = 0; i < vc_ndead; i++) {
         if (!all && vc_dead[i].seq > done) { vc_dead[k++] = vc_dead[i]; continue; }
@@ -6126,6 +6224,12 @@ typedef struct SetCache { uint64_t seq; uint32_t view_gen, ds_gen; int n; VkDesc
 
 // dyn / ndyn: the set's dynamic offsets are appended at dyn[*ndyn] (binding order, as vkCmdBindDescriptorSets takes
 // them); NULL for programs without dynamic buffers (compute).
+// (3D) What the right eye's set needs besides the left's, from the last stage_set of each set index: its dynamic offsets
+// (parallel to the left's dyn), and a set of its own where a descriptor differs (a program without dynamic buffers)
+static bool eye_diff[2];
+static VkDescriptorSet eye_set[2];
+static uint32_t eye_dyn[2 * MAX_BIND];
+
 static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t set, int stage, ShaderInfo *si, const float *rscale_row0,
                                  const float tint[RECOLOUR_TINT_FLOATS], uint32_t gx, uint32_t gy, uint32_t gz, const VkDescriptorImageInfo *pre_ii,
                                  uint32_t *dyn, uint32_t *ndyn) {
@@ -6133,6 +6237,9 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
     VkDescriptorBufferInfo bi[MAX_BIND];
     VkDescriptorImageInfo ii[MAX_BIND];
     uint32_t dbind[MAX_BIND], doff[MAX_BIND];
+    VkDescriptorBufferInfo er[MAX_BIND];  // (3D) the right eye's, where eyes says so
+    uint32_t eoff[MAX_BIND];
+    bool eyes[MAX_BIND] = {0}, eye_any = false;
     int n = 0, nd = 0;
     int sg = stage == 1 ? 1 : 0;
     bool lean = cbuf_lean();
@@ -6164,6 +6271,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
         } else if (is_ubo(b->type) && b->binding < 17) {
             bi[n] = cbuf_info(stage, si, (int)b->binding, gx, gy, gz);
             w[n].pBufferInfo = &bi[n];
+            if (eye_hit) er[n] = ubo_span(eye_right, bi[n].range), eyes[n] = eye_any = true;
         } else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
             bi[n] = b->binding != GFAST_BUFFER_INDEX ? gmem_info()
                     : gmir_on() ? (gmir_init(), (VkDescriptorBufferInfo){gmir_buf, 0, GMIR_SIZE}) : gfast_info();
@@ -6199,14 +6307,32 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
     for (int i = 0; i < n; i++)
         if (w[i].descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) {
             int j = nd++;  // (insertion by binding: the order vkCmdBindDescriptorSets takes the offsets in)
-            while (j > 0 && dbind[j - 1] > w[i].dstBinding) { dbind[j] = dbind[j - 1]; doff[j] = doff[j - 1]; j--; }
+            while (j > 0 && dbind[j - 1] > w[i].dstBinding) { dbind[j] = dbind[j - 1]; doff[j] = doff[j - 1]; eoff[j] = eoff[j - 1]; j--; }
             dbind[j] = w[i].dstBinding;
             doff[j] = (uint32_t)bi[i].offset;
+            eoff[j] = eyes[i] ? (uint32_t)er[i].offset : doff[j];
+            eyes[i] = false;  // (the offset is all that differs)
             bi[i].offset = 0;
         }
+    if (set < 2) {
+        eye_diff[set] = eye_any;
+        eye_set[set] = VK_NULL_HANDLE;
+        bool own = false;
+        for (int i = 0; i < n && eye_any; i++) own |= eyes[i];
+        if (own) {
+            eye_set[set] = vk_alloc_set(layout);
+            for (int i = 0; i < n; i++) {
+                w[i].dstSet = eye_set[set];
+                if (eyes[i]) w[i].pBufferInfo = &er[i];
+            }
+            rec_UpdateDescriptorSets((uint32_t)n, w);
+            for (int i = 0; i < n; i++) if (eyes[i]) w[i].pBufferInfo = &bi[i];
+        }
+    }
     if (nd) {
         if (!dyn || !ndyn) FATAL("stage_set: dynamic buffers without an offset array\n");
         memcpy(dyn + *ndyn, doff, (size_t)nd * sizeof doff[0]);
+        memcpy(eye_dyn + *ndyn, eoff, (size_t)nd * sizeof eoff[0]);
         *ndyn += (uint32_t)nd;
     }
     extern uint32_t vk_view_gen;
@@ -6708,7 +6834,10 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     }
     if (cp->si->uses_gmem_map && gmir_on()) gmir_table(5, cp->si->uses_gmem_store, cb, gmap_tab);
     else if (cp->si->uses_gmem_map) gfast_prepare(cb);
+    eye_shared = true, eye_same = false;
+    for (int i = 0; i < cp->si->ntex; i++) if (cp->si->tex[i].is_image) eye_shared = false;
     VkDescriptorSet ds = stage_set(&cp->p, cp->p.set_layout[0], 0, 5, cp->si, NULL, NULL, gx, gy, gz, NULL, NULL, NULL);
+    eye_shared = false;
     CsFold *fold = NULL;  // (cs_fold_on) this grid's packed pipeline, once built
     if (cp->fold_mod) {
         for (int i = 0; i < cp->nfold && !fold; i++)
@@ -6722,6 +6851,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     }
     rec_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, fold ? fold->pipe : cp->pipe);
     rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, cp->p.layout, 0, 1, &ds, 0, NULL);
+    if (eye_diff[0]) rec_tape_eye_sets(1, eye_set[0] ? &eye_set[0] : &ds, 0, NULL);
     if (gc_shift && cp->si->uses_gmem) gmem_chunk_bind(cb, VK_PIPELINE_BIND_POINT_COMPUTE, cp->p.layout, GMEM_CHUNK_SET(STAGE_COMPUTE), 1u << STAGE_COMPUTE);
     if (fold) rec_CmdDispatch(cb, (gx * gy * gz + CS_FOLD_LOCAL - 1) / CS_FOLD_LOCAL, 1, 1);
     else rec_CmdDispatch(cb, gx, gy, gz);
@@ -7591,6 +7721,8 @@ static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_dyn += SDL_GetTicksNS() - prof_td_;
     PROF_T0();
     uint32_t dyn[2 * MAX_BIND], ndyn = 0;  // (set reuse: the sets' dynamic offsets, vertex then fragment)
+    extern bool widescreen_camera_mesh(uint64_t fs_hash);
+    eye_same = stereo_on() && widescreen_camera_mesh(g_cur_fs_hash);
     VkDescriptorSet vset = stage_set(pr, pr->set_layout[0], 0, 0, pr->vi, NULL, NULL, 0, 0, 0, NULL, dyn, &ndyn);
     PROF_ADD(prof_sets);
     VkDescriptorImageInfo fii[64];
@@ -7714,17 +7846,31 @@ static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_sets += SDL_GetTicksNS() - prof_t1_;
     VkDescriptorSet sets[2] = {vset, fset};
     rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pr->layout, 0, 2, sets, ndyn, ndyn ? dyn : NULL);
+    if (eye_diff[0] || eye_diff[1]) {  // (3D: a camera's block among them)
+        if (st.rt.depth && (!eye_depth || st.rt.depth->width >= eye_depth->width)) eye_depth = st.rt.depth;
+        VkDescriptorSet right[2] = {eye_set[0] ? eye_set[0] : vset, eye_set[1] ? eye_set[1] : fset};
+        rec_tape_eye_sets(2, right, ndyn, eye_dyn);
+    }
     for (int sg = 0; sg < 2; sg++) {  // (LARECOMP_VK_PUSH_CB) the promoted words, from the bound ranges as the draw sees them now
         const ShaderInfo *si = sg ? pr->fi : pr->vi;
         if (!si->npush) continue;
-        uint32_t pw[64];
+        uint32_t pw[64], pr_eye[64];
+        bool differs = false;
         for (int i = 0; i < si->npush; i++) {
             Range r = st.ubuf[sg][si->push_cb[i] - 3];
             uint32_t o = si->push_off[i];
             pw[i] = r.addr && o + 4 <= (r.size ? r.size : 0x10000) ? *(const uint32_t *)(uintptr_t)(r.addr + o) : 0;  // (as cbuf_info)
+            pr_eye[i] = pw[i];
+            const EyeBlock *eb = r.addr && r.size ? eye_block(r.addr, r.size) : NULL;
+            if (eb && o + 4 <= r.size) {
+                memcpy(&pw[i], eb->v[0] + o, 4);
+                memcpy(&pr_eye[i], eb->v[1] + o, 4);
+                differs |= pw[i] != pr_eye[i];
+            }
         }
         rec_CmdPushConstants(cb, pr->layout, sg ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT, si->push_base,
                              si->npush * 4u, pw);
+        if (differs) rec_tape_eye_push(si->npush * 4u, pr_eye);
     }
     st.ubuf[0][0] = hud_ubuf;
     if (gc_shift && (pr->vi->uses_gmem || pr->fi->uses_gmem))
@@ -7991,6 +8137,7 @@ static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     renderer_texture_scale(t, &tsx, &tsy);
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);
+    rec_tape_pause(true);  // (3D: the CPU has the result below, and the scratch image is gone by the second drawing)
     VkImage srcimg = b->image;
     VmaAllocation small_mem = NULL;
     if ((tsx != 1 || tsy != 1) && level == 0 && !renderer_format_is_depth(t->format)) {
@@ -8021,6 +8168,7 @@ static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     renderer_flush();  // the CPU may read the result right after the fence
     memcpy((void *)(uintptr_t)dst, out.ptr, total);
     if (small_mem) vmaDestroyImage(g_vk.vma, srcimg, small_mem);
+    rec_tape_pause(false);
 }
 
 // Scaled depth copies (the game's depth pyramid) are blits, but a depth format needn't support being a blit destination:
@@ -8077,7 +8225,7 @@ static void depth_blit_via_color(VkCommandBuffer cb, TexBackend *s, TexBackend *
     static VkDeviceSize buf_size;
     static struct { VkBuffer buf; VmaAllocation mem; uint64_t seq; } old[8];  // outgrown buffers, until their work is done
     static ScratchImage a[2], b[2];  // per colour format (R16 / R32)
-    uint64_t done = vk_completed_seq();
+    uint64_t done = vk_free_seq();
     for (int i = 0; i < 8; i++)
         if (old[i].buf && old[i].seq <= done) { vmaDestroyBuffer(g_vk.vma, old[i].buf, old[i].mem); old[i].buf = VK_NULL_HANDLE; }
     uint32_t slw = level_extent(s->width, slv), slh = level_extent(s->height, slv);
@@ -8961,50 +9109,273 @@ static TexBackend *sharp_ui_depth(NvnTexture *d, TexBackend *db, NvnTexture *c, 
     return &ds;
 }
 void vk_sharp_ui_flush(void) { if (cut_tex) sharp_ui_cut(); }  // (device.c: at the present)
-void vk_sharp_ui_forget(NvnTexture *t) { if (t == cut_tex) cut_tex = NULL; }  // (textures.c: the texture went away)
+void vk_sharp_ui_forget(NvnTexture *t) {  // (textures.c: the texture went away)
+    if (t == cut_tex) cut_tex = NULL;
+    if (t == eye_depth) eye_depth = NULL;
+}
 
 // The game image as drawn into the window this frame (its view, the uv rect shown): NULL until vk_present_draw
 // (device.c vk_frame_begin clears it)
 VkImageView g_vk_scene_view;
 float g_vk_scene_uv[4];
 
-// Inside the window image's rendering (device.c vk_frame_begin): the game image into (vx, vy, vw, vh).
-void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, float vw, float vh, const float pv[8]) {
-    if (!b || !b->image || (b->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) return;
+// The game image made ready to be drawn vw x vh large (its crop, pv; post_process), inside the window image's rendering
+typedef struct { VkImageView v; bool rcas; float pc[12]; } PresentPic;
+static PresentPic present_pic(VkCommandBuffer cb, TexBackend *b, float vw, float vh, const float pv[8]) {
     // Dynamic: the image occupies the top-left part of the texture; FSR maps that part to its whole output, otherwise
     // the present samples the part
     float fx = b->scalable && b->ax > 0 ? b->sx / b->ax : 1, fy = b->scalable && b->ay > 0 ? b->sy / b->ay : 1;
     bool upscaled = false, rcas_done = true;
     bool whole = pv[4] == 0 && pv[5] == 0 && pv[6] == 1 && pv[7] == 1;  // (no crop: the upscaled image lands 1:1)
-    VkImageView src = post_process(cb, b, fx, fy, pv[6] > 0 ? vw / pv[6] : vw, pv[7] > 0 ? vh / pv[7] : vh, &upscaled, whole,
-                                   &rcas_done);
-    float pvc[8];
-    memcpy(pvc, pv, sizeof pvc);
-    if (!upscaled) { pvc[4] *= fx; pvc[5] *= fy; pvc[6] *= fx; pvc[7] *= fy; }
-    pv = pvc;
-    g_vk_scene_view = src;  // (the open menu's glare guard reads it: runtime/ui/plastic.mm)
-    memcpy(g_vk_scene_uv, pv + 4, sizeof g_vk_scene_uv);
-    VkPipeline p = present_pipeline_ex(g_vk.sc_format, !rcas_done);
+    PresentPic p = {.v = post_process(cb, b, fx, fy, pv[6] > 0 ? vw / pv[6] : vw, pv[7] > 0 ? vh / pv[7] : vh, &upscaled, whole,
+                                      &rcas_done)};
+    p.rcas = !rcas_done;
+    memcpy(p.pc, pv, 32);
+    if (!upscaled) { p.pc[4] *= fx; p.pc[5] *= fy; p.pc[6] *= fx; p.pc[7] *= fy; }
+    g_vk_scene_view = p.v;  // (the open menu's glare guard reads it: runtime/ui/plastic.mm)
+    memcpy(g_vk_scene_uv, p.pc + 4, sizeof g_vk_scene_uv);
+    screen_filter_params(p.pc + 8);
+    // (the downscale average, present.frag: the game image or SMAA's, both its size; FSR's lands about 1:1)
+    if (!upscaled) present_area_params(p.pc + 8, p.pc[6] * b->width, p.pc[7] * b->height, vw, vh);
+    return p;
+}
+static void present_pic_draw(VkCommandBuffer cb, VkFormat fmt, const PresentPic *p, VkViewport vp, int quarter) {
+    VkPipeline pipe = present_pipeline_ex(fmt, p->rcas);
     VkDescriptorSet ds = vk_alloc_set(present_set_layout);
-    VkDescriptorImageInfo ii = {vk_default_sampler(true), src, VK_IMAGE_LAYOUT_GENERAL};
+    VkDescriptorImageInfo ii = {vk_default_sampler(true), p->v, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0, .descriptorCount = 1,
                               .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
     rec_UpdateDescriptorSets(1, &w);
-    rec_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+    rec_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
     rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, present_layout, 0, 1, &ds, 0, NULL);
-    VkViewport vp = vk_sc_viewport(vx, vy, vw, vh);  // (turned with the swapchain's pre-rotation, as the triangle: pc[1])
     rec_CmdSetViewport(cb, 0, 1, &vp);
     float pc[12];
-    memcpy(pc, pv, 32);
-    pc[1] = (float)g_vk.sc_quarter;
-    screen_filter_params(pc + 8);
-    // (the downscale average, present.frag: the game image or SMAA's, both its size; FSR's lands about 1:1)
-    if (!upscaled) present_area_params(pc + 8, pv[6] * b->width, pv[7] * b->height, vw, vh);
+    memcpy(pc, p->pc, sizeof pc);
+    pc[1] = (float)quarter;
     rec_CmdPushConstants(cb, present_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48, pc);
     fullscreen_vertex_bind(cb);
     rec_CmdDraw(cb, 3, 1, 0, 0);
+}
+static void present_pic_window(VkCommandBuffer cb, const PresentPic *p, float vx, float vy, float vw, float vh) {
+    // (turned with the swapchain's pre-rotation, as the triangle: pc[1])
+    present_pic_draw(cb, g_vk.sc_format, p, vk_sc_viewport(vx, vy, vw, vh), g_vk.sc_quarter);
     VkViewport full = {0, 0, (float)g_vk.sc_phys.width, (float)g_vk.sc_phys.height, 0, 1};
     rec_CmdSetViewport(cb, 0, 1, &full);
+}
+
+// Inside the window image's rendering (device.c vk_frame_begin): the game image into (vx, vy, vw, vh).
+void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, float vw, float vh, const float pv[8]) {
+    if (!b || !b->image || (b->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) return;
+    PresentPic p = present_pic(cb, b, vw, vh, pv);
+    present_pic_window(cb, &p, vx, vy, vw, vh);
+}
+
+// ================================================================== stereoscopic 3D: the frame's second drawing
+// (the cameras: ../stereo.c; the commands kept for it: record.c's tape; what is held until it is done: vk_free_seq)
+// At a frame's present the left eye's picture is in the game's image. It is copied aside, the tape is played - the right
+// eye's picture lands in the game's image - and the present draws the two (vk_present_draw_eyes).
+static TexBackend eye_left;     // the left eye's picture, as the game's image: same size, format and scale
+static bool eye_have;           // it belongs to what the game's image shows now
+static bool eye_keep_left(TexBackend *b) {
+    if (!b || !b->image || b->samples != 1 || b->depth > 1 || b->layers > 1 || (b->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) return false;
+    VkCommandBuffer cb = vk_cmd();
+    if (eye_left.image && (eye_left.width != b->width || eye_left.height != b->height || eye_left.format != b->format)) {
+        vk_views_forget(&eye_left);
+        vk_defer_image(eye_left.image, eye_left.mem);
+        eye_left.image = VK_NULL_HANDLE;
+    }
+    VkImage img = eye_left.image;
+    VmaAllocation mem = eye_left.mem;
+    if (!img) {
+        VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,
+                                .imageType = VK_IMAGE_TYPE_2D, .format = b->format, .extent = {b->width, b->height, 1}, .mipLevels = 1,
+                                .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        if (vmaCreateImage(g_vk.vma, &ci, &ai, &img, &mem, NULL) != VK_SUCCESS) {
+            static int n;
+            if (n++ < 3) LOG("[stereo] no memory for the left eye's picture (%ux%u)\n", b->width, b->height);
+            return false;
+        }
+        vk_image_init_layout(cb, img, VK_IMAGE_ASPECT_COLOR_BIT);
+    }
+    eye_left = *b;  // (its scale, what part of it holds the picture)
+    eye_left.image = img, eye_left.mem = mem;
+    eye_left.levels = 1, eye_left.reg = 0, eye_left.pending_rgba = NULL;
+    vk_full_barrier(cb);
+    VkImageCopy r = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                     .extent = {b->width, b->height, 1}};
+    rec_CmdCopyImage(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    vk_full_barrier(cb);
+    return true;
+}
+
+// The screen plane's automatic distance (stereo.c plane_update) goes by what the picture shows: a grid of depth texels
+// over its middle - lower than centred, as subjects stand on something -, copied to a small buffer once a frame and read
+// when the submission is done, a frame or two later.
+#define EYE_DEPTH_NX 12
+#define EYE_DEPTH_NY 8
+static int depth_order(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return x < y ? -1 : x > y; }
+static void eye_depth_sample(uint64_t frame) {
+    enum { N = EYE_DEPTH_NX * EYE_DEPTH_NY };
+    static struct { VkBuffer buf; VmaAllocation mem; const uint8_t *ptr; uint64_t seq, frame; VkFormat fmt; float a, b; } slot[4];
+    NvnTexture *t = eye_depth;
+    eye_depth = NULL;
+    uint64_t done = vk_completed_seq();
+    int into = -1;
+    for (int i = 0; i < 4; i++) {
+        if (slot[i].seq && slot[i].seq <= done) {
+            float d[N];
+            int n = 0;
+            for (int k = 0; k < N; k++) {
+                uint32_t v;
+                float z;
+                memcpy(&v, slot[i].ptr + k * 4, 4);
+                if (slot[i].fmt == VK_FORMAT_D16_UNORM) z = (float)((v & 0xFFFF) / 65535.0);
+                else if (slot[i].fmt == VK_FORMAT_D24_UNORM_S8_UINT || slot[i].fmt == VK_FORMAT_X8_D24_UNORM_PACK32) z = (float)((v & 0xFFFFFF) / 16777215.0);
+                else memcpy(&z, &v, 4);
+                if (!(z > 0.0f && z < 0.99999f)) continue;  // (nothing drawn there)
+                float dist = slot[i].b / (z + slot[i].a);
+                if (isfinite(dist) && fabsf(dist) > 0.05f) d[n++] = fabsf(dist);
+            }
+            slot[i].seq = 0;
+            qsort(d, (size_t)n, sizeof d[0], depth_order);
+            stereo_depth_note(d, n, slot[i].frame);
+        }
+        if (!slot[i].seq && into < 0) into = i;
+    }
+    float a, bz;
+    if (!t || into < 0 || !stereo_depth_terms(&a, &bz)) return;
+    TexBackend *b = vk_tex(t, false);
+    if (!b || !b->image || !(b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || b->samples != 1 || b->width < 64 || b->height < 64) return;
+    if (!slot[into].buf) {
+        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = N * 4, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+                                      .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT};
+        VmaAllocationInfo info;
+        if (vmaCreateBuffer(g_vk.vma, &bi, &ai, &slot[into].buf, &slot[into].mem, &info) != VK_SUCCESS) { slot[into].buf = VK_NULL_HANDLE; return; }
+        slot[into].ptr = info.pMappedData;
+    }
+    // (Dynamic resolution: the part of the image that is drawn)
+    float w = b->width * (b->scalable && b->ax > 0 ? b->sx / b->ax : 1), h = b->height * (b->scalable && b->ay > 0 ? b->sy / b->ay : 1);
+    VkBufferImageCopy cp[N];
+    for (int k = 0; k < N; k++) {
+        float fx = 0.2f + 0.6f * ((float)(k % EYE_DEPTH_NX) + 0.5f) / EYE_DEPTH_NX;
+        float fy = 0.3f + 0.55f * ((float)(k / EYE_DEPTH_NX) + 0.5f) / EYE_DEPTH_NY;
+        if (renderer_origin_lower_left()) fy = 1 - fy;
+        cp[k] = (VkBufferImageCopy){.bufferOffset = (VkDeviceSize)k * 4, .imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1},
+                                    .imageOffset = {(int32_t)(fx * w), (int32_t)(fy * h), 0}, .imageExtent = {1, 1, 1}};
+    }
+    VkCommandBuffer cb = vk_cmd();
+    vk_full_barrier(cb);
+    rec_CmdCopyImageToBuffer(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, slot[into].buf, N, cp);
+    slot[into].seq = vk_pending_seq(), slot[into].frame = frame, slot[into].fmt = b->format, slot[into].a = a, slot[into].b = bz;
+}
+
+// (device.c, the present, once the frame's passes have ended) b: the game's image, holding the left eye's picture.
+// repeat: the last frame shown again. True: eye_left holds the left eye's, b the right's.
+bool vk_stereo_second_eye(TexBackend *b, uint64_t frame, bool repeat) {
+    if (repeat) return eye_have && stereo_on();
+    eye_have = false;
+    if (!eye_first) return false;
+    static uint64_t from;
+    static uint32_t flat;
+    bool twice = rec_tape_on() && stereo_have_camera() && rec_tape_plan(frame);
+    rec_tape_pause(true);
+    if (twice) eye_depth_sample(frame);
+    if (twice && eye_keep_left(b)) {
+        static int chunk = -1;  // (as begin_pass's: the GPU starts while the rest is still being recorded)
+        if (chunk < 0) { const char *e = getenv("LARECOMP_CHUNK_PASSES"); chunk = e ? atoi(e) : g_vk.props.vendorID != 0x5143 ? 12 : 0; }
+        RecTapePos at = {0};
+        while (rec_tape_play(vk_cmd(), &at, heap_whole_userptr() ? 0 : chunk)) renderer_submit();
+        vk_full_barrier(vk_cmd());
+        ss_forget();
+        eye_have = true;
+    } else flat++;
+    rec_tape_end();
+    pthread_mutex_lock(&seq_lock);
+    if (eye_have) {  // (held until the submission being recorded is done; the oldest of the others is done long ago)
+        int k = 0;
+        for (int i = 1; i < 8; i++) if (eye_frames[i].last < eye_frames[k].last) k = i;
+        eye_frames[k].first = eye_first, eye_frames[k].last = submit_seq + 1;
+    }
+    eye_first = 0;
+    pthread_mutex_unlock(&seq_lock);
+    static int log = -1;
+    if (log < 0) log = getenv("LARECOMP_LOG_STEREO") != NULL;
+    if (log && frame - from >= 300) {
+        RecTapeStats t;
+        rec_tape_stats(&t);
+        LOG("[stereo] frame %llu, the right eye: %u of %u passes, %u of %u draws, %u of %u dispatches, %u of %u copies; %u flat frames\n",
+            (unsigned long long)frame, t.passes_played, t.passes, t.draws_played, t.draws, t.dispatches_played, t.dispatches,
+            t.copies_played, t.copies, flat);
+        from = frame, flat = 0;
+    }
+    return eye_have;
+}
+
+// (device.c, after a present) What comes now belongs to frame `frame`
+void vk_stereo_frame_begin(uint64_t frame) {
+    // (a LeiaSR display shows the flat picture for a menu page, and when it can't weave: one is enough then)
+    extern bool menu_covers_game(void);  // ui/menu.mm
+    bool flat = stereo_mode_wanted() == STEREO_LEIASR && (vk_leiasr_failed() || menu_covers_game());
+    stereo_frame_begin(frame, !flat);
+    bool on = stereo_on();
+    subs_used = on ? VK_SUBS : VK_SUBS_2D;
+    if (!on) { rec_tape_end(); return; }
+    eye_mem_used = 0;
+    pthread_mutex_lock(&seq_lock);
+    eye_first = submit_seq + 1;
+    pthread_mutex_unlock(&seq_lock);
+    rec_tape_begin();
+}
+
+// The game's picture for both eyes. Side by side or one over the other: into (vx, vy, vw, vh) of the window, each at half
+// the size. A LeiaSR display: both at full size into the picture the display's software weaves (leiasr.c, leiasr_linux.c).
+// eyes: the left's was kept; without (a menu, a movie, a frame that couldn't be drawn twice), both the same.
+void vk_present_draw_eyes(VkCommandBuffer cb, TexBackend *b, bool eyes, float vx, float vy, float vw, float vh, const float pv[8]) {
+    if (!b || !b->image || (b->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) return;
+    extern void vk_frame_suspend(void), vk_frame_resume(void);  // device.c
+    int mode = stereo_on();
+    float W = (float)g_vk.sc_extent.width, H = (float)g_vk.sc_extent.height;
+    if (mode != STEREO_LEIASR) {
+        for (int i = 0; i < 2; i++) {
+            TexBackend *p = !i && eyes ? &eye_left : b;
+            if (mode == STEREO_OU) vk_present_draw(cb, p, vx, (i * H + vy) * 0.5f, vw, vh * 0.5f, pv);
+            else vk_present_draw(cb, p, (i * W + vx) * 0.5f, vy, vw * 0.5f, vh, pv);
+        }
+        return;
+    }
+    vk_frame_suspend();
+    VkImageView into = vk_leiasr_eyes(cb), woven = VK_NULL_HANDLE;
+    vk_frame_resume();
+    PresentPic p = {0};
+    for (int i = 0; i < 2 && into; i++) {
+        p = present_pic(cb, !i && eyes ? &eye_left : b, vw, vh, pv);
+        vk_frame_suspend();
+        VkRect2D both = {{0, 0}, {2 * g_vk.sc_extent.width, g_vk.sc_extent.height}};
+        VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = into,
+                                        .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                        .loadOp = i ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                        .storeOp = VK_ATTACHMENT_STORE_OP_STORE, .clearValue.color.float32 = {0, 0, 0, 1}};
+        VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = both, .layerCount = 1,
+                              .colorAttachmentCount = 1, .pColorAttachments = &ca};
+        rec_CmdBeginRendering(cb, &ri);
+        rec_CmdSetScissor(cb, 0, 1, &both);
+        present_pic_draw(cb, LEIASR_FORMAT, &p, (VkViewport){i * W + vx, vy, vw, vh, 0, 1}, 0);
+        rec_CmdEndRendering(cb);
+        vk_full_barrier(cb);
+        if (i) woven = vk_leiasr_weave(cb);
+        vk_frame_resume();
+    }
+    if (woven) {  // (Linux: woven into a picture of the window's size, shown pixel for pixel)
+        p = (PresentPic){.v = woven, .pc = {[6] = 1, [7] = 1}};
+        present_pic_window(cb, &p, 0, 0, W, H);
+        return;
+    }
+    // (Windows: the woven picture goes into a window over this one, which keeps the flat picture)
+    if (!into) p = present_pic(cb, b, vw, vh, pv);
+    present_pic_window(cb, &p, vx, vy, vw, vh);
 }
 
 // Screenshot of a game texture (presented crop applied to build/frame_* shots), via the present shader into RGBA8.
@@ -9029,6 +9400,7 @@ void renderer_save_texture_tex(TexBackend *b, const char *path) {
     VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &img, &mem, NULL));
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);
+    rec_tape_pause(true);  // (3D: the image is gone again by the second drawing)
     vk_image_init_layout(cb, img, VK_IMAGE_ASPECT_COLOR_BIT);
     VkImageViewCreateInfo vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = img, .viewType = VK_IMAGE_VIEW_TYPE_2D,
                                  .format = VK_FORMAT_R8G8B8A8_UNORM, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
@@ -9065,6 +9437,7 @@ void renderer_save_texture_tex(TexBackend *b, const char *path) {
     vk_save_png(path, out.ptr, w, h);
     vkDestroyImageView(g_vk.dev, tv, NULL);
     vmaDestroyImage(g_vk.vma, img, mem);
+    rec_tape_pause(false);
 }
 
 // ================================================================== executor (renderer.m exec_list)
