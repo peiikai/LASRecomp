@@ -2213,6 +2213,7 @@
 {"Windows can't use this seed's name.", "Windows 无法使用此种子的名称。"},
 {"A save in it is damaged.", "其中有存档已损坏。"},
 {"Its seed isn't here and isn't in the file.", "它的种子不在这里，也不在文件中。"},
+{"Its seed in the file is too big.", "文件中的种子太大。"},
 {"There are no saves in that file.", "该文件中没有存档。"},
 {"Couldn't write the saves file.", "无法写入存档文件。"},
 {"That file changed. Pick it again.", "该文件已更改。请重新选择。"},

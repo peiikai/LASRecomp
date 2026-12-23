@@ -2213,6 +2213,7 @@
 {"Windows can't use this seed's name.", "Windows kan de naam van deze seed niet gebruiken."},
 {"A save in it is damaged.", "Een save erin is beschadigd."},
 {"Its seed isn't here and isn't in the file.", "De seed ervan staat niet hier en niet in het bestand."},
+{"Its seed in the file is too big.", "De seed ervan in het bestand is te groot."},
 {"There are no saves in that file.", "Er staan geen saves in dat bestand."},
 {"Couldn't write the saves file.", "Kon het savebestand niet schrijven."},
 {"That file changed. Pick it again.", "Dat bestand is veranderd. Kies het opnieuw."},

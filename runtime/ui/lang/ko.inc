@@ -2213,6 +2213,7 @@
 {"Windows can't use this seed's name.", "Windows에서는 이 시드의 이름을 사용할 수 없습니다."},
 {"A save in it is damaged.", "안에 있는 저장 데이터가 손상되었습니다."},
 {"Its seed isn't here and isn't in the file.", "그 시드가 여기에도 파일에도 없습니다."},
+{"Its seed in the file is too big.", "파일 안의 시드가 너무 큽니다."},
 {"There are no saves in that file.", "그 파일에 저장 데이터가 없습니다."},
 {"Couldn't write the saves file.", "저장 파일을 쓸 수 없었습니다."},
 {"That file changed. Pick it again.", "파일이 바뀌었습니다. 다시 선택하세요."},

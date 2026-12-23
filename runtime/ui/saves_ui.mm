@@ -221,6 +221,21 @@ static const char *base_of(const char *p) {
 static std::vector<char> g_same;  // per loose save: another has the same file name (shown with its path in the zip)
 static std::vector<int> g_want;   // per loose save: its own slot (savedataN.bin: N, else File 1)
 static std::vector<char> g_manual;  // per loose save: the player picked its slot (kept when the game changes)
+static std::vector<std::string> g_from;  // per loose save: the dim column: its zip's name; for a file picked on its own
+                                         // whose name another one has too, when it was saved (and #N where that's the same)
+static std::string saved_when(long long t) {
+    if (t <= 0) return "";
+    time_t tt = (time_t)t;
+    struct tm tm;
+#ifdef _WIN32
+    if (localtime_s(&tm, &tt)) return "";
+#else
+    if (!localtime_r(&tt, &tm)) return "";
+#endif
+    char b[40];
+    snprintf(b, sizeof b, "%04d-%02d-%02d %02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
+    return b;
+}
 static const char *loose_label(int i) {
     const SavesLoose &f = g_loose.f[i];
     return !*f.entry ? f.name : g_same[i] ? f.entry : base_of(f.entry);
@@ -275,6 +290,21 @@ static void loose_sort_and_place(void) {
             if (j != i && *g_loose.f[i].entry && *g_loose.f[j].entry && !strcmp(g_loose.f[i].path, g_loose.f[j].path) &&
                 !SDL_strcasecmp(base_of(g_loose.f[i].entry), base_of(g_loose.f[j].entry)))
                 g_same[i] = 1;
+    }
+    g_from.assign(g_loose.n, "");
+    for (int i = 0; i < g_loose.n; i++) {
+        const SavesLoose &f = g_loose.f[i];
+        if (*f.entry) { g_from[i] = base_of(f.path); continue; }
+        int k = 0, same = 0, same_time = 0;  // (k: its place among the files of its name)
+        std::string when = saved_when(f.mtime);
+        for (int j = 0; j < g_loose.n; j++) {
+            const SavesLoose &o = g_loose.f[j];
+            if (j == i || *o.entry || SDL_strcasecmp(f.name, o.name)) continue;
+            same++, k += j < i;
+            same_time += saved_when(o.mtime) == when;
+        }
+        if (!same) continue;
+        g_from[i] = when.empty() || same_time ? when + (when.empty() ? "#" : " #") + std::to_string(k + 1) : when;
     }
     g_dest_game = 0;
     loose_place();
@@ -531,8 +561,8 @@ void saves_popups(float s) {
             ImGui::Spacing();
         }
         unsigned have = g_dest.n ? g_dest.g[g_dest_game].slots : 0;  // (the slots that game has a save in)
-        // columns: the tick and the save's name, the zip it is in (dim; none for a file picked on its own), where it goes,
-        // and a note
+        // columns: the tick and the save's name, the zip it is in (dim; for a file picked on its own, when it was saved if
+        // another has its name, else none: g_from), where it goes, and a note
         float name_w = 0, from_w = 0, note_w = 0;
         char moved[200];
         int rows = 0;
@@ -541,7 +571,7 @@ void saves_popups(float s) {
             if (f.problem) continue;
             rows++;
             name_w = SDL_max(name_w, ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(loose_label(i)).x);
-            if (*f.entry) from_w = SDL_max(from_w, ImGui::CalcTextSize(base_of(f.path)).x);
+            if (!g_from[i].empty()) from_w = SDL_max(from_w, ImGui::CalcTextSize(g_from[i].c_str()).x);
         }
         for (const char *t : {L("Replaces a save"), L("Empty slot"), L("No free slot")}) note_w = SDL_max(note_w, ImGui::CalcTextSize(t).x);
         for (int i = 0; i < g_loose.n; i++)
@@ -577,7 +607,7 @@ void saves_popups(float s) {
                 if (from_w > 0) {
                     ImGui::TableNextColumn();
                     ImGui::AlignTextToFramePadding();
-                    ImGui::TextColored(dim, "%s", *f.entry ? base_of(f.path) : "");
+                    ImGui::TextColored(dim, "%s", g_from[i].c_str());
                 }
                 ImGui::TableNextColumn();
                 ImGui::BeginDisabled(!f.take);
@@ -650,7 +680,7 @@ void saves_popups(float s) {
             for (int i = 0; i < g_here.n; i++)
                 if (g_export_take[i]) g_export_seeds.push_back(g_here.g[i].seed);
                 else all = false;
-            if (all) g_export_seeds.clear();
+            if (all && g_here.n > 1) g_export_seeds.clear();  // (every game: Export all. One game alone keeps its name)
             next = S_NONE;
             start_export();
         }

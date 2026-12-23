@@ -2213,6 +2213,7 @@
 {"Windows can't use this seed's name.", "Windows не может использовать имя этого сида."},
 {"A save in it is damaged.", "Одно из сохранений в нём повреждено."},
 {"Its seed isn't here and isn't in the file.", "Его сида нет ни здесь, ни в файле."},
+{"Its seed in the file is too big.", "Его сид в файле слишком большой."},
 {"There are no saves in that file.", "В этом файле нет сохранений."},
 {"Couldn't write the saves file.", "Не удалось записать файл сохранений."},
 {"That file changed. Pick it again.", "Этот файл изменился. Выберите его снова."},

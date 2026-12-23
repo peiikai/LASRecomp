@@ -2213,6 +2213,7 @@
 {"Windows can't use this seed's name.", "このシードの名前はWindowsでは使えません。"},
 {"A save in it is damaged.", "中のセーブデータが壊れています。"},
 {"Its seed isn't here and isn't in the file.", "そのシードはここにもファイルにもありません。"},
+{"Its seed in the file is too big.", "ファイル内のシードが大きすぎます。"},
 {"There are no saves in that file.", "そのファイルにセーブデータはありません。"},
 {"Couldn't write the saves file.", "セーブファイルを書き込めませんでした。"},
 {"That file changed. Pick it again.", "ファイルが変更されました。もう一度選んでください。"},
