@@ -2219,6 +2219,7 @@
 {"Windows can't use this seed's name.", "Windows ne peut pas utiliser le nom de cette seed."},
 {"A save in it is damaged.", "Une sauvegarde qu'il contient est endommagée."},
 {"Its seed isn't here and isn't in the file.", "Sa seed n'est ni ici ni dans le fichier."},
+{"Its seed in the file is too big.", "Sa seed dans le fichier est trop grande."},
 {"There are no saves in that file.", "Ce fichier ne contient aucune sauvegarde."},
 {"Couldn't write the saves file.", "Impossible d'écrire le fichier de sauvegardes."},
 {"That file changed. Pick it again.", "Ce fichier a changé. Choisissez-le de nouveau."},

@@ -2219,6 +2219,7 @@
 {"Windows can't use this seed's name.", "Windows kann den Namen dieses Seeds nicht verwenden."},
 {"A save in it is damaged.", "Ein Spielstand darin ist beschädigt."},
 {"Its seed isn't here and isn't in the file.", "Sein Seed ist weder hier noch in der Datei."},
+{"Its seed in the file is too big.", "Sein Seed in der Datei ist zu groß."},
 {"There are no saves in that file.", "In dieser Datei sind keine Spielstände."},
 {"Couldn't write the saves file.", "Die Spielstanddatei konnte nicht geschrieben werden."},
 {"That file changed. Pick it again.", "Die Datei hat sich geändert. Wähle sie erneut."},

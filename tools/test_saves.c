@@ -21,6 +21,7 @@
 #include "zipfile.h"
 #include "test_saves_fork_zip.h"
 
+void test_saves_mount(const char *save_dir);  // (tools/test_saves_mount.c)
 const GameVersion *game_version_of(const char *game_dir) { (void)game_dir; return NULL; }  // (no game files here)
 // (every platform: no shell; a folder's files, its folders, then itself)
 bool plat_remove_tree(const char *dir) {
@@ -276,12 +277,14 @@ int main(void) {
     zip_add_mem(w, "lasrecomp-saves.txt", man, strlen(man));
     CHECK(zip_finish(w));
     // old backups, one made in the same second as the oldest: the oldest goes first when the import makes the 21st
-    write_bytes("backups/saves-20200101-000000.zip", "x", 1, 0);
-    write_bytes("backups/saves-20200101-000000-2.zip", "x", 1, 0);
+    // (each modified when its name says, as backups are pruned by that: not now, which is newer than the backup an
+    // earlier step made)
+    write_bytes("backups/saves-20200101-000000.zip", "x", 1, 1577836800);
+    write_bytes("backups/saves-20200101-000000-2.zip", "x", 1, 1577836800);
     for (int i = 1; i <= 17; i++) {
         char p[100];
         snprintf(p, sizeof p, "backups/saves-20200101-0000%02d.zip", i);
-        write_bytes(p, "x", 1, 0);
+        write_bytes(p, "x", 1, 1577836800 + i);
     }
     CHECK(count_files("backups") == 20);
     CHECK(saves_inspect(bad, &info, err, sizeof err) && info.n == 2);
@@ -482,35 +485,35 @@ int main(void) {
               zip_add_mem(w, "save/save_0/savedata1.bin.season", "S", 1) &&
               zip_add_mem(w, "lasrecomp-saves.txt", man, strlen(man)) && zip_finish(w));
     }
-    for (int cut = 1; cut <= 4; cut++) {
+    // (cut 1-3: after each working copy; 4: the save renamed, its sidecars not yet; 5: not cut off. The odd ones are
+    // made whole by the start screen's saves_recover and then the mount, the even ones by the mount alone, as when the
+    // game starts without the start screen)
+    for (int cut = 1; cut <= 5; cut++) {
         char C[300];
         snprintf(C, sizeof C, "%s/C%d", root, cut);
         mkdirs(C);
         chdir(C);
         write_save("save/save_0/savedata1.bin", 80, t0);
         write_bytes("save/save_0/savedata1.bin.flagsx", "OLDFLAG", 7, t0);
+        write_bytes("save/save_0/screenshot1.bin", "OLDSHOT", 7, t0);  // (the bundle has none: set aside, then removed)
         SavesInfo ci = {0};
         CHECK(saves_inspect(cz, &ci, err, sizeof err) && ci.n == 1 && ci.g[0].slots == 0x2);
         unsigned take[1] = {0x2};
-        saves_test_cut = cut;  // (4: more than the slot has - not cut off)
+        saves_test_cut = cut;
         bool ok = saves_import(cz, &ci, take, err, sizeof err);
-        CHECK(ok == (cut == 4));
+        CHECK(ok == (cut == 5));
         saves_test_cut = 0;
-        saves_recover();
-        bool data_pending = exists("save/save_0/savedata1.bin.pending");
-        if (exists("save/save_0/savedata1.bin.flagsx.pending")) {  // (the mount's recover_save_flags)
-            if (data_pending) remove("save/save_0/savedata1.bin.flagsx.pending");
-            else {
-                remove("save/save_0/savedata1.bin.flagsx");  // (Windows' rename never replaces)
-                rename("save/save_0/savedata1.bin.flagsx.pending", "save/save_0/savedata1.bin.flagsx");
-            }
-        }
+        if (cut % 2) saves_recover();
+        test_saves_mount("save");  // (the game's own mount: runtime/services/fs.c)
+        CHECK(!exists("save/save_0/savedata1.bin.pending") && !exists("save/save_0/savedata1.bin.flagsx.pending"));
+        CHECK(!exists("save/save_0/savedata1.bin.import") && !exists("save/save_0/savedata1.bin.flagsx.import"));
         char fl[8] = "";
         FILE *ff = fopen("save/save_0/savedata1.bin.flagsx", "rb");
         if (ff) fread(fl, 1, 7, ff), fclose(ff);
         int t = tag_of("save/save_0/savedata1.bin");
-        CHECK((t == 80 && !strcmp(fl, "OLDFLAG")) || (t == 81 && !strcmp(fl, "NEWFLAG")));
-        if (cut == 4) CHECK(t == 81);
+        CHECK((t == 80 && !strcmp(fl, "OLDFLAG") && exists("save/save_0/screenshot1.bin")) ||
+              (t == 81 && !strcmp(fl, "NEWFLAG") && !exists("save/save_0/screenshot1.bin")));
+        CHECK((t == 81) == (cut >= 4));
         // the next import finishes it
         CHECK(saves_import(cz, &ci, take, err, sizeof err));
         fl[0] = 0;
@@ -521,7 +524,8 @@ int main(void) {
         saves_info_free(&ci);
     }
 
-    // ---- backups with the clock behind them: the one just made stays, 20 in all; a player's own file never goes
+    // ---- backups with the clock behind them: the one just made stays, and so does the one the import before it made
+    // (both dated now, before every older one by name), 20 in all; a player's own file never goes
     {
         char P[300];
         snprintf(P, sizeof P, "%s/P", root);
@@ -531,13 +535,15 @@ int main(void) {
         for (int i = 0; i < 25; i++) {
             char b[100];
             snprintf(b, sizeof b, "backups/saves-29991231-2359%02d.zip", i);
-            write_bytes(b, "old", 3, 0);
+            write_bytes(b, "old", 3, 4000000000LL + i);  // (made while the clock was ahead: modified after now too)
         }
         write_bytes("backups/saves-mine.zip", "mine", 4, 0);
         write_bytes("backups/saves-1.zip", "mine", 4, 0);  // (a player's own: sorts before every backup)
         SavesInfo ci = {0};
         CHECK(saves_inspect(cz, &ci, err, sizeof err));
         unsigned take[1] = {0x2};
+        CHECK(saves_import(cz, &ci, take, err, sizeof err));
+        write_save("save/save_0/savedata1.bin", 91, t0);  // (played on, then the same bundle imported again)
         CHECK(saves_import(cz, &ci, take, err, sizeof err));
         saves_info_free(&ci);
         CHECK(exists("backups/saves-mine.zip") && exists("backups/saves-1.zip") && count_files("backups") == 22);
@@ -547,7 +553,34 @@ int main(void) {
         while (d && (e = readdir(d)))
             now += !strncmp(e->d_name, "saves-2", 7) && strncmp(e->d_name, "saves-2999", 10);
         if (d) closedir(d);
-        CHECK(now == 1);  // (the new backup, dated now, is kept even though it sorts first)
+        CHECK(now == 2);  // (both backups dated now are kept, though they sort before the others by name)
+        CHECK(!exists("backups/saves-29991231-235906.zip") && exists("backups/saves-29991231-235907.zip"));
+    }
+
+    // ---- backups after a step back of the clock (daylight saving ends): one named an hour from now, made a minute
+    // ago, is newer than every one named before it and stays; the oldest go
+    {
+        char Q[300], b[100];
+        snprintf(Q, sizeof Q, "%s/Q", root);
+        mkdirs(Q);
+        chdir(Q);
+        write_save("save/save_0/savedata1.bin", 90, t0);
+        for (int i = 0; i < 25; i++) {
+            snprintf(b, sizeof b, "backups/saves-20231114-2213%02d.zip", i);
+            write_bytes(b, "old", 3, t0 + i);
+        }
+        time_t later = time(NULL) + 3600;
+        struct tm *tm = localtime(&later);
+        snprintf(b, sizeof b, "backups/saves-%04d%02d%02d-%02d%02d%02d.zip", tm->tm_year + 1900, tm->tm_mon + 1,
+                 tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec);
+        write_bytes(b, "recent", 6, (long long)time(NULL) - 60);
+        SavesInfo ci = {0};
+        CHECK(saves_inspect(cz, &ci, err, sizeof err));
+        unsigned take[1] = {0x2};
+        CHECK(saves_import(cz, &ci, take, err, sizeof err));
+        saves_info_free(&ci);
+        CHECK(exists(b) && count_files("backups") == 20);
+        CHECK(!exists("backups/saves-20231114-221306.zip") && exists("backups/saves-20231114-221307.zip"));
     }
 
     // ---- a manifest past its cap: not read (a crafted file never takes the memory), though the file is otherwise a
@@ -580,7 +613,8 @@ int main(void) {
         saves_info_free(&bi);
     }
 
-    // ---- a seed past its size cap (tools/test_saves.py: 1 MB here): not added, nothing left of it
+    // ---- a seed past its size cap (tools/test_saves.py: 1 MB here): refused when the file is inspected, so an import
+    // that takes it anyway (the vanilla save with it, here) stops before anything is backed up or written
     {
         char S[300], sz[300];
         snprintf(S, sizeof S, "%s/S", root), snprintf(sz, sizeof sz, "%s/seedbig.zip", root);
@@ -591,16 +625,21 @@ int main(void) {
         make_save(bs, 96);
         static char blob[700 << 10];
         memset(blob, 'x', sizeof blob);
-        const char *man = "ReAwakening saves 1\napp x\ngame y\nslot Huge 0 5\n";
-        CHECK(w && zip_add_mem(w, "rando/Huge/save/save_0/savedata0.bin", bs, sizeof bs) &&
+        const char *man = "ReAwakening saves 1\napp x\ngame y\nslot - 0 5\nslot Huge 0 5\n";
+        write_save("save/save_0/savedata0.bin", 95, t0);
+        CHECK(w && zip_add_mem(w, "save/save_0/savedata0.bin", bs, sizeof bs) &&
+              zip_add_mem(w, "rando/Huge/save/save_0/savedata0.bin", bs, sizeof bs) &&
               zip_add_mem(w, "rando/Huge/seed.json", blob, sizeof blob) &&
               zip_add_mem(w, "rando/Huge/spoiler.txt", blob, sizeof blob) &&
               zip_add_mem(w, "lasrecomp-saves.txt", man, strlen(man)) && zip_finish(w));
         SavesInfo si = {0};
-        CHECK(saves_inspect(sz, &si, err, sizeof err) && si.n == 1);
-        unsigned take[1] = {0x1};
-        CHECK(!saves_import(sz, &si, take, err, sizeof err) && strstr(err, "seed"));
-        CHECK(!exists("rando/Huge") && !exists("rando/Huge.import"));
+        CHECK(saves_inspect(sz, &si, err, sizeof err) && si.n == 2);
+        int huge = si.n == 2 && *si.g[0].seed ? 0 : 1;
+        CHECK(si.n == 2 && si.g[huge].problem && strstr(si.g[huge].problem, "too big") && !si.g[1 - huge].problem);
+        unsigned take[2] = {0x1, 0x1};
+        CHECK(!saves_import(sz, &si, take, err, sizeof err) && strstr(err, "changed"));
+        CHECK(!exists("rando/Huge") && !exists("rando/Huge.import") && !exists("backups"));
+        CHECK(tag_of("save/save_0/savedata0.bin") == 95);
         saves_info_free(&si);
     }
 

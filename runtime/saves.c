@@ -436,6 +436,24 @@ static void seed_id_there(ZipReader *z, const char *seed, char *out, size_t n) {
     free(t);
 }
 
+// The seed's files in the bundle within the caps import_seed holds them to (refused here, before anything is backed
+// up or imported, not halfway through an import)
+static bool seed_fits(ZipReader *z, const char *seed) {
+    int files = 0;
+    long long bytes = 0;
+    for (int i = 0, k = zip_count(z); i < k; i++) {
+        ZipEntry ze;
+        if (!zip_entry_at(z, i, &ze) || ze.is_dir) continue;
+        Entry e = classify(ze.name);
+        if (e.kind != E_SEED || strcmp(e.seed, seed)) continue;
+        bytes += (long long)ze.size;
+        if (++files > MAX_SEED_FILES || bytes > MAX_SEED_BYTES || ze.size > MAX_ENTRY || ze.is_symlink ||
+            strlen(seed) + strlen(e.file) + 16 >= 700)  // (read_entry and import_seed's path, rando/<seed>.import/<file>)
+            return false;
+    }
+    return true;
+}
+
 // info from an open bundle; every save read and checked
 static bool inspect(ZipReader *z, SavesInfo *info, char *err, size_t n) {
     saves_info_free(info);
@@ -487,6 +505,7 @@ static bool inspect(ZipReader *z, SavesInfo *info, char *err, size_t n) {
                 seed_id_there(z, g.seed, there, sizeof there);
                 if (strcmp(here, there)) g.problem = LN("Another seed with the same name is here.");
             } else if (!g.seed_files) g.problem = LN("Its seed isn't here and isn't in the file.");
+            else if (!seed_fits(z, g.seed)) g.problem = LN("Its seed in the file is too big.");
         }
         info->g[w++] = g;
     }
@@ -677,24 +696,41 @@ static bool backup_name(const char *n) {
     }
     return !strcmp(t, ".zip");
 }
-// The oldest backups past KEEP_BACKUPS removed; never keep (the one just made, whatever the clock said when the
-// others were made)
+// By age, oldest first. Names are local time (a daylight-saving or time-zone step back makes the newest sort first),
+// so by each file's modified time (UTC); one modified after now was made while the clock was ahead of where it is now
+// (a reset clock: every backup before the reset), older than every other, those in name order. Same time: by name.
+typedef struct { char name[64]; long long t; bool ahead; } Backup;
+static int prune_order(const void *a, const void *b) {
+    const Backup *x = a, *y = b;
+    if (x->ahead != y->ahead) return x->ahead ? -1 : 1;
+    if (!x->ahead && x->t != y->t) return x->t < y->t ? -1 : 1;
+    return backup_order(x->name, y->name);
+}
+// The oldest backups past KEEP_BACKUPS removed; never keep (the one just made), and with the clock behind the
+// backups the earlier imports made while it was behind stay too (by age as prune_order has it, not by name)
 static void prune_backups(const char *keep) {
     DIR *d = opendir(BACKUPS);
     if (!d) return;
     const char *keep_name = strrchr(keep, '/') ? strrchr(keep, '/') + 1 : keep;
-    char names[256][64];
+    static Backup b[256];
     int k = 0;
+    long long now = (long long)time(NULL);
     struct dirent *e;
     while ((e = readdir(d)) && k < 256)
-        if (backup_name(e->d_name) && strlen(e->d_name) < 64 && strcmp(e->d_name, keep_name))
-            snprintf(names[k++], 64, "%s", e->d_name);
+        if (backup_name(e->d_name) && strlen(e->d_name) < 64 && strcmp(e->d_name, keep_name)) {
+            char p[100];
+            snprintf(b[k].name, 64, "%s", e->d_name);
+            snprintf(p, sizeof p, BACKUPS "/%s", e->d_name);
+            b[k].t = file_mtime(p);
+            b[k].ahead = b[k].t > now;
+            k++;
+        }
     closedir(d);
     if (k < KEEP_BACKUPS) return;  // (k: the others; with the new one, KEEP_BACKUPS stay)
-    qsort(names, (size_t)k, 64, backup_order);
+    qsort(b, (size_t)k, sizeof *b, prune_order);
     for (int i = 0; i < k - (KEEP_BACKUPS - 1); i++) {
         char p[100];
-        snprintf(p, sizeof p, BACKUPS "/%s", names[i]);
+        snprintf(p, sizeof p, BACKUPS "/%s", b[i].name);
         remove(p);
     }
 }
@@ -850,7 +886,8 @@ void saves_recover(void) {
 }
 
 #ifdef SAVES_TEST
-int saves_test_cut;  // (tools/test_saves.c: import_slot stops dead after this many working copies, as if cut off)
+int saves_test_cut;  // (tools/test_saves.c: import_slot stops dead after this many working copies, or the save's
+                    // rename after them, as if cut off)
 #endif
 
 // One slot, in the order runtime/services/fs.c commits a save (its mount finishes a cut-off one the same way):
@@ -933,6 +970,9 @@ static bool import_slot(ZipReader *z, const char *seed, int slot, long long mtim
         snprintf(to, sizeof to, "%s/%s", d, files[data]);
         snprintf(from, sizeof from, "%s.pending", to);
         ok = replace_file(from, to);
+#ifdef SAVES_TEST
+        if (ok && saves_test_cut > 0 && --saves_test_cut == 0) return false;  // (cut off with only the save in place)
+#endif
     }
     if (!ok) {  // (the save isn't replaced: the set-aside files back, every working copy gone)
         for (int a = 0; a < na; a++) {

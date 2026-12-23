@@ -22,7 +22,7 @@ elif sys.platform == 'darwin':
     brew = subprocess.run(['brew', '--prefix'], capture_output=True, text=True).stdout.strip() or '/opt/homebrew'
     flags = [f'-I{brew}/include', f'-L{brew}/lib', f'-Wl,-rpath,{brew}/lib', '-lSDL3']
 extra = {'macos': [], 'linux': ['-pthread'],
-         'windows': ['-D_FILE_OFFSET_BITS=64', '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX']}[plat]
+         'windows': ['-D_FILE_OFFSET_BITS=64', '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX', '-pthread']}[plat]
 # SAVES_TEST: the cut-off hook (never in the app); a small seed size cap, so the test needs no huge file
 extra += ['-DSAVES_TEST', '-DMAX_SEED_BYTES=1048576']
 if not (ROOT / 'build/miniz/.fetched').exists():
@@ -31,6 +31,6 @@ if not (ROOT / 'build/miniz/.fetched').exists():
 with tempfile.TemporaryDirectory() as directory:
     exe = Path(directory).resolve() / ('test-saves.exe' if os.name == 'nt' else 'test-saves')
     subprocess.run(shlex.split(os.environ.get('CC', 'clang')) +
-                   ['-O1', '-g', '-Iruntime', '-Ibuild/miniz', 'tools/test_saves.c', 'runtime/saves.c',
+                   ['-O1', '-g', '-Iruntime', '-Ibuild/miniz', 'tools/test_saves.c', 'tools/test_saves_mount.c', 'runtime/saves.c',
                     'runtime/zipfile.c', 'build/miniz/miniz.c', '-o', str(exe)] + extra + flags, cwd=ROOT, check=True)
     sys.exit(subprocess.run([str(exe)], cwd=directory).returncode)

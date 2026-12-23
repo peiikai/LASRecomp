@@ -2219,6 +2219,7 @@
 {"Windows can't use this seed's name.", "Windows 無法使用此種子的名稱。"},
 {"A save in it is damaged.", "其中有存檔已損壞。"},
 {"Its seed isn't here and isn't in the file.", "它的種子不在這裡，也不在檔案中。"},
+{"Its seed in the file is too big.", "檔案中的種子太大。"},
 {"There are no saves in that file.", "該檔案中沒有存檔。"},
 {"Couldn't write the saves file.", "無法寫入存檔檔案。"},
 {"That file changed. Pick it again.", "該檔案已變更。請重新選擇。"},

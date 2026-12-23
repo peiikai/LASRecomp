@@ -475,7 +475,8 @@ public class LASRecompActivity extends SDLActivity {
         });
     }
 
-    // Each picked file into its own folder (picked-saves/<n>/<its name>: two savedata0.bin from different places); the
+    // Each picked file into its own folder (picked-saves/<n>/<its name>: two savedata0.bin from different places), with
+    // its own modified time where the provider gives one (the import window shows it to tell two of one name apart); the
     // name shown in the import window is the file's own. null when one can't be copied.
     private String[] copySaves(List<Uri> picks) {
         File dir = new File(getCacheDir(), "picked-saves");
@@ -484,9 +485,16 @@ public class LASRecompActivity extends SDLActivity {
         for (int n = 0; n < picks.size(); n++) {
             Uri f = picks.get(n);
             String name = null;
+            long modified = 0;
             try (Cursor c = getContentResolver().query(f, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-                if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
+                int k = c != null ? c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME) : -1;
+                if (k >= 0 && c.moveToFirst() && !c.isNull(k)) name = c.getString(k);
             } catch (Exception ignored) {
+            }
+            try (Cursor c = getContentResolver().query(f, new String[] {android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
+                int k = c != null ? c.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED) : -1;
+                if (k >= 0 && c.moveToFirst() && !c.isNull(k)) modified = c.getLong(k);
+            } catch (Exception ignored) {  // (not every provider has it)
             }
             if (name == null || name.isEmpty() || name.contains("/") || name.equals(".") || name.equals("..")) name = "picked";
             File sub = new File(dir, Integer.toString(n)), dst = new File(sub, name);
@@ -499,6 +507,7 @@ public class LASRecompActivity extends SDLActivity {
                 deleteTree(dir);
                 return null;
             }
+            if (modified > 0) dst.setLastModified(modified);
         }
         return out.toArray(new String[0]);
     }
