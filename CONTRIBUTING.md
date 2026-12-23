@@ -144,6 +144,9 @@ notices.
 
 `python tools/test_save.py` exercises the production save handlers against temporary files, without game data.
 
+`tools/test_saves.c` (build line at its top) checks saves files (`runtime/saves.c`): export, import with backups,
+damaged saves, unsafe names and seeds, without game data.
+
 `python tools/test_powerup_music.py` checks power-up music toggles, guest-state preservation and reboot resets without game data.
 
 The randomizer's native random numbers: `tools/test_pyrandom.cpp` (build line at its top) checks
@@ -157,6 +160,9 @@ setting the runtime reads as the older `settings.json` readers did, without game
 
 `python tools/test_arabic.py` checks the Arabic shaping and right-to-left layout hooks, off and on, and the
 checks on Arabic text and its font, without game data.
+
+`python tools/test_sharp_text.py` checks the glyphs that are drawn at twice the size above 1080p, with whole and damaged
+fonts, and which UI textures count as a pane's own, with the bundled fonts and without game data.
 
 The updater: `tools/test_update.cpp` (manifest, signature, the swap and its rollback; build line at its top) and
 `tools/test_update_e2e.sh` (download, check, swap and restart against a local web server), without game data or network.

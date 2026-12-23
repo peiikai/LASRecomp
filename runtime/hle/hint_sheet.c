@@ -174,6 +174,8 @@ static int owned(const char *item) {
         {"rooster", "unused0427"}, {"marin-companion", "unused0428"}, {"ghost", "unused0429"}};
     for (size_t i = 0; i < sizeof pets / sizeof *pets; i++)
         if (!strcmp(item, pets[i].tok)) return flag_set(named_flag(pets[i].flag));
+    extern bool wallet_found(void);  // (wallet.c)
+    if (!strcmp(item, "wallet")) return wallet_found();
     if (!strncmp(item, "soul-", 5))
         for (int i = 0;; i++) {
             int kind;

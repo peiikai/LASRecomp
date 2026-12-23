@@ -106,7 +106,8 @@ void opt_frame_reset(void);
 // Two columns (the Randomizer, Save Editor and Warp tabs): categories on the left, the chosen one's rows on the right
 // with the selected / hovered row's description under them. After opt_split: opt_list_begin, the rows, opt_list_end,
 // opt_desc_text, opt_split_end. The list scrolls on its own when it's longer than the room above the description.
-void opt_list_begin(void);
+// fit: the room under the list is 2 description lines, not the page's longest (a short list shown whole: Notifications)
+void opt_list_begin(bool fit = false);
 // this page's rows a little lower (after opt_begin: the two-column tabs, whose left column must fit)
 void opt_compact(void);
 // the next two rows share a line, half each (Up / Down go through them in order)

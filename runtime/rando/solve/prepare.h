@@ -57,6 +57,14 @@ Prepared prepare(const Value &request, const GameFiles &game);
 // shuffled: the dungeons the room shuffle laid out (rooms.h: the souls' gates are only for vanilla layouts)
 void finish_prefill(Prepared &st, const std::vector<std::string> &shuffled = {});
 
+// Wallet (setting shuffle-wallet): Link can't collect or carry Rupees until he finds the wallet (runtime/hle/wallet.c)
+extern const char *const WALLET_ITEM_KEY;  // its Items.gsheet symbol / Item.bfevfl entry / System.msbt label
+extern const int WALLET_INDEX;             // its AddItem index (wallet.c WALLET_INDEX; pets use 90-92)
+// Rupees need the wallet: can-farm-rupees and can-shop (shops, Shopsanity, Trendy, fishing, Mamu, bombs / arrows
+// from the shop), and every check of the Rapids Ride and its race (the ride costs 100 Rupees; the raft shop's own pots
+// aren't paid for). After every other logic rewrite (entrances, rooms, souls' gates). Returns the conditions changed.
+int wallet_patch_logic(Value &logic_defs);
+
 // GameFiles reading a romfs folder on disk
 GameFiles game_files_dir(const std::string &romfs);
 

@@ -16,6 +16,7 @@ std::vector<BuildStep> steps_ours_items() {
         {"shopsanity.apply|shopsanity.texts", shopsanity_apply},
         {"trendsanity.apply", trendsanity_apply},
         {"pets.apply|pets.write_messages", pets_apply},
+        {"wallet.apply|bomb_bag_text.add_message", wallet_apply},
         {"souls.apply|souls.hold_shutters|souls.boss_doors", souls_apply},
         {"triforce.apply", triforce_apply},
         {"escape_bottle.apply", escape_bottle_apply},
