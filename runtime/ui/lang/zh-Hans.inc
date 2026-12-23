@@ -2339,3 +2339,8 @@
 {"Puts ReAwakening and its icon in your desktop's app menu.", "将 ReAwakening 及其图标添加到桌面的应用菜单。"},
 {"Remove from app menu", "从应用菜单移除"},
 {"Takes ReAwakening out of your desktop's app menu. The AppImage stays where it is.", "将 ReAwakening 从桌面的应用菜单中移除。AppImage 本身保持原位。"},
+{"Language: it takes the place of the game's %s text. While it's on, the game is in this language, whatever Settings says.", "语言：替换游戏的%s文本。开启时，无论设置如何，游戏都使用此语言。"},
+{"Not used: its font lacks %d characters its text needs.", "未使用：其字体缺少文本所需的 %d 个字符。"},
+{"Not used: right-to-left text other than Arabic isn't supported yet.", "未使用：尚不支持阿拉伯语以外的从右到左文本。"},
+{"Not used: its message files couldn't be read.", "未使用：无法读取其文本文件。"},
+{"Not used: no font has the characters its text needs.", "未使用：没有字体包含其文本所需的字符。"},

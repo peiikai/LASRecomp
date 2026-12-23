@@ -2339,3 +2339,8 @@
 {"Puts ReAwakening and its icon in your desktop's app menu.", "Добавляет ReAwakening и его значок в меню приложений рабочего стола."},
 {"Remove from app menu", "Убрать из меню приложений"},
 {"Takes ReAwakening out of your desktop's app menu. The AppImage stays where it is.", "Убирает ReAwakening из меню приложений рабочего стола. Сам AppImage остаётся на месте."},
+{"Language: it takes the place of the game's %s text. While it's on, the game is in this language, whatever Settings says.", "Язык: заменяет текст игры (%s). Пока мод включён, игра идёт на этом языке, что бы ни было в настройках."},
+{"Not used: its font lacks %d characters its text needs.", "Не используется: в его шрифте нет %d символов, нужных тексту."},
+{"Not used: right-to-left text other than Arabic isn't supported yet.", "Не используется: текст справа налево, кроме арабского, пока не поддерживается."},
+{"Not used: its message files couldn't be read.", "Не используется: не удалось прочитать его текстовые файлы."},
+{"Not used: no font has the characters its text needs.", "Не используется: ни в одном шрифте нет символов, нужных тексту."},

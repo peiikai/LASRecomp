@@ -4,9 +4,16 @@
 // mod's; between mods, the one higher in the list wins.
 //
 // A mod folder holds romfs/ and an optional mod.json:
-//   { "name": "...", "version": "1.2", "author": "...", "description": "...", "game": ["1.0.0"], "gameplay": true }
+//   { "name": "...", "version": "1.2", "author": "...", "description": "...", "game": ["1.0.0"], "gameplay": true,
+//     "language": "..." }
 // Without mod.json the folder's name is its name. Mods made for Switch emulators work as they are: romfs/ may sit a
 // few folders down (atmosphere/contents/<program ID>/romfs). Their exefs/ code patches aren't applied (yet).
+//
+// A language mod (a translation): its romfs has message files (.msbt) in one of the game's language folders
+// (regionUS/USen/message...), which it replaces. While it's on, the game is told that language whatever the Language
+// setting says (the menus keep theirs): the pack wins. Its font is a .ttf / .otf in its folder; right-to-left text
+// (Arabic) is shaped and laid out by runtime/arabic.cpp, checked first against the font (mods_language.cpp). mod.json's
+// "language" only names it. Of the language mods that are on, the one highest in the list is used.
 //
 // The list's order and which mods are on: mods/order.txt, one mod per line, "+<folder>" on, "-<folder>" off, top
 // first. A folder not listed there (copied in by hand) is on, at the end.
@@ -32,7 +39,23 @@ typedef struct {
     int files;               // its romfs files
     int shadowed;            // of those, how many a mod above it (on) also has: that mod's are used
     char over[160];          // the mods (on) whose files overlap with its own, by name ("" none)
+    // a language mod: the game language its text replaces ("en-US"; "" not a language mod), that language's folder in
+    // the romfs ("regionUS/USen"), mod.json's name for it, its own font ("" none)
+    char lang[8], lang_dir[32], lang_name[64], font[1100];
+    // a language mod that can't be used, and why (mods_language_check: its font lacks characters...; "" usable or
+    // not checked)
+    char lang_why[200];
 } Mod;
+
+// What a language mod's text needs, as the check found it (mods_language.cpp)
+typedef struct {
+    bool rtl;         // right-to-left text (Arabic): shaped and laid out by runtime/arabic.cpp
+    bool as_stored;   // made for the console (already joined and reversed): drawn as stored, no layout
+    char font[1100];  // the font for the game's text: its own, else one that has every character it needs
+    char why[200];    // "" usable; else why not (English, for the log; the Mods page shows mods_language_reason)
+} ModsLangCheck;
+// The check (mods_language.cpp, set by the app: tests have none, and every language mod counts as usable)
+extern bool (*mods_language_checker)(const Mod *m, ModsLangCheck *out);
 
 // The mods in mods/, in the list's order (read again by every call: the folder may have changed).
 void mods_scan(void);
@@ -67,6 +90,19 @@ const char *mods_file_rel(int i);
 const char *mods_file_host(int i);
 // The mods that are on, by name ("Name 1.2, Other": for the log and crash reports; "" none).
 const char *mods_on_names(void);
+
+// ---- the language mod, picked when the game boots (runtime/main.c, before the game asks for its language or fonts):
+// the highest language mod that's on and usable. Its language goes to the game (settings.h g_game_language), its font
+// to the game's Standard font (g_game_font), right-to-left to g_rtl_layout. A language mod that isn't usable is
+// passed over (its files aren't laid over the game's either: its text would be drawn wrong), and logged.
+// A mod's romfs files, as paths relative to its romfs folder, each handed to fn (path order; links passed over)
+void mods_each_file(const Mod *m, void (*fn)(const char *rel, void *ctx), void *ctx);
+// The check put to use (mods_language_checker): the start screen's Mods page and the boot
+void mods_language_init(void);
+void mods_language_boot(const char *exefs);  // (exefs: the game version the mods are checked against)
+// The game language codes' folder names ("en-US" -> "USen"), and back ("" / NULL: not one)
+const char *mods_language_folder(const char *code);
+const char *mods_language_code(const char *folder);
 
 #ifdef __cplusplus
 }

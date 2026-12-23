@@ -439,6 +439,12 @@ static void load_fonts(void) {
             fclose(f);
     }
     char bundled[1100];
+    // a language mod's font (runtime/mods_language.cpp): Standard, the game's text, in any language
+    extern char g_game_font[1100];
+    if (!env && g_game_font[0] && !load_one_checked(g_game_font, &fonts[F_STD], false))
+        LOG("[pl] the language mod's font %s isn't one the game can use, using the normal fonts\n", g_game_font);
+    else if (fonts[F_STD].addr)
+        LOG("[pl] Standard: the language mod's font %s\n", g_game_font);
     for (int t = 0; t < N_FONT_TYPES; t++) {
         if (env && !load_one(env, &fonts[t])) {
             LOG("[pl] LARECOMP_FONT %s: not a font the game can use, using the normal fonts\n", env);

@@ -107,6 +107,12 @@ static char *slurp(const char *p) {
     return buf;
 }
 
+static bool refuse_all(const Mod *m, ModsLangCheck *c) {
+    (void)m;
+    snprintf(c->why, sizeof c->why, "its font lacks 3 characters the text needs");
+    return false;
+}
+
 int main(void) {
     mods_scan();
     CHECK(mods_count() == 0, "no mods folder: %d mods", mods_count());
@@ -307,6 +313,37 @@ int main(void) {
           find("h") >= 0 ? mods_at(find("h"))->files : -1);
     RemoveDirectoryW(L"mods\\h\\romfs\\region_common\\j");  // (the junction only: the test's removal would follow it)
 #endif
+
+    // language mods (mods.h): the folder most of its message files are in, its font, mod.json's name; the check
+    // (mods_language_checker) says one can't be used: it isn't laid over the game's files
+    put("mods/la/Pack/romfs/regionUS/USen/message/System.msbt", "m");
+    put("mods/la/Pack/romfs/regionUS/USen/message/Npc.msbt", "m");
+    put("mods/la/Pack/romfs/regionEU/EUen/message/System.msbt", "m");
+    put("mods/la/Pack/romfs/region_common/ui/Game.arc", "u");
+    put("mods/la/Pack/font.ttf", "f");
+    put("mods/la/mod.json", "{\"name\": \"Arabic\", \"language\": \"Arabic\"}");
+    put("mods/lb/romfs/regionEU/EUfr/message/x.msbt", "m");
+    put("mods/lb/romfs/regionUS/USfr/message/x.msbt", "m");  // (a tie: the first in the table, US English's side)
+    put("mods/lc/romfs/regionUS/USen/notmessage/x.msbt", "m");
+    mods_scan();
+    const Mod *la = mods_at(find("la")), *lb = mods_at(find("lb")), *lc = mods_at(find("lc"));
+    CHECK(!strcmp(la->lang, "en-US") && !strcmp(la->lang_dir, "regionUS/USen") && !strcmp(la->lang_name, "Arabic"),
+          "la: %s / %s / %s", la->lang, la->lang_dir, la->lang_name);
+    CHECK(strstr(la->font, "Pack/font.ttf") != NULL, "la's font beside its romfs: %s", la->font);
+    CHECK(!strcmp(lb->lang, "fr-CA") || !strcmp(lb->lang, "fr"), "lb: %s", lb->lang);
+    CHECK(!lc->lang[0], "lc isn't a language mod: %s", lc->lang);
+    CHECK(!strcmp(mods_language_folder("en-GB"), "EUen") && !strcmp(mods_language_code("TWch"), "zh-Hant") &&
+          !mods_language_code("XXyy"), "language folders");
+    mods_language_checker = refuse_all;
+    mods_scan();
+    la = mods_at(find("la"));
+    CHECK(la->lang_why[0], "la refused by the check");
+    mods_mount();
+    char lhost[1400];
+    CHECK(!mods_romfs_file("regionUS/USen/message/System.msbt", lhost, sizeof lhost), "a refused language mod isn't laid over");
+    mods_unmount();
+    mods_language_checker = NULL;
+    mods_remove(find("la")), mods_remove(find("lb")), mods_remove(find("lc"));
 
     // remove
     CHECK(mods_remove(find("a")) && !exists("mods/a") && find("a") < 0, "a removed");

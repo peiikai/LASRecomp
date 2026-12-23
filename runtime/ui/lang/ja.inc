@@ -2339,3 +2339,8 @@
 {"Puts ReAwakening and its icon in your desktop's app menu.", "ReAwakeningとアイコンをデスクトップのアプリメニューに追加します。"},
 {"Remove from app menu", "アプリメニューから削除"},
 {"Takes ReAwakening out of your desktop's app menu. The AppImage stays where it is.", "ReAwakeningをデスクトップのアプリメニューから削除します。AppImage自体はそのまま残ります。"},
+{"Language: it takes the place of the game's %s text. While it's on, the game is in this language, whatever Settings says.", "言語：ゲームの%sのテキストを置き換えます。オンの間は、設定に関係なくゲームはこの言語になります。"},
+{"Not used: its font lacks %d characters its text needs.", "使用されません：フォントに、テキストに必要な文字が%d個ありません。"},
+{"Not used: right-to-left text other than Arabic isn't supported yet.", "使用されません：アラビア語以外の右から左へのテキストはまだ対応していません。"},
+{"Not used: its message files couldn't be read.", "使用されません：テキストファイルを読み込めませんでした。"},
+{"Not used: no font has the characters its text needs.", "使用されません：テキストに必要な文字を持つフォントがありません。"},

@@ -2339,3 +2339,8 @@
 {"Puts ReAwakening and its icon in your desktop's app menu.", "Mette ReAwakening e la sua icona nel menu delle app del tuo desktop."},
 {"Remove from app menu", "Rimuovi dal menu delle app"},
 {"Takes ReAwakening out of your desktop's app menu. The AppImage stays where it is.", "Toglie ReAwakening dal menu delle app del tuo desktop. L'AppImage resta dov'è."},
+{"Language: it takes the place of the game's %s text. While it's on, the game is in this language, whatever Settings says.", "Lingua: sostituisce il testo %s del gioco. Finché è attiva, il gioco è in questa lingua, qualunque cosa dicano le Impostazioni."},
+{"Not used: its font lacks %d characters its text needs.", "Non usata: al suo font mancano %d caratteri che servono al suo testo."},
+{"Not used: right-to-left text other than Arabic isn't supported yet.", "Non usata: il testo da destra a sinistra diverso dall'arabo non è ancora supportato."},
+{"Not used: its message files couldn't be read.", "Non usata: non è stato possibile leggere i suoi file di testo."},
+{"Not used: no font has the characters its text needs.", "Non usata: nessun font ha i caratteri che servono al suo testo."},
