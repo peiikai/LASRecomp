@@ -25,13 +25,7 @@ static void *stb_malloc(size_t n) {
 }
 #define STBTT_malloc(n, u) ((void)(u), stb_malloc(n))
 #define STBTT_free(p, u) ((void)(u), free(p))
-#ifdef __clang__  // (stb_truetype on a damaged font: bytes shifted into the sign bit, coordinates too large for their type)
-#pragma clang attribute push(__attribute__((no_sanitize("shift", "float-cast-overflow"))), apply_to = function)
-#endif
 #include "../runtime/sharp_text.c"
-#ifdef __clang__
-#pragma clang attribute pop
-#endif
 
 #undef NDEBUG
 #include <assert.h>
