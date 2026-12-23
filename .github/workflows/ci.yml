@@ -146,6 +146,11 @@ jobs:
           build/test-soft-tracking
       - name: Settings regression tests
         run: python3 tools/test_settings.py
+      - name: AVX-512 loops against the plain ones (the plain ones alone when the runner has no AVX-512)
+        run: |
+          clang -O2 -Iruntime tools/test_avx512.c runtime/avx512.c runtime/nvn/tegra.c -o build/test-avx512
+          build/test-avx512
+          LARECOMP_AVX512=0 build/test-avx512
       - name: AppImage app menu entry (#457, runtime/desktop_entry.c)
         run: |
           clang -O1 -Wall -Wextra -Werror -I runtime tools/test_desktop_entry.c runtime/desktop_entry.c -o build/test-desktop-entry
@@ -647,6 +652,11 @@ jobs:
         run: python3 tools/test_powerup_music.py
       - name: Game-files delete guard (junctions, outside the data folder)
         run: python3 tools/test_delete_guard.py
+      - name: AVX-512 loops against the plain ones (the plain ones alone when the runner has no AVX-512)
+        run: |
+          clang -O2 -Iruntime tools/test_avx512.c runtime/avx512.c runtime/nvn/tegra.c -o build/test-avx512.exe
+          build/test-avx512
+          LARECOMP_AVX512=0 build/test-avx512
       - name: Game-file links never change the player's files
         run: python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)

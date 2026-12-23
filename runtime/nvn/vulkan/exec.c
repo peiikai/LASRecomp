@@ -28,6 +28,7 @@
 #include "../output_scale.h"
 #include "../pace.h"
 #include "../recolour.h"
+#include "../tex_hash.h"
 #include "../screen_filter.h"
 #include "../present_area.h"
 #include "../shader_prep.h"
@@ -891,7 +892,7 @@ static VkSpan copy_dedupe(int slot, const void *data, uint64_t size, uint64_t al
     static struct { uint64_t seq, size; uint8_t data[0x800]; VkSpan span; } last[DEDUPE_SLOTS];
     uint64_t seq = vk_pending_seq();
     if (size > sizeof last[0].data) return vk_transient_copy(data, size, align);
-    if (last[slot].seq == seq && last[slot].size == size && !memcmp(last[slot].data, data, size)) return last[slot].span;
+    if (last[slot].seq == seq && last[slot].size == size && mem_same(last[slot].data, data, size)) return last[slot].span;
     VkSpan s = vk_transient_copy(data, size, align);
     last[slot].seq = seq; last[slot].size = size; memcpy(last[slot].data, data, size); last[slot].span = s;
     return s;
@@ -2291,7 +2292,7 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     static struct { uint64_t code[2]; ShaderKey vkey; uint8_t rt[8]; uint32_t gen; Prog *prog; } m;
     bool on = key_memo_on();
     if (on && m.prog && m.gen == key_gen && (np->stage_mask & 3) == 3 && m.code[0] == np->stages[0].code_addr &&
-        m.code[1] == np->stages[1].code_addr && !memcmp(&m.vkey, vkey, sizeof *vkey) && !memcmp(m.rt, fkey->rt_kind, 8)) {
+        m.code[1] == np->stages[1].code_addr && mem_same(&m.vkey, vkey, sizeof *vkey) && !memcmp(m.rt, fkey->rt_kind, 8)) {
         prof_prog_memo++;
         prog_fp_check(m.prog, np);  // (as a table hit)
         return m.prog;
@@ -2581,6 +2582,7 @@ static struct { uint64_t key; Pipe *pipe; } pipe_tab[PIPE_TAB];
 // stored constants (fragment-shader hashes) and must not change.
 static uint64_t hash_words(uint64_t h, const void *p, size_t n) {
     const uint8_t *b = p;
+    if (n >= 128) { h = (h ^ tex_hash_full(b, n)) * 0x9E3779B97F4A7C15ull; return h ^ (h >> 32); }
     for (; n >= 8; n -= 8, b += 8) { uint64_t w; memcpy(&w, b, 8); h = (h ^ w) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
     for (; n; n--, b++) { h = (h ^ *b) * 0x100000001B3ull; }
     return h ^ (h >> 32);
@@ -2590,6 +2592,32 @@ static uint64_t hmix(uint64_t h, const void *p, size_t n) {
     const uint8_t *b = p;
     for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 0x100000001B3ull; }
     return h;
+}
+
+// hmix of a fragment shader's first 0x200 bytes (guest address), which draw_ wants whenever the shader changes from one
+// draw to the next: a multiply per byte, each waiting for the one before. So the bytes hashed are kept, and hashed
+// again only when they differ (the game may load another shader there).
+#define FS_HASH_BYTES 0x200
+static uint64_t fs_hash(uint64_t code) {
+    static struct { uint64_t at, hash; uint8_t bytes[FS_HASH_BYTES]; } tab[512];
+    uint64_t s = code * 0x9E3779B97F4A7C15ull;
+    int i = (int)(s >> 55);
+    const void *p = (const void *)(uintptr_t)code;
+    if (tab[i].at != code || !mem_same(tab[i].bytes, p, FS_HASH_BYTES)) {
+        tab[i].at = code;
+        memcpy(tab[i].bytes, p, FS_HASH_BYTES);
+        tab[i].hash = hmix(1469598103934665603ull, tab[i].bytes, FS_HASH_BYTES);
+    }
+    return tab[i].hash;
+}
+
+// The largest index of a draw's list, the restart index left out (0: none)
+static uint32_t max_index_of(const void *idx, uint32_t bytes, uint32_t n, uint32_t restart) {
+    if (avx512_on()) return avx512_max_index(idx, (int)bytes, n, restart);
+    uint32_t m = 0;
+    if (bytes == 2) { const uint16_t *s = idx; for (uint32_t i = 0; i < n; i++) if (s[i] > m && s[i] != (uint16_t)restart) m = s[i]; }
+    else { const uint32_t *s = idx; for (uint32_t i = 0; i < n; i++) if (s[i] > m && s[i] != restart) m = s[i]; }
+    return m;
 }
 
 static VkPrimitiveTopology topo_class_base(uint8_t c) {
@@ -3215,7 +3243,7 @@ static VkSpan rscale_dedupe(int sg, const float rs[66][4], int nt) {
     static struct { uint64_t seq; int nt; float r[66][4]; VkSpan span; } last[2];
     uint64_t seq = vk_pending_seq();
     size_t used = (size_t)(nt + 1) * 16;
-    if (last[sg].seq == seq && last[sg].nt == nt && !memcmp(last[sg].r, rs, used) && !memcmp(last[sg].r[65], rs[65], 16)) {
+    if (last[sg].seq == seq && last[sg].nt == nt && mem_same(last[sg].r, rs, used) && mem_same(last[sg].r[65], rs[65], 16)) {
         prof_cb_reused++;
         return last[sg].span;
     }
@@ -3304,12 +3332,7 @@ static inline void heap_clean(uint64_t addr, uint64_t size) {  // (before the GP
     if (heap_cc > 0 && addr && size) plat_cache_op(addr, size, false);
 }
 
-static uint64_t range_hash(uint64_t addr, uint64_t size) {
-    const uint64_t *w = (const uint64_t *)(uintptr_t)addr;
-    uint64_t h = 1469598103934665603ull, n = size / 8;
-    for (uint64_t i = 0; i < n; i++) h = (h ^ w[i]) * 1099511628211ull;
-    return h;
-}
+static uint64_t range_hash(uint64_t addr, uint64_t size) { return tex_hash_full((const uint8_t *)(uintptr_t)addr, size); }
 static void snap_ring_import_tail(void);  // (with the lazy chunks below)
 // Decided once the game's heap is set up (SetHeapSize), which is before anything is drawn: the ring follows the heap.
 static bool snap_on(void) {
@@ -3408,6 +3431,13 @@ static uint64_t ring_take(uint64_t need) {
 // CPU didn't (original == pristine) keeps the GPU's value; everything else is the original's, the CPU's write winning
 // where both changed (its write is the later one, as in place). Draw-only copies have no GPU state and no image.
 // A copy of e's range in the ring: its guest address, or 0 when none can be made now
+// (o: the CPU's bytes, copied; c, p: the old copy and its pristine image) How many bytes were the GPU's.
+static uint64_t rs_merge_bytes(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {
+    if (avx512_on()) return avx512_merge_bytes(o, c, p, size);
+    uint64_t n = 0;
+    for (uint64_t i = 0; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    return n;
+}
 static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     bool keep = e->cs_bound;
     uint64_t old = e->copy, old_p = e->pristine;
@@ -3417,9 +3447,7 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
     memcpy(dst, src, e->size);
     if (keep && old && old_p) {
-        const uint8_t *oc = (const uint8_t *)(uintptr_t)old, *op = (const uint8_t *)(uintptr_t)old_p;
-        uint64_t kept = 0;
-        for (uint64_t i = 0; i < e->size; i++) if (oc[i] != op[i] && src[i] == op[i]) { dst[i] = oc[i]; kept++; }
+        uint64_t kept = rs_merge_bytes(dst, (const uint8_t *)(uintptr_t)old, (const uint8_t *)(uintptr_t)old_p, e->size);
         if (kept) {
             static int n;
             extern uint64_t renderer_exec_frame(void);
@@ -3890,7 +3918,7 @@ static VkSpan drv_dedupe(int stage, uint64_t size) {
     uint64_t seq = vk_pending_seq();
     const Range *sb = sbufs(stage);  // (overlap: a snapshotted range's copy)
     if (last[slot].seq == seq && last[slot].size == size && last[slot].stage == stage &&
-        !memcmp(last[slot].sb, sb, (size_t)ne * sizeof(Range))) {
+        mem_same(last[slot].sb, sb, (size_t)ne * sizeof(Range))) {
         prof_cb_reused++;
         return last[slot].span;
     }
@@ -4759,7 +4787,7 @@ static VkDescriptorSet gmem_chunk_set(const int dk[GMEM_DIRECT_MAX]) {
         if (gc_set) return gc_set;
     } else {
         for (int j = 0; j < ncache; j++)
-            if (!memcmp(cache[j].dk, dk, sizeof cache[j].dk)) return cache[j].set;
+            if (mem_same(cache[j].dk, dk, sizeof cache[j].dk)) return cache[j].set;
     }
     static VkDescriptorBufferInfo bi[GC_MAX + 2 + GMEM_DIRECT_MAX];
     static VkWriteDescriptorSet w[GC_MAX + 2 + GMEM_DIRECT_MAX];
@@ -6126,7 +6154,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             }
         }
         if (c->set && c->seq == vk_pending_seq() && c->view_gen == vk_view_gen && c->ds_gen == ds_gen && c->n == n &&
-            !memcmp(c->e, e, (size_t)n * sizeof e[0])) {
+            mem_same(c->e, e, (size_t)n * sizeof e[0])) {
             prof_sets_reused++;
             return c->set;
         }
@@ -7173,7 +7201,7 @@ static void draw_(CmdRec *r, bool indexed) {
         uint64_t fs = st.program->stages[1].code_addr;
         if (fs != last_fs) {
             last_fs = fs;
-            last_hash = fs ? hmix(1469598103934665603ull, (const void *)(uintptr_t)(fs + 0x30), 0x200) : 0;
+            last_hash = fs ? fs_hash(fs + 0x30) : 0;
         }
         static uint64_t skip[16];
         static int nskip = -1;
@@ -7244,9 +7272,9 @@ static void draw_(CmdRec *r, bool indexed) {
         pm->stencil == pass_stencil && pm->nattrib == st.nattrib && pm->nstream == st.nstream && pm->channel_mask == in.channel_mask &&
         pm->blend_on == in.blend_on && pm->a2c == in.a2c && pm->cls == in.topo_class && pm->poly_fill == in.poly_fill &&
         pm->depth_clamp == in.depth_clamp &&
-        !memcmp(pm->color, pass_color, npc * sizeof pass_color[0]) && !memcmp(pm->rt_fmt, rt_fmt, sizeof rt_fmt) &&
-        !memcmp(pm->attrib, st.attrib, (size_t)nat * 4) && !memcmp(pm->stream, st.stream, (size_t)nst * 8) &&
-        !memcmp(pm->blend, st.blend, sizeof pm->blend)) {
+        mem_same(pm->color, pass_color, npc * sizeof pass_color[0]) && mem_same(pm->rt_fmt, rt_fmt, sizeof rt_fmt) &&
+        mem_same(pm->attrib, st.attrib, (size_t)nat * 4) && mem_same(pm->stream, st.stream, (size_t)nst * 8) &&
+        mem_same(pm->blend, st.blend, sizeof pm->blend)) {
         prof_pipe_memo++;
         pp = pm->pp;
         vl = pm->vl;  // (the key leaves the layout out with dynamic vertex input: kept with the memo)
@@ -7264,7 +7292,7 @@ static void draw_(CmdRec *r, bool indexed) {
                 shader_rec_note(&rec);
             }
             pp = prep_pipes_n ? PREP_GET(prep_pipes, ph) : NULL;  // prepared before the game
-            if (pp && memcmp(&pp->k, &k, sizeof k)) pp = NULL;
+            if (pp && !mem_same(&pp->k, &k, sizeof k)) pp = NULL;
             if (!pp) {
                 uint64_t vh = shader_stage_hash(&st.program->stages[0]), fh = shader_stage_hash(&st.program->stages[1]);
                 shader_first_visit("pipeline", vh, fh, ph);
@@ -7652,8 +7680,7 @@ static void draw_(CmdRec *r, bool indexed) {
                 scan_src = src; scan_isz = isz; scan_restart = restart;  // max_index only if a stream gets copied
             } else {
                 ib = vk_transient_copy(src, (uint64_t)count * isz + 4, 4);
-                if (isz == 2) { const uint16_t *s = src; for (uint32_t i = 0; i < count; i++) if (s[i] > max_index && s[i] != (uint16_t)restart) max_index = s[i]; }
-                else { const uint32_t *s = src; for (uint32_t i = 0; i < count; i++) if (s[i] > max_index && s[i] != restart) max_index = s[i]; }
+                max_index = max_index_of(src, isz, count, restart);
             }
         } else if (native) {  // 8-bit indices: widen to 16
             ib = vk_transient((uint64_t)count * 2 + 4, 4);
@@ -7696,8 +7723,7 @@ static void draw_(CmdRec *r, bool indexed) {
                 continue;
             }
             if (scan_src) {  // copying after all: the index scan bounds the copy
-                if (scan_isz == 2) { const uint16_t *q = scan_src; for (uint32_t i = 0; i < icount; i++) if (q[i] > max_index && q[i] != (uint16_t)scan_restart) max_index = q[i]; }
-                else { const uint32_t *q = scan_src; for (uint32_t i = 0; i < icount; i++) if (q[i] > max_index && q[i] != scan_restart) max_index = q[i]; }
+                max_index = max_index_of(scan_src, scan_isz, icount, scan_restart);
                 max_index += 1;
                 if (base_vertex > 0) max_index += (uint32_t)base_vertex;
                 scan_src = NULL;
