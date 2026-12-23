@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define SHARP_TEXT_TEST
 #define LOG(...) ((void)0)
@@ -551,6 +552,27 @@ static void cff(const uint8_t *file, size_t size) {
     levels[9] = BYTES(11);
     c = (Cff){PLAIN, BYTES(UP(300), 22, OUTER, UP(150), 4, INNER, SUBR, 14), 10, levels};
     assert(draw_cff(c, &g, px) == SHARP_GLYPH_ENLARGED);
+    // one that takes many seconds, with fewer steps than are allowed: 3072 lines up and down, further right than 16 bits
+    // go, so all of them are outside of the glyph's box, and each row of each one goes through the whole width
+    uint8_t lines[24 * 6 + 2], twice[2][33], large[] = {28, 0x7F, 0xFF, 22, 28, 10000 >> 8, 10000 & 0xFF, 6, SUBR, 14};
+    for (int i = 0; i < 24; i++) {
+        uint8_t *to = lines + 6 * i;
+        to[0] = to[3] = 28;
+        set16(to + 1, i % 2 ? -15000 : 15000);
+        set16(to + 4, i % 2 ? -30000 : 30000);
+    }
+    lines[144] = 5; lines[145] = 11;
+    for (int l = 0; l < 2; l++) {
+        int n = l ? 32 : 16;
+        for (int i = 0; i < n; i += 2) { twice[l][i] = (uint8_t)(33 + l); twice[l][i + 1] = 10; }
+        twice[l][n] = 11;
+    }
+    c = (Cff){PLAIN, {large, sizeof large}, 3, (Bytes[]){{twice[0], 17}, {twice[1], 33}, {lines, sizeof lines}}};
+    static uint8_t high[250 * 255];
+    memset(high, 0x80, sizeof high);
+    g = (SharpGlyph){.code = 'O', .size = 10, .left = 327, .top = 255, .ascent = 455, .w = 250, .h = 255};
+    clock_t start = clock();
+    assert(draw_cff(c, &g, high) == SHARP_GLYPH_ENLARGED && clock() - start < CLOCKS_PER_SEC);
 }
 
 struct Taken { int calls; uint32_t x, y, w, h; };

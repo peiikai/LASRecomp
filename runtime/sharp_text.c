@@ -31,7 +31,9 @@ struct SharpFont {
 };
 enum {
     MAX_POINTS = 20000,  // in a glyph, with those of its parts
-    MAX_STEPS = 60000,   // numbers and operators in a CFF glyph, with those of its subroutines
+    MAX_STEPS = 15000,   // numbers and operators in a CFF glyph, with those of its subroutines
+    MAX_EDGES = 20000,   // lines in a glyph, with those that its curves are drawn with
+    MAX_WORK = 4000000,  // pixels that they go through
     MAX_DICT = 0xFFFF,   // bytes in a CFF dict
 };
 
@@ -166,7 +168,8 @@ static bool cid_subrs(const SharpFont *f, int index, stbtt__buf *subrs) {  // st
 // The glyph that stb_truetype draws, in memory of its own: it reads one several times, and counts on finding the same.
 // What it gets is a font of this glyph and its parts only: units per em, the list of the glyphs, and their data. (Each
 // has two entries in the list, its start and where the next one would be.)
-enum { LIST = 20, MAX_PARTS = 1000, MAX_COPY = 5 * MAX_STEPS + 64 };
+enum { LIST = 20, MAX_PARTS = 1000, MAX_COPY = 6 * MAX_POINTS };
+_Static_assert(MAX_COPY > 5 * MAX_STEPS + 16, "a CFF glyph's program fits");
 typedef struct {
     stbtt_fontinfo info;
     int size, points, parts;
@@ -348,6 +351,41 @@ static bool fit(float *scale, float *shift, float from, float to, float lo, floa
     return k > 0.5f;
 }
 
+// Can the outline be drawn in a short time? stb_truetype sorts its lines, at worst in a number of steps that grows with
+// their square. Then it goes along each one, or through a whole row of pixels where a line isn't between x0 and x1: a
+// damaged glyph can be all outside of the box it has, or have numbers that don't fit into 16 bits there.
+static bool quick(const stbtt_fontinfo *font, float sx, float sy, float dx, int x0, int x1) {
+    stbtt_vertex *v = NULL;
+    int n = stbtt_GetGlyphShape(font, 0, &v), edges = 0;
+    float flat = 0.35f / (sx < sy ? sx : sy), work = 0, X[4] = {0}, Y[4] = {0};
+    bool ok = n > 0 && v[0].type == STBTT_vmove;
+    for (int i = 0; ok && i < n; i++) {
+        const stbtt_vertex *to = &v[i];
+        int before = edges, last = 0;
+        if (to->type == STBTT_vcurve || to->type == STBTT_vcubic) { X[++last] = to->cx; Y[last] = to->cy; }
+        if (to->type == STBTT_vcubic) { X[++last] = to->cx1; Y[last] = to->cy1; }
+        X[++last] = to->x; Y[last] = to->y;
+        if (last == 1) edges++;
+        else if (last == 2) stbtt__tesselate_curve(NULL, &edges, X[0], Y[0], X[1], Y[1], X[2], Y[2], flat * flat, 0);
+        else stbtt__tesselate_cubic(NULL, &edges, X[0], Y[0], X[1], Y[1], X[2], Y[2], X[3], Y[3], flat * flat, 0);
+        if (to->type != STBTT_vmove) {
+            float rows = (float)(edges - before), low = X[0], high = X[0];
+            for (int k = 1; k <= last; k++) {
+                rows += fabsf(Y[k] - Y[k - 1]) * sy;
+                work += fabsf(X[k] - X[k - 1]) * sx;
+                low = X[k] < low ? X[k] : low;
+                high = X[k] > high ? X[k] : high;
+            }
+            // (a line at the very edge counts as outside: it can be there by a rounding error)
+            work += low * sx + dx > x0 + 0.06f && high * sx + dx < x1 - 0.06f ? rows : rows * (float)(x1 - x0);
+        }
+        X[0] = X[last]; Y[0] = Y[last];
+        ok = edges <= MAX_EDGES && work <= MAX_WORK;
+    }
+    stbtt_FreeShape(font, v);
+    return ok;
+}
+
 // The outline, drawn into the place with the pen and the baseline where the game's bitmap has them. The game's
 // hinting makes that bitmap up to a pixel or two lower than the outline (round tops): its size is no limit here.
 static bool draw_outline(uint8_t *out, Cell p, const Outline *o, const SharpGlyph *g) {
@@ -361,6 +399,7 @@ static bool draw_outline(uint8_t *out, Cell p, const Outline *o, const SharpGlyp
         return false;
     int x0, y0, x1, y1;
     stbtt_GetGlyphBitmapBoxSubpixel(font, 0, sx, sy, dx, dy, &x0, &y0, &x1, &y1);
+    if (!quick(font, sx, sy, dx, x0, x1)) return false;
     x0 += pen; x1 += pen; y0 += base; y1 += base;
     // (a rounding error of fit() can touch one pixel more)
     if (x0 < 0 || y0 < -1 || x1 > p.w || y1 > p.h || x1 <= x0 || y1 <= y0) return false;
