@@ -170,6 +170,7 @@
     {"LR-039", "No Help Wanted", "Beat a seed with Hints off, without ever using the Hint Sheet", 39, 0, 0, 1, Rule::Rando, Badge::Hidden, Section::Randomizer},
     {"LR-040", "Off the Grid", "Beat a decoupled entrance seed without ever turning on the check tracker", 40, 0, 0, 1, Rule::Rando, Badge::Moon, Section::Randomizer},
     {"LR-041", "Glass Cannon", "Beat a seed with One-hit KO on", 41, 0, 0, 1, Rule::Rando, Badge::Heart, Section::Randomizer},
+    {"LR-042", "Nowhere to Put Them", "Beat a seed with Wallet on", 42, 0, 0, 1, Rule::Rando, Badge::Prize, Section::Randomizer},
     {"LR-018", "Everything Everywhere", "Beat a seed with every sanity, all dungeon items, decoupled entrances and rooms, both souls, and random enemies with mini-bosses", 18, 0, 0, 1, Rule::Rando, Badge::Heart, Section::Randomizer},
     // Trophies (LT-): every achievement of a tab (Rule::Set: offset = the Section, 99 = all of them but the Trophies)
     {"LT-001", "Storyteller", "Earn every Story achievement", 0, 0, 0, 1, Rule::Set, Badge::Prize, Section::Trophies},

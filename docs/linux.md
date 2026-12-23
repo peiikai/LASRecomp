@@ -31,6 +31,16 @@ To keep everything next to the AppImage instead, make the AppImage's portable fo
 That creates `LAS.Recomp-<version>-linux-x86_64.AppImage.home` next to it (making that folder by hand works too), and
 the data goes in its `.local/share/lasrecomp`. Updates keep the AppImage's name, so the folder stays in use.
 
+### App menu entry
+The first start screen offers to add ReAwakening to the desktop's app menu (asked once; Settings > Prelaunch > App
+menu adds or removes it later). It writes two files and nothing else: `$XDG_DATA_HOME/applications/lasrecomp.desktop`
+(the AppImage's own entry, running the AppImage by its full path) and
+`$XDG_DATA_HOME/icons/hicolor/scalable/apps/lasrecomp.svg` (`~/.local/share/...` by default). Each start from the
+AppImage points the entry at wherever the AppImage is now, so moving or renaming it keeps the menu working. Not offered
+in portable mode, from the tarball, or when another tool (Gear Lever, AppImageLauncher, ...) already has an entry
+that runs this AppImage. An entry without the `X-ReAwakening-AppImage=1` line is never changed or removed
+(runtime/desktop_entry.h).
+
 ## The tarball (no FUSE)
 
 `ReAwakening-<version>-linux-<arch>.tar.gz` holds the same files as the AppImage in one `LAS Recomp` folder. Use it
@@ -130,7 +140,8 @@ they ship.
 - The HLE / service / reset tables are ELF sections found through the linker's `__start_` / `__stop_` symbols.
 - Renderer: the Windows Vulkan backend unchanged.
 - Without the user's Switch fonts the game text uses the bundled BIZ UDPGothic (`third_party/fonts/BIZUDPGothic`),
-  sized like the console's font, where macOS / Windows use Hiragino / Yu Gothic; the in-game menu and button letters
+  sized like the console's font (and, in the Latin-script languages, its Latin letters narrowed to the console font's
+  widths, issue #1026), where macOS / Windows use Hiragino / Yu Gothic; the in-game menu and button letters
   use DejaVu Sans, the system's or the bundled copy (`third_party/fonts/DejaVu`). TrueType is required; the game's font
   engine can't use CFF fonts such as Noto Sans CJK.
 - Pages: 4K and 16K kernels (Asahi) work; 64K-page kernels (some ARM servers) are not supported.

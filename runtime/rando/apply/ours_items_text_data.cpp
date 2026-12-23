@@ -358,6 +358,18 @@ const TextTable DETAIL = {
 };
 
 const TextTable ITEM_OWN = {
+    {"wallet", {
+        {"de", {"Geldb\303\266rse"}},
+        {"fr", {"Bourse"}},
+        {"es", {"Cartera"}},
+        {"it", {"Borsellino"}},
+        {"nl", {"Portemonnee"}},
+        {"ru", {"\320\232\320\276\321\210\320\265\320\273\321\221\320\272"}},
+        {"ja", {"\343\202\265\343\202\244\343\203\225"}},
+        {"ko", {"\354\247\200\352\260\221"}},
+        {"zh_cn", {"\351\222\261\345\214\205"}},
+        {"zh_tw", {"\351\214\242\345\214\205"}},
+    }},
     {"triforce-piece", {
         {"de", {"Triforce-Fragment"}},
         {"fr", {"Fragment de Triforce"}},

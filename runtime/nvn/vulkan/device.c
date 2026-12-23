@@ -14,6 +14,7 @@
 #include "../../ui/menu.h"
 #include "../rqueue.h"
 #include "vk.h"
+#include "spirv_cache.h"
 #include "../../platform.h"
 #include "record.h"
 #include "../output_scale.h"
@@ -22,7 +23,7 @@
 #include "../shader_prep.h"
 #include "../interp.h"
 #include <pthread.h>
-#include <dirent.h>
+#include "../../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #ifdef __ANDROID__
 #include <sys/sysinfo.h>  // (android_import_ram_ok)
 #include "vk_compat.h"
@@ -2206,6 +2207,14 @@ void backend_present(NvnTexture *t) {
 void vk_exec_init(void);
 void vk_shaders_init(void);
 
+// cache/spirv (shaders.c): emptied on the first start with another shader translator (spirv_cache.c, issue #1100)
+static void spirv_cache_check(void) {
+    char tag[512];
+    shader_translator_tag(tag, sizeof tag, "spirv");
+    int n = vk_spirv_cache_check("cache/spirv", tag);
+    if (n > 0) LOG("[vk] SPIR-V cache: removed %d from another translator\n", n);
+}
+
 // The end of a validation run (LARECOMP_VK_VALIDATION, after backend_quit: the GPU idle, the pipeline cache kept):
 // the debug messenger goes, then the process ends at once - no vkDestroyDevice / vkDestroyInstance, no atexit
 // handlers, no DLL teardown. _exit() alone isn't enough on Windows: it ends in ExitProcess, which runs the layer's
@@ -2356,6 +2365,7 @@ void ui_window_init(void) {
     if (!SDL_Vulkan_CreateSurface(window, g_vk.inst, NULL, &g_vk.surface)) FATAL("SDL_Vulkan_CreateSurface: %s\n", SDL_GetError());
     pick_device();
     create_device();
+    spirv_cache_check();  // (before any shader is compiled)
     create_swapchain();
     vk_exec_init();
     vk_shaders_init();

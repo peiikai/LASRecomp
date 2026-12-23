@@ -5650,7 +5650,8 @@ static bool hud_bars_clear(void) {  // (false: not at the window's image yet, e.
 // interpolation's replays make the same cut after their composite.
 static void draw_copy(id<MTLTexture> s, int sx0, int sy0, int sw, int sh, id<MTLTexture> d, int dx0, int dy0, int dw, int dh,
                       bool linear, bool mirror_y);
-id<MTLTexture> renderer_cut_post(id<MTLCommandBuffer> cb, id<MTLTexture> in, NSUInteger w, NSUInteger h, id<MTLTexture> *aa);
+id<MTLTexture> renderer_cut_post(id<MTLCommandBuffer> cb, id<MTLTexture> in, float fx, float fy, id<MTLTexture> *aa);
+id<MTLTexture> renderer_cut_smaa(id<MTLCommandBuffer> cb, id<MTLTexture> in);
 id<MTLTexture> renderer_raw_view(id<MTLTexture> t);
 static void sharp_ui_cut(void) {
     NvnTexture *t = cut_tex;
@@ -5664,16 +5665,23 @@ static void sharp_ui_cut(void) {
     NSUInteger cw = (NSUInteger)lroundf(t->width * cut_sx), ch = (NSUInteger)lroundf(t->height * cut_sy);
     cw = cw < 1 ? 1 : cw > img.width ? img.width : cw;
     ch = ch < 1 ? 1 : ch > img.height ? img.height : ch;
-    if (cw == img.width && ch == img.height) return;  // (not enlarged after all: drawn at its size)
+    // Not enlarged after all (Dynamic at its top, 1.0): drawn at its size. The present skips SMAA for a window-size
+    // image, so with SMAA on the cut still anti-aliases it in place.
+    bool same = cw == img.width && ch == img.height;
+    if (same && g_settings.antialias != AA_SMAA) return;
     static uint64_t nlog;
-    if (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI"))
+    if (!same && (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI")))
         LOG("[sharp-ui] frame %llu cut %lux%lu -> %lux%lu\n", (unsigned long long)renderer_exec_frame(), (unsigned long)cw,
             (unsigned long)ch, (unsigned long)img.width, (unsigned long)img.height);
     void (^cut)(void) = ^{
-        static id<MTLTexture> lo;  // the composite on its own (the post passes can't read and write one image)
-        if (!lo || lo.width != cw || lo.height != ch || lo.pixelFormat != img.pixelFormat) {
-            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:img.pixelFormat width:cw
-                                                                                          height:ch mipmapped:NO];
+        // The composite on its own (the post passes can't read and write one image), in the top-left part of an image
+        // of the window image's size, as the present's Dynamic resolution: SMAA's library and the MetalFX scaler are
+        // made for their input's size, so a composite-size image had them rebuilt at every Dynamic step (a hitch).
+        static id<MTLTexture> lo;
+        if (!lo || lo.width != img.width || lo.height != img.height || lo.pixelFormat != img.pixelFormat) {
+            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:img.pixelFormat
+                                                                                          width:img.width
+                                                                                         height:img.height mipmapped:NO];
             td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
             td.storageMode = MTLStorageModePrivate;
             lo = [dev newTextureWithDescriptor:td];
@@ -5682,8 +5690,19 @@ static void sharp_ui_cut(void) {
         [bl copyFromTexture:img sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(cw, ch, 1)
                   toTexture:lo destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
         [bl endEncoding];
+        // Its last column and row repeated over the 64 pixels past it (and the corner), the part SMAA runs over (the
+        // present's area): the weight pass's edge searches read about 32 pixels past the composite, the blend and the
+        // bilinear scale one; there lo holds older frames, or nothing yet. Nearest draws of the one-pixel edge.
+        int mx = (int)MIN((NSUInteger)64, img.width - cw), my = (int)MIN((NSUInteger)64, img.height - ch);
+        tape_mute++;  // (inside this block's tape entry)
+        if (mx > 0) draw_copy(img, (int)cw - 1, 0, 1, (int)ch, lo, (int)cw, 0, mx, (int)ch, false, false);
+        if (my > 0) draw_copy(img, 0, (int)ch - 1, (int)cw, 1, lo, 0, (int)ch, (int)cw, my, false, false);
+        if (mx > 0 && my > 0) draw_copy(img, (int)cw - 1, (int)ch - 1, 1, 1, lo, (int)cw, (int)ch, mx, my, false, false);
+        tape_mute--;
         id<MTLTexture> aa = lo;
-        id<MTLTexture> up = renderer_cut_post(cb(), lo, img.width, img.height, &aa);
+        id<MTLTexture> up = nil;
+        if (same) aa = renderer_cut_smaa(cb(), lo);
+        else up = renderer_cut_post(cb(), lo, (float)cw / img.width, (float)ch / img.height, &aa);
         if (up) {
             bl = [cb() blitCommandEncoder];
             [bl copyFromTexture:up sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)

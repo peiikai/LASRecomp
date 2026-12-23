@@ -14,22 +14,12 @@ f=$1
 suffix=$2
 [ -f "$f" ] || { echo "nightly_publish.sh: no file $f" >&2; exit 1; }
 new=$(basename "$f" | tr ' ' .)  # (GitHub stores "LAS Recomp-..." as "LAS.Recomp-...")
-# Either name: LAS.Recomp-nightly-... (what every installed nightly looks for) or ReAwakening-nightly-... (builds from
-# the bridge on find both, runtime/ui/update_tags.h newest_rolling). Both may be up for the same round at once.
+# New files are ReAwakening-nightly-...; LAS.Recomp-nightly-... is still accepted (and cleaned up below) for files of
+# older rounds. Builds from the bridge on find both names (runtime/ui/update_tags.h newest_rolling).
 case $new in LAS.Recomp-nightly-*-"$suffix" | ReAwakening-nightly-*-"$suffix") ;;
     *) echo "nightly_publish.sh: $new is not a nightly $suffix file" >&2; exit 1 ;; esac
 round=${new#*-nightly-}  # (<stamp>-<commit>-<suffix>: the same for both names)
 gh release upload nightly "$f" --clobber
-# Handover (for 30 days after the rename reaches develop, then remove this): the same file under the old name too.
-# Nightly builds from before the bridge only look for LAS.Recomp-nightly-... (runtime/ui/update_tags.h newest_rolling);
-# this copy is how they see a newer round and update, and from then they find either name. The manifest and the
-# Sparkle feed name the ReAwakening file.
-case $new in ReAwakening-nightly-*)
-    d=$(mktemp -d)
-    cp "$f" "$d/LAS.Recomp-${new#ReAwakening-}"
-    gh release upload nightly "$d/LAS.Recomp-${new#ReAwakening-}" --clobber
-    rm -rf "$d" ;;
-esac
 platform=${3:-${suffix%.*}}  # (linux-x86_64.AppImage -> linux-x86_64)
 [ "$platform" = - ] || for m in "update-$platform.txt" "appcast-$platform.xml"; do
     if [ -f "$(dirname "$f")/$m" ]; then gh release upload nightly "$(dirname "$f")/$m" --clobber

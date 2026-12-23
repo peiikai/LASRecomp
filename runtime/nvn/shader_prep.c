@@ -1,5 +1,5 @@
 // Shader variant records, the recorder and first-visit counts (see shader_prep.h).
-#include <dirent.h>
+#include "../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -469,6 +469,10 @@ const char *larecomp_version(void);  // runtime/ui/launcher.mm
 
 void shader_cache_tag(char *out, size_t n, const char *gpu) {
     snprintf(out, n, "%s translator %s cache %d | %s", larecomp_version(), SHADER_TRANSLATOR_ID, SHADER_CACHE_VERSION, gpu);
+}
+
+void shader_translator_tag(char *out, size_t n, const char *what) {
+    snprintf(out, n, "translator %s cache %d | %s", SHADER_TRANSLATOR_ID, SHADER_CACHE_VERSION, what);
 }
 
 bool shader_cache_tag_ok(const char *tag_path, const char *tag) {

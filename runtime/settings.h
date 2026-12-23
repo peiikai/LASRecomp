@@ -98,6 +98,7 @@ typedef struct {
     bool popups_asked;   // the start screen's one-time "show achievement popups?" question was answered
     bool onedrive_kept;  // the start screen's OneDrive warning (Windows) was answered with Keep here
     int crash_reports;   // send crash reports (runtime/crashreport.h): -1 not asked yet, 0 no, 1 yes
+    bool desktop_asked;  // Linux AppImage: the start screen's one-time "add ReAwakening to your app menu?" was answered
     bool old_app_asked;  // macOS: the start screen's "move the old LAS Recomp.app to the Trash?" was answered
     // cheats (runtime/ui/cheats.mm), applied every frame while a save is loaded
     bool cheat_hearts;   // health kept full

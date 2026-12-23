@@ -37,7 +37,7 @@ static const char *const kOrder[] = {
     "mod_generator.randomizeEnemies", "mod_generator.openMabe", "mod_generator.fixWaterLoadingZones",
     "mod_generator.fixRapidsRespawn", "mod_generator.makeExefsPatches",
     // las_headless.py main(), after mod_generator
-    "shopsanity.apply", "trendsanity.apply", "pets.apply", "souls.apply", "triforce.apply", "pots.apply",
+    "shopsanity.apply", "trendsanity.apply", "pets.apply", "wallet.apply", "souls.apply", "triforce.apply", "pots.apply",
     "las_headless.write_room", "entrance_logic.raft_shop_to_dock", "dungeon_gen._fix_room", "escape_bottle.apply",
     "hint_sheet.apply", "seed_hints._owl_flows", "souls.write_spots", "triforce.write_spots", "digs.apply",
     "underwater.apply", "seashell_spots.apply", "apple_trees.apply", "keysanity_text.apply", "roam.write",
@@ -94,6 +94,7 @@ bool build_step_runs(const char *name, const Decisions &d) {
         return s && (!strcmp(s, "vanilla") || !strcmp(s, "random"));
     }
     if (n == "trendsanity.apply") return truthy(d, "trendsanity");
+    if (n == "wallet.apply") return truthy(d, "shuffle-wallet");
     if (n == "seed_hints._owl_flows") return truthy(d, "hints");
     if (n == "digs.apply") return truthy(d, "digs");
     if (n == "apple_trees.apply") return truthy(d, "apples");

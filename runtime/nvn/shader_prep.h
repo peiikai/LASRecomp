@@ -123,6 +123,9 @@ void shader_prep_boot(const char *romfs);
 // objects' format and the GPU / driver; a cache with another tag is discarded (rebuilt as the game runs)
 #define SHADER_CACHE_VERSION 1  // (bump when what goes into the caches changes meaning)
 void shader_cache_tag(char *out, size_t n, const char *gpu);       // gpu: device name, driver / OS version
+// The translator and the caches' format only, no build version: for a cache whose file names already say what it
+// holds (cache/spirv: a hash of the GLSL), so a release that leaves the translator alone keeps it (#1100)
+void shader_translator_tag(char *out, size_t n, const char *what);
 bool shader_cache_tag_ok(const char *tag_path, const char *tag);   // the cache's tag file says tag
 void shader_cache_tag_write(const char *tag_path, const char *tag);  // (written atomically)
 bool shader_cache_write(const char *path, const void *data, size_t n);  // temp file + rename: never half-written
