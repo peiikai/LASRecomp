@@ -447,7 +447,9 @@ static bool seed_fits(ZipReader *z, const char *seed) {
         Entry e = classify(ze.name);
         if (e.kind != E_SEED || strcmp(e.seed, seed)) continue;
         bytes += (long long)ze.size;
-        if (++files > MAX_SEED_FILES || bytes > MAX_SEED_BYTES || ze.size > MAX_ENTRY) return false;
+        if (++files > MAX_SEED_FILES || bytes > MAX_SEED_BYTES || ze.size > MAX_ENTRY || ze.is_symlink ||
+            strlen(seed) + strlen(e.file) + 16 >= 700)  // (read_entry and import_seed's path, rando/<seed>.import/<file>)
+            return false;
     }
     return true;
 }
@@ -694,32 +696,41 @@ static bool backup_name(const char *n) {
     }
     return !strcmp(t, ".zip");
 }
-// By age when the clock has gone back: one named after keep (the backup just made, named by the clock now) was made
-// before the clock went back, so it is older than every one named before keep; each kind in name order
-static const char *g_prune_keep;
+// By age, oldest first. Names are local time (a daylight-saving or time-zone step back makes the newest sort first),
+// so by each file's modified time (UTC); one modified after now was made while the clock was ahead of where it is now
+// (a reset clock: every backup before the reset), older than every other, those in name order. Same time: by name.
+typedef struct { char name[64]; long long t; bool ahead; } Backup;
 static int prune_order(const void *a, const void *b) {
-    bool ahead_a = backup_order(a, g_prune_keep) > 0, ahead_b = backup_order(b, g_prune_keep) > 0;
-    return ahead_a != ahead_b ? (ahead_a ? -1 : 1) : backup_order(a, b);
+    const Backup *x = a, *y = b;
+    if (x->ahead != y->ahead) return x->ahead ? -1 : 1;
+    if (!x->ahead && x->t != y->t) return x->t < y->t ? -1 : 1;
+    return backup_order(x->name, y->name);
 }
 // The oldest backups past KEEP_BACKUPS removed; never keep (the one just made), and with the clock behind the
-// backups the earlier imports made while it was behind stay too (by age as prune_order has it, not by name alone)
+// backups the earlier imports made while it was behind stay too (by age as prune_order has it, not by name)
 static void prune_backups(const char *keep) {
     DIR *d = opendir(BACKUPS);
     if (!d) return;
     const char *keep_name = strrchr(keep, '/') ? strrchr(keep, '/') + 1 : keep;
-    char names[256][64];
+    static Backup b[256];
     int k = 0;
+    long long now = (long long)time(NULL);
     struct dirent *e;
     while ((e = readdir(d)) && k < 256)
-        if (backup_name(e->d_name) && strlen(e->d_name) < 64 && strcmp(e->d_name, keep_name))
-            snprintf(names[k++], 64, "%s", e->d_name);
+        if (backup_name(e->d_name) && strlen(e->d_name) < 64 && strcmp(e->d_name, keep_name)) {
+            char p[100];
+            snprintf(b[k].name, 64, "%s", e->d_name);
+            snprintf(p, sizeof p, BACKUPS "/%s", e->d_name);
+            b[k].t = file_mtime(p);
+            b[k].ahead = b[k].t > now;
+            k++;
+        }
     closedir(d);
     if (k < KEEP_BACKUPS) return;  // (k: the others; with the new one, KEEP_BACKUPS stay)
-    g_prune_keep = keep_name;
-    qsort(names, (size_t)k, 64, prune_order);
+    qsort(b, (size_t)k, sizeof *b, prune_order);
     for (int i = 0; i < k - (KEEP_BACKUPS - 1); i++) {
         char p[100];
-        snprintf(p, sizeof p, BACKUPS "/%s", names[i]);
+        snprintf(p, sizeof p, BACKUPS "/%s", b[i].name);
         remove(p);
     }
 }

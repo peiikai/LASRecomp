@@ -533,7 +533,7 @@ int main(void) {
         for (int i = 0; i < 25; i++) {
             char b[100];
             snprintf(b, sizeof b, "backups/saves-29991231-2359%02d.zip", i);
-            write_bytes(b, "old", 3, 0);
+            write_bytes(b, "old", 3, 4000000000LL + i);  // (made while the clock was ahead: modified after now too)
         }
         write_bytes("backups/saves-mine.zip", "mine", 4, 0);
         write_bytes("backups/saves-1.zip", "mine", 4, 0);  // (a player's own: sorts before every backup)
@@ -552,6 +552,33 @@ int main(void) {
             now += !strncmp(e->d_name, "saves-2", 7) && strncmp(e->d_name, "saves-2999", 10);
         if (d) closedir(d);
         CHECK(now == 2);  // (both backups dated now are kept, though they sort before the others by name)
+        CHECK(!exists("backups/saves-29991231-235906.zip") && exists("backups/saves-29991231-235907.zip"));
+    }
+
+    // ---- backups after a step back of the clock (daylight saving ends): one named an hour from now, made a minute
+    // ago, is newer than every one named before it and stays; the oldest go
+    {
+        char Q[300], b[100];
+        snprintf(Q, sizeof Q, "%s/Q", root);
+        mkdirs(Q);
+        chdir(Q);
+        write_save("save/save_0/savedata1.bin", 90, t0);
+        for (int i = 0; i < 25; i++) {
+            snprintf(b, sizeof b, "backups/saves-20231114-2213%02d.zip", i);
+            write_bytes(b, "old", 3, t0 + i);
+        }
+        time_t later = time(NULL) + 3600;
+        struct tm *tm = localtime(&later);
+        snprintf(b, sizeof b, "backups/saves-%04d%02d%02d-%02d%02d%02d.zip", tm->tm_year + 1900, tm->tm_mon + 1,
+                 tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec);
+        write_bytes(b, "recent", 6, (long long)time(NULL) - 60);
+        SavesInfo ci = {0};
+        CHECK(saves_inspect(cz, &ci, err, sizeof err));
+        unsigned take[1] = {0x2};
+        CHECK(saves_import(cz, &ci, take, err, sizeof err));
+        saves_info_free(&ci);
+        CHECK(exists(b) && count_files("backups") == 20);
+        CHECK(!exists("backups/saves-20231114-221306.zip") && exists("backups/saves-20231114-221307.zip"));
     }
 
     // ---- a manifest past its cap: not read (a crafted file never takes the memory), though the file is otherwise a

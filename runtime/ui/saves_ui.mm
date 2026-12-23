@@ -224,7 +224,7 @@ static std::vector<char> g_manual;  // per loose save: the player picked its slo
 static std::vector<std::string> g_from;  // per loose save: the dim column: its zip's name; for a file picked on its own
                                          // whose name another one has too, when it was saved (and #N where that's the same)
 static std::string saved_when(long long t) {
-    if (t <= 0) return "";
+    if (t < 315619200 || t > 4102358400LL) return "";  // (1980-2099, as runtime/saves.c set_mtime keeps)
     time_t tt = (time_t)t;
     struct tm tm;
 #ifdef _WIN32
