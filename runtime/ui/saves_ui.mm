@@ -672,10 +672,14 @@ void saves_popups(float s) {
         float w;
         bool any = game_list(g_here, g_export_take, sc, &w);
         ImGui::Spacing();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
-        ImGui::TextDisabled("%s", L("The seeds go in too, so they play anywhere."));
-        ImGui::PopTextWrapPos();
-        ImGui::Spacing();
+        bool seeds = false;  // (only Vanilla listed: no seed to go in)
+        for (int i = 0; i < g_here.n; i++) seeds |= *g_here.g[i].seed != 0;
+        if (seeds) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+            ImGui::TextDisabled("%s", L("The seeds go in too, so they play anywhere."));
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+        }
         int r = two_buttons("Export", "Cancel", any, w, esc);
         if (r == 1) {
             bool all = true;
