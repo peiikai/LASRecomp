@@ -2304,7 +2304,6 @@
 {"Deletes this mod's folder.", "이 모드의 폴더를 삭제합니다."},
 {"Yes, remove it", "예, 제거"},
 {"Deletes this mod's folder now.", "이 모드의 폴더를 지금 삭제합니다."},
-{"Keeps the mod.", "모드를 유지합니다."},
 {"Back to the list of mods.", "모드 목록으로 돌아갑니다."},
 {"Not used", "사용 안 함"},
 {"No mods yet", "아직 모드가 없습니다"},

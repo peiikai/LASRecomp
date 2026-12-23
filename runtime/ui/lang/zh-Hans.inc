@@ -2304,7 +2304,6 @@
 {"Deletes this mod's folder.", "删除此模组的文件夹。"},
 {"Yes, remove it", "是，移除"},
 {"Deletes this mod's folder now.", "立即删除此模组的文件夹。"},
-{"Keeps the mod.", "保留模组。"},
 {"Back to the list of mods.", "返回模组列表。"},
 {"Not used", "未使用"},
 {"No mods yet", "还没有模组"},

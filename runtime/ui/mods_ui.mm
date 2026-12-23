@@ -12,9 +12,10 @@
 #include "../mods.h"
 #include "i18n.h"
 #include "option_rows.h"
+#include "plastic.h"
 
 static int g_sel = -1;         // the mod whose rows are open (-1: the list)
-static bool g_confirm_remove;  // its Remove asked
+static bool g_confirm_remove;  // its Remove asked: the question is up (mods_page_popups)
 static std::string g_note;     // the last add's result
 static bool g_note_bad;
 
@@ -25,6 +26,7 @@ void mods_page_open(void) {
 }
 
 void mods_page_select(int i) { g_sel = i < mods_count() ? i : -1; }
+void mods_page_ask_remove(void) { g_confirm_remove = g_sel >= 0; }
 
 bool mods_page_took_back(void) {
     if (g_confirm_remove) { g_confirm_remove = false; return true; }
@@ -106,6 +108,49 @@ bool mods_page_busy(void) {
 bool mods_page_busy(void) { return false; }
 #endif
 
+// Remove's question, in the menus' look over the page (user 2026-12-23: a dialog, not rows swapped in place; the
+// controller's cursor starts on Cancel). B / Esc are the launcher's: mods_page_took_back answers Cancel, and the
+// dialog closes on the next frame.
+void mods_page_popups(float s, ImFont *title_font) {
+    bool want = g_confirm_remove && g_sel >= 0 && g_sel < mods_count();
+    if (want && !ImGui::IsPopupOpen("##modremove")) ImGui::OpenPopup("##modremove");
+    ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.8f, 760 * s), 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * s, 28 * s));
+    bool open = ImGui::BeginPopupModal("##modremove", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PopStyleVar();
+    if (!open) return;
+    if (!want) {
+        g_confirm_remove = false;
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    const Mod *m = mods_at(g_sel);
+    ImGui::PushTextWrapPos(0);
+    if (title_font) ImGui::PushFont(title_font);
+    ImGui::TextColored(plastic_col(plastic_theme().title), "%s", m->name);
+    if (title_font) ImGui::PopFont();
+    ImGui::Spacing();
+    ImGui::TextColored(plastic_col(plastic_theme().text_dim), "%s", L("Deletes this mod's folder now."));
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 14 * s));
+    float bw = 300 * s, gap = 20 * s;
+    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();  // (Cancel: a delete isn't the default)
+    ImGui::SetItemDefaultFocus();
+    if (ImGui::Button(L("Cancel"), ImVec2(bw, 44 * s))) g_confirm_remove = false, ImGui::CloseCurrentPopup();
+    ImGui::SameLine(0, gap);
+    if (ImGui::Button(L("Yes, remove it"), ImVec2(bw, 44 * s))) {
+        mods_remove(g_sel);
+        g_sel = -1, g_confirm_remove = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 // what the row of a mod says about it
 static std::string mod_desc(const Mod *m) {
     std::string d;
@@ -147,16 +192,8 @@ bool mods_page_rows(SDL_Window *win) {
         if (opt_button("Move up", "Its files win over the mods below it.")) mods_move(g_sel, -1), g_sel--;
         if (g_sel == mods_count() - 1) opt_disable_next();
         if (opt_button("Move down", "The mods above it win where they change the same files.")) mods_move(g_sel, 1), g_sel++;
-        if (!g_confirm_remove) {
-            if (opt_button("Remove", "Deletes this mod's folder.")) g_confirm_remove = true;
-        } else {
-            if (opt_button("Yes, remove it", "Deletes this mod's folder now.")) {
-                mods_remove(g_sel);
-                g_sel = -1, g_confirm_remove = false;
-            }
-            if (opt_button("Cancel", "Keeps the mod.")) g_confirm_remove = false;
-        }
-        if (g_sel >= 0 && opt_button("Back", "Back to the list of mods.")) g_sel = -1;
+        if (opt_button("Remove", "Deletes this mod's folder.")) g_confirm_remove = true;  // (the question: mods_page_popups)
+        if (opt_button("Back", "Back to the list of mods.")) g_sel = -1;
         return false;
     }
 

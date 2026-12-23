@@ -2,11 +2,15 @@
 #pragma once
 
 typedef struct SDL_Window SDL_Window;
+struct ImFont;
 
 void mods_page_open(void);  // the page is opened: the list read again
 void mods_page_select(int i);  // (tests: mod i's own rows open)
+void mods_page_ask_remove(void);  // (tests: its Remove question up)
 // its rows, between opt_begin and opt_end; true when Open mods folder was pressed (the launcher shows the folder)
 bool mods_page_rows(SDL_Window *win);
+// the page's dialogs (Remove's question), after opt_end inside the page's window; title_font: the dialog's title
+void mods_page_popups(float s, ImFont *title_font);
 // a zip is being added (Add mod...): the page stays open until it's in the list - leaving it (Play, a data folder
 // move, Quit) would start the game without it or copy a half-unpacked folder
 bool mods_page_busy(void);

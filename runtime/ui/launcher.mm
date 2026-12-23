@@ -2672,7 +2672,7 @@ extern "C" void launcher_run(const char *root) {
     Page page = status.empty() ? MAIN : SETUP;
     bool play = false;
     // LARECOMP_LAUNCHER_SHOT=<frame>[:<page>] (test): save build/launcher.png at that frame and exit; page:
-    // settings[:<tab>] / rando / mods[:<n>] / askdelete / setup / extracting / preparing / skipask / recompiling / tip / aspect / notice /
+    // settings[:<tab>] / rando / mods[:<n>[:remove]] / askdelete / setup / extracting / preparing / skipask / recompiling / tip / aspect / notice /
     // skipmenu (Skip ReAwakening Menu's bar, with skip_menu = 1)
     long shot_at = getenv("LARECOMP_LAUNCHER_SHOT") ? atol(getenv("LARECOMP_LAUNCHER_SHOT")) : 0, frame = 0;
     if (shot_at) {
@@ -2687,6 +2687,7 @@ extern "C" void launcher_run(const char *root) {
         if (pg && !strncmp(pg + 1, "mods", 4)) {  // mods[:<n>]: the Mods page (n: mod n's own rows)
             page = MODS, open_mods_page(g_root);
             if (pg[5] == ':') mods_page_select(atoi(pg + 6));
+            if (strstr(pg, ":remove")) mods_page_ask_remove();  // mods:<n>:remove: its Remove question
         }
         if (pg && !strcmp(pg + 1, "preparing")) page = SETUP, prep_progress(666, 1585), set_job(LN("Preparing shaders"));
         if (pg && !strcmp(pg + 1, "skipmenu")) prep_progress(666, 1585);  // (Skip ReAwakening Menu's bar: skip_menu = 1)
@@ -3414,6 +3415,7 @@ extern "C" void launcher_run(const char *root) {
 #endif
                 }
                 opt_end();
+                mods_page_popups(sc, g_font_menu);
                 if (!typing && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
                                 ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
                     back = !mods_page_took_back() || back;

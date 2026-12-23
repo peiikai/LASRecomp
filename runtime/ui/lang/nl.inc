@@ -2304,7 +2304,6 @@
 {"Deletes this mod's folder.", "Verwijdert de map van deze mod."},
 {"Yes, remove it", "Ja, verwijderen"},
 {"Deletes this mod's folder now.", "Verwijdert de map van deze mod nu."},
-{"Keeps the mod.", "Houdt de mod."},
 {"Back to the list of mods.", "Terug naar de lijst met mods."},
 {"Not used", "Niet gebruikt"},
 {"No mods yet", "Nog geen mods"},

@@ -2304,7 +2304,6 @@
 {"Deletes this mod's folder.", "Supprime le dossier de ce mod."},
 {"Yes, remove it", "Oui, le retirer"},
 {"Deletes this mod's folder now.", "Supprime le dossier de ce mod maintenant."},
-{"Keeps the mod.", "Garde le mod."},
 {"Back to the list of mods.", "Retour à la liste des mods."},
 {"Not used", "Non utilisé"},
 {"No mods yet", "Aucun mod pour l'instant"},

@@ -2304,7 +2304,6 @@
 {"Deletes this mod's folder.", "この MOD のフォルダを削除します。"},
 {"Yes, remove it", "はい、削除する"},
 {"Deletes this mod's folder now.", "この MOD のフォルダを今すぐ削除します。"},
-{"Keeps the mod.", "MOD を残します。"},
 {"Back to the list of mods.", "MOD の一覧に戻ります。"},
 {"Not used", "未使用"},
 {"No mods yet", "MOD はまだありません"},

@@ -2304,7 +2304,6 @@
 {"Deletes this mod's folder.", "Удаляет папку этого мода."},
 {"Yes, remove it", "Да, удалить"},
 {"Deletes this mod's folder now.", "Удаляет папку этого мода сейчас."},
-{"Keeps the mod.", "Оставляет мод."},
 {"Back to the list of mods.", "Назад к списку модов."},
 {"Not used", "Не используется"},
 {"No mods yet", "Модов пока нет"},
