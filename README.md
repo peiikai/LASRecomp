@@ -304,7 +304,8 @@ without touching the installed game, your game files or your saves.
 - **[@kryptalivian](https://github.com/kryptalivian)** - local achievements, with a history log and in-game popups (#864)
 - **[@OtokySan](https://github.com/OtokySan)** - less graphics memory on Mac and iOS: Metal reuses finished uniform buffers instead of making new ones (#975)
 - **[@mamcjr](https://github.com/mamcjr)** - the right colours in Mabe Village's phone booth on Mali phones whose driver allows only 16 vertex bindings (#1075), and Android on Vulkan 1.1 and 1.2 drivers that have the extensions for 1.3 (#1078)
-- **[@7akeem0](https://github.com/7akeem0)** - sharp text and menu panels at 1620p and above, drawn from the game's own fonts (#1098)
+- **[@7akeem0](https://github.com/7akeem0)** - sharp text and menu panels at 1620p and above, drawn from the game's own fonts (#1098), and Arabic letter shaping and right-to-left text for language mods (#1095)
+- **[@victoria4dx](https://github.com/victoria4dx)** - faster memory loops, with AVX-512 versions for newer CPUs (#1124, and the same in ReTri, peiikai/ReTri#310)
 
 **Mobile ports** - special thanks to the people who brought the game to phones and tablets:
 - Android: **[@Nycolazs](https://github.com/Nycolazs)** ([LASRecomp-Android-Plus](https://github.com/Nycolazs/LASRecomp-Android-Plus))
