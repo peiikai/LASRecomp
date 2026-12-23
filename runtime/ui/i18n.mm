@@ -386,7 +386,10 @@ void i18n_glyph_text(const char *s) {
     g_extra_gen++;
 }
 
-void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel) {
+#define K_OTHER_CJK 0.78f
+#define K_OTHER_KO 0.88f
+#define K_OTHER_IN_KO 0.88f
+void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel, bool other_scripts_small) {
     int lang = i18n_lang();
     // this language's script first (its glyphs: kanji in Japanese, hanzi in Chinese), then the others (the language
     // names in the Language row); a glyph comes from the first font that has it
@@ -410,6 +413,15 @@ void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel) {
         // a script's own font a little smaller than its size: CJK fonts fill their em, Baloo 2 doesn't (Cyrillic's
         // letters are Latin-sized: nearly the same size, on the same baseline)
         float r = order[i] == k_cyrillic ? 1 - (1 - rel) * 0.4f : rel;
+        // another script than the menus' (a mod's name, a language's name) next to Latin capitals: CJK glyphs fill
+        // their em, capitals don't - about the capitals' size (the Korean font draws its glyphs smaller already)
+        // (only where the menus are Latin or Cyrillic: in a CJK language one name's glyphs come from its own font and
+        // another's, which must stay one size)
+        if (other_scripts_small && (!own || own == k_cyrillic) && order[i] != k_cyrillic)
+            r *= order[i] == k_korean ? K_OTHER_KO : K_OTHER_CJK;
+        // in Korean the hanja come from the Korean font, which draws them smaller: a name's other CJK glyphs to its size
+        else if (other_scripts_small && own == k_korean && order[i] != k_korean && order[i] != k_cyrillic)
+            r *= K_OTHER_IN_KO;
         cfg.GlyphOffset.y = order[i] == k_cyrillic ? 0 : size * (1 - r) * 0.35f;
         atlas->AddFontFromMemoryTTF(ff.data, ff.size, size * r, &cfg, i18n_glyph_ranges());
     }

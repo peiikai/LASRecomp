@@ -13,6 +13,7 @@
 #include "i18n.h"
 #include "option_rows.h"
 #include "plastic.h"
+#include "imgui_internal.h"  // (SetFocusID)
 
 static int g_sel = -1;         // the mod whose rows are open (-1: the list)
 static bool g_confirm_remove;  // its Remove asked: the question is up (mods_page_popups)
@@ -111,9 +112,11 @@ bool mods_page_busy(void) { return false; }
 // Remove's question, in the menus' look over the page (user 2026-12-23: a dialog, not rows swapped in place; the
 // controller's cursor starts on Cancel). B / Esc are the launcher's: mods_page_took_back answers Cancel, and the
 // dialog closes on the next frame.
-void mods_page_popups(float s, ImFont *title_font) {
+void mods_page_popups(float s, ImFont *title_font, ImFont *body_font) {
     bool want = g_confirm_remove && g_sel >= 0 && g_sel < mods_count();
-    if (want && !ImGui::IsPopupOpen("##modremove")) ImGui::OpenPopup("##modremove");
+    static int fresh;      // frames left to put the cursor on Cancel (the first, auto-sized frame of a popup isn't drawn)
+    static bool keep_lit;  // the cursor shown until the mouse moves (ImGui hides it on any mouse event)
+    if (want && !ImGui::IsPopupOpen("##modremove")) ImGui::OpenPopup("##modremove"), fresh = 2, keep_lit = true;
     ImVec2 ds = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.8f, 760 * s), 0));
@@ -129,6 +132,7 @@ void mods_page_popups(float s, ImFont *title_font) {
         return;
     }
     const Mod *m = mods_at(g_sel);
+    if (body_font) ImGui::PushFont(body_font);  // (the buttons' text fits them, as in the launcher's other questions)
     ImGui::PushTextWrapPos(0);
     if (title_font) ImGui::PushFont(title_font);
     ImGui::TextColored(plastic_col(plastic_theme().title), "%s", m->name);
@@ -139,15 +143,31 @@ void mods_page_popups(float s, ImFont *title_font) {
     ImGui::Dummy(ImVec2(0, 14 * s));
     float bw = 300 * s, gap = 20 * s;
     ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
-    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();  // (Cancel: a delete isn't the default)
-    ImGui::SetItemDefaultFocus();
-    if (ImGui::Button(L("Cancel"), ImVec2(bw, 44 * s))) g_confirm_remove = false, ImGui::CloseCurrentPopup();
+    // drawn lit while the cursor is on it and the mouse hasn't moved (the cursor isn't shown until a pad or key moves it)
+    static ImGuiID cancel_id;
+    bool lit = keep_lit && (fresh > 0 || !cancel_id || ImGui::GetFocusID() == cancel_id);
+    if (lit) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+    if (ImGui::Button(L("Cancel"), ImVec2(bw, 54 * s))) g_confirm_remove = false, ImGui::CloseCurrentPopup();
+    if (lit) ImGui::PopStyleColor();
+    cancel_id = ImGui::GetItemID();
+    ImGui::SetItemDefaultFocus();  // (after the item: it names the last one, and a popup's first focus goes to it)
+    // Cancel focused and shown lit from the start (a delete isn't the default; user 2026-12-23: a default highlighted
+    // for controllers), as menu.mm's notice puts its cursor
+    // (and again whenever the page behind takes the focus: its first row asks for it on the frames after it opens)
+    if (fresh > 0 || GImGui->NavWindow != ImGui::GetCurrentWindow()) {
+        ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+        if (fresh > 0) fresh--;
+    }
+    ImVec2 md = ImGui::GetIO().MouseDelta;
+    if (md.x != 0 || md.y != 0 || ImGui::IsMouseClicked(0)) keep_lit = false;
+    if (keep_lit) ImGui::SetNavCursorVisible(true);
     ImGui::SameLine(0, gap);
-    if (ImGui::Button(L("Yes, remove it"), ImVec2(bw, 44 * s))) {
+    if (ImGui::Button(L("Yes, remove it"), ImVec2(bw, 54 * s))) {
         mods_remove(g_sel);
         g_sel = -1, g_confirm_remove = false;
         ImGui::CloseCurrentPopup();
     }
+    if (body_font) ImGui::PopFont();
     ImGui::EndPopup();
 }
 

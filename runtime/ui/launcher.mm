@@ -2444,9 +2444,9 @@ static void load_fonts(void) {
         bool b2 = p == own.c_str() || getenv("LARECOMP_LAUNCHER_FONT");
         float rel = b2 ? 0.8f : 1;
         g_font_small = io.Fonts->AddFontFromFileTTF(p, 30 * (b2 ? 1.75f : 1), NULL, i18n_glyph_ranges());
-        i18n_merge_fonts(io.Fonts, 30 * (b2 ? 1.75f : 1), rel);
+        i18n_merge_fonts(io.Fonts, 30 * (b2 ? 1.75f : 1), rel, true);
         g_font_menu = io.Fonts->AddFontFromFileTTF(p, 52 * (b2 ? 1.85f : 1), NULL, i18n_glyph_ranges());
-        i18n_merge_fonts(io.Fonts, 52 * (b2 ? 1.85f : 1), rel);
+        i18n_merge_fonts(io.Fonts, 52 * (b2 ? 1.85f : 1), rel, true);
         g_font_title = io.Fonts->AddFontFromFileTTF(p, 92 * (b2 ? 2.3f : 1), NULL, title_ranges);
     }
     if (!g_font_menu) g_font_small = g_font_menu = g_font_title = io.Fonts->AddFontDefault();
@@ -3415,7 +3415,7 @@ extern "C" void launcher_run(const char *root) {
 #endif
                 }
                 opt_end();
-                mods_page_popups(sc, g_font_menu);
+                mods_page_popups(sc, g_font_menu, g_font_small);
                 if (!typing && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
                                 ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
                     back = !mods_page_took_back() || back;
