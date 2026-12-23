@@ -113,7 +113,10 @@ void missing(const char *en) {
 }
 }  // namespace
 
-int i18n_lang(void) {
+// (the setting is read again only between frames, at i18n_fonts_stale: a change in the middle of a frame - the
+// Language row - would draw the rest of it in the new language with the old fonts, "?" for every glyph they lack,
+// and that frame stays up while the next one builds the new fonts, long enough to see for CJK on a phone, #1099)
+static void relatch(void) {
     if (g_lang < 0 || g_lang_setting != g_settings.language) {
         g_lang_setting = g_settings.language;
         const char *code = settings_menu_language();
@@ -122,6 +125,10 @@ int i18n_lang(void) {
         for (int i = 1; i < N_LANGUAGES; i++)
             if (!strcmp(code, g_language_codes[i])) g_lang = i;
     }
+}
+
+int i18n_lang(void) {
+    if (g_lang < 0) relatch();
     return g_lang;
 }
 
@@ -392,6 +399,7 @@ void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel) {
 
 bool i18n_fonts_stale(ImFontAtlas *atlas) {
     static std::unordered_map<ImFontAtlas *, int> built;
+    relatch();
     int lang = i18n_lang();
     auto it = built.find(atlas);
     if (it != built.end() && it->second == lang) return false;
