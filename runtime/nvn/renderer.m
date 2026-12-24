@@ -2560,13 +2560,16 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     uint8_t *dst = (uint8_t *)(uintptr_t)at;
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
     memcpy(dst, src, e->size);
+    // (one read of the original: the pristine image is taken from it before the merge. Read again after it, a store
+    // the game made in between left the copy's old word looking like the GPU's, and the write-back put it over the
+    // CPU's newer one - the review of #1137)
+    if (keep) memcpy(dst + e->size, dst, e->size);
     if (keep && old && old_p) {
         uint64_t kept = rs_merge_words(dst, (const uint8_t *)(uintptr_t)old, (const uint8_t *)(uintptr_t)old_p, e->size);
         if (kept) { static int n; if (n++ < 20 || ENV("LARECOMP_LOG_BINDS")) LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame()); }
     }
     e->copy = at;
-    if (keep) { e->pristine = at + e->size; memcpy((void *)(uintptr_t)e->pristine, src, e->size); }
-    else e->pristine = 0;
+    e->pristine = keep ? at + e->size : 0;
     e->hash = h, e->gen = snap_gen;
     return e->copy;
 }
@@ -2589,11 +2592,17 @@ static bool rs_seq_done(uint64_t seq, bool wait) {  // (false: still being recor
     [c waitUntilCompleted];
     return true;
 }
+static volatile uint64_t rs_wb_lo, rs_wb_hi;  // (rs_write_back's store into an evicted range: not the CPU's, renderer_watch_fault)
 static bool rs_write_back(RangeState *e, bool wait, const char *why, uint64_t f) {
     if (!e->copy || !e->pristine) return true;  // (no GPU state: in place, or a draw-only copy)
     if (!rs_seq_done(e->seq, wait)) return false;
-    if (f - e->frame > 600) return true;
+    if (f - e->frame > 600 || e->level != rs_level_gen) return true;  // (or bound before a level change: freed with it)
+    // (the store can fault on a page the watch armed for a page-mate: the handler only opens the page for a store in
+    // [rs_wb_lo, rs_wb_hi). Counted as the CPU's, it marked the victim and, through rs_rewrites, its page-mates, which
+    // could copy a GPU output beside it - BowWow's spikes, see renderer_watch_fault)
+    rs_wb_lo = e->addr, rs_wb_hi = e->addr + e->size;
     uint64_t n = rs_merge_words((uint8_t *)(uintptr_t)e->addr, (const uint8_t *)(uintptr_t)e->copy, (const uint8_t *)(uintptr_t)e->pristine, e->size);
+    rs_wb_lo = rs_wb_hi = 0;
     if (n) {
         static int logged;
         if (logged++ < 20 || ENV("LARECOMP_LOG_BINDS"))
@@ -2707,6 +2716,7 @@ bool renderer_watch_fault(uint64_t fa) {
     // only by a range already copied for stores of its own (rs_rewrites: the big list, rewritten every frame, a
     // frame or two before its neighbours). LARECOMP_LOG_BINDS: "[snap] ... never inside" shows what this marked by
     // neighbourhood.
+    if (fa >= rs_wb_lo && fa < rs_wb_hi) return true;  // (rs_write_back's own store: the page opened, nothing marked)
     int x = -1;
     for (int k = 0; k < nrs; k++) if (fa >= rs_tab[k].addr && fa < rs_tab[k].addr + rs_tab[k].size) { x = k; break; }
     if (x >= 0) {

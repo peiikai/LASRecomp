@@ -747,6 +747,19 @@ int main(int argc, char **argv) {
     rs_tab[pb].frame = frame - 1;  // every other entry bound in the last 600 frames: the copied range goes after all
     uint64_t V = HEAP_BASE + (6ull << 20) + 65536 + 16384;
     assert(snap_storage(V, 256, true) != V && rs_tab[ca].addr == V);
+    // 8f. a copy bound before a level change gets no write-back: the game may have freed the range with the level
+    RangeState *ev = &rs_tab[ca];
+    assert(ev->copy && ev->pristine);
+    uint8_t *v = heap_mem + (6ull << 20) + 65536 + 16384;
+    memset((void *)(uintptr_t)ev->copy, 0x5a, 4);  // the GPU writes word 0 of its copy
+    uint8_t v0 = v[0];
+    frame++;
+    level = "MoriblinCave";
+    for (int i = 0; i < nrs; i++) rs_tab[i].frame = frame - 1;
+    ev->frame = frame - 5;
+    uint64_t U = HEAP_BASE + (6ull << 20) + 65536 + 20480;
+    assert(snap_storage(U, 256, true) != U && ev->addr == U && v[0] == v0);
+    level = "Field";
     // 9. the game grows its heap into the ring: off, everything in place from then on
     heap_size = snap_base + 4096;
     assert(snap_storage(A, 32640, true) == A && snap_state == 0 && snap_ring_end() == 0);
@@ -756,7 +769,7 @@ int main(int argc, char **argv) {
     assert(!snap_on() && snap_state == -1);
     heap_size = 8ull << 20;
     assert(snap_on() && snap_base == (8ull << 20) && commits == 2 && nrs == 0);
-    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (the GPU's bytes written back, never a range bound this frame, copied ranges last), heap growth, reboot");
+    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (the GPU's bytes written back, never a range bound this frame, copied ranges last, none across a level change), heap growth, reboot");
 }
 '''
 # gmap_build: the fast-copy table and the store report's bit mapping. A store's report bit is the TABLE ENTRY it lands

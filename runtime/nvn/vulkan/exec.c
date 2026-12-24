@@ -3330,6 +3330,10 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     uint8_t *dst = (uint8_t *)(uintptr_t)at;
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
     memcpy(dst, src, e->size);
+    // (one read of the original: the pristine image is taken from it before the merge. Read again after it, a store
+    // the game made in between left the copy's old word looking like the GPU's, and the write-back put it over the
+    // CPU's newer one - the review of #1137)
+    if (keep) memcpy(dst + e->size, dst, e->size);
     if (keep && old && old_p) {
         // (dst holds the original: a word the GPU changed in the old copy that the CPU didn't takes the GPU's word)
         uint64_t kept = rs_merge_words(dst, (const uint8_t *)(uintptr_t)old, (const uint8_t *)(uintptr_t)old_p, e->size);
@@ -3343,8 +3347,7 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     }
     heap_clean(at, e->size);  // (with the GPU's kept bytes in)
     e->copy = at;
-    if (keep) { e->pristine = at + e->size; memcpy((void *)(uintptr_t)e->pristine, src, e->size); }
-    else e->pristine = 0;
+    e->pristine = keep ? at + e->size : 0;
     e->hash = h, e->gen = snap_gen;
     stat_snap_bytes += e->size;
     stat_snap_copies++;
@@ -3366,7 +3369,7 @@ static bool rs_write_back(RangeState *e, bool wait, const char *why, uint64_t f)
         wait_why = "storage snapshot write-back";
         vk_wait_seq(e->seq);
     }
-    if (f - e->frame > 600) return true;
+    if (f - e->frame > 600 || e->level != rs_level_gen) return true;  // (or bound before a level change: freed with it)
     if (heap_noncoherent()) plat_cache_op(e->copy, e->size * 2, true);  // (the GPU's writes, not stale CPU lines)
     uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
     const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy, *p = (const uint8_t *)(uintptr_t)e->pristine;
