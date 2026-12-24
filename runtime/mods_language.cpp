@@ -194,7 +194,7 @@ extern "C" void mods_language_boot(const char *exefs) {
     mods_scan();
     for (int i = 0; i < mods_count(); i++) {
         const Mod *m = mods_at(i);
-        if (!m->on || !m->lang[0] || !mods_game_ok(m)) continue;
+        if (!m->on || !m->lang[0] || !mods_usable(m)) continue;
         if (m->lang_why[0]) continue;  // (mods_mount logs it, once)
         ModsLangCheck c;
         if (!mods_language_result(m, &c)) continue;  // (the scan's check, not run again; failed ones are logged above)

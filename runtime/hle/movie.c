@@ -224,7 +224,7 @@ static void ex_set_data_source(Cpu *c) {
     if (!path || !*path) { c->x[0] = 1; return; }
     // "rom:/region_common/movie/title.webm" -> extracted/romfs/region_common/movie/title.webm
     const char *rel = path && strstr(path, ":/") ? strstr(path, ":/") + 2 : path;
-    char host[1024];
+    char host[1500];  // (a mod's file: its romfs folder and the path in it, up to 1400 bytes: runtime/mods.c)
     if (!rel || !mods_romfs_file(rel, host, sizeof host))  // (a mod's movie: runtime/mods.h)
         snprintf(host, sizeof host, "%s/%s", g_romfs_dir, rel ? rel : "");
     LOG("[movie] open %s -> %s\n", path ? path : "(null)", host);

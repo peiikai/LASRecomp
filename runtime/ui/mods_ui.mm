@@ -260,7 +260,7 @@ bool mods_page_rows(SDL_Window *win) {
         std::string d = mod_desc(m);
         i18n_glyph_text(m->name), i18n_glyph_text(d.c_str());
         i18n_glyph_text(i18n_upper(m->name).c_str());  // (the row draws it in capitals too)
-        bool ok = mods_game_ok(m) && m->romfs[0] && !m->lang_why[0];
+        bool ok = mods_usable(m) && m->romfs[0] && !m->lang_why[0];
         const char *v = !m->on ? L("Off") : ok ? L("On") : L("Not used");
         if (m->on && !ok) opt_warn_next();
         opt_shown_next();
