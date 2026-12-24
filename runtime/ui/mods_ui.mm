@@ -10,6 +10,7 @@
 
 #include "../i18n_mark.h"
 #include "../mods.h"
+#include "../settings.h"  // (the language names)
 #include "i18n.h"
 #include "option_rows.h"
 #include "plastic.h"
@@ -22,6 +23,7 @@ static std::string g_note;     // the last add's result
 static bool g_note_bad;
 
 void mods_page_open(void) {
+    mods_language_init();  // (language mods checked: their font, right-to-left)
     g_sel = -1, g_confirm_remove = false, g_note.clear();
     if (!mods_page_busy()) mods_clean_adding();  // (left by an import the window was closed during)
     mods_scan();
@@ -194,6 +196,30 @@ static std::string mod_desc(const Mod *m) {
     if (!mods_game_ok(m)) d += std::string("\n") + L("Made for another game version:") + " " + m->games;
     if (m->exefs) d += std::string("\n") + L("Its exefs code patches aren't used yet.");
     if (m->bad_json) d += std::string("\n") + L("Its mod.json couldn't be read.");
+    if (m->lang[0]) {  // a language mod (mods.h): the game plays in it while it's on
+        const char *name = m->lang;
+        for (int k = 0; k < N_LANGUAGES; k++)
+            if (!strcmp(g_language_codes[k], m->lang)) name = g_language_endonyms[k];
+        char t[400];
+        snprintf(t, sizeof t, L("Language: it takes the place of the game's %s text. While it's on, the game is in this "
+                                "language, whatever Settings says."), name);
+        d += std::string("\n") + (m->lang_name[0] ? std::string(m->lang_name) + ". " : std::string()) + t;
+    }
+    if (m->lang_why[0]) {  // (mods_language.cpp's reasons, in English: shown in the menus' language)
+        int n = 0;
+        if (sscanf(m->lang_why, "its font lacks %d", &n) == 1) {
+            char t[200];
+            snprintf(t, sizeof t, L("Not used: its font lacks %d characters its text needs."), n);
+            d += std::string("\n") + t;
+        } else if (strstr(m->lang_why, "font can't be used"))  // (CFF / not TrueType / too big: mods_language.cpp)
+            d += std::string("\n") + L("Not used: its font isn't one the game can draw. It needs a TrueType .ttf font.");
+        else if (strstr(m->lang_why, "other than Arabic"))
+            d += std::string("\n") + L("Not used: right-to-left text other than Arabic isn't supported yet.");
+        else if (strstr(m->lang_why, "message files"))
+            d += std::string("\n") + L("Not used: its message files couldn't be read.");
+        else
+            d += std::string("\n") + L("Not used: no font has the characters its text needs.");
+    }
     if (m->on && m->over[0]) {
         d += std::string("\n") + L("Overlaps with:") + " " + m->over;
         if (m->shadowed) {
@@ -234,7 +260,7 @@ bool mods_page_rows(SDL_Window *win) {
         std::string d = mod_desc(m);
         i18n_glyph_text(m->name), i18n_glyph_text(d.c_str());
         i18n_glyph_text(i18n_upper(m->name).c_str());  // (the row draws it in capitals too)
-        bool ok = mods_game_ok(m) && m->romfs[0];
+        bool ok = mods_game_ok(m) && m->romfs[0] && !m->lang_why[0];
         const char *v = !m->on ? L("Off") : ok ? L("On") : L("Not used");
         if (m->on && !ok) opt_warn_next();
         opt_shown_next();
