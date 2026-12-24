@@ -2345,3 +2345,4 @@
 {"Not used: its message files couldn't be read.", "사용 안 함: 텍스트 파일을 읽을 수 없습니다."},
 {"Not used: no font has the characters its text needs.", "사용 안 함: 텍스트에 필요한 문자가 있는 글꼴이 없습니다."},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "모드를 추가할 수 없습니다: zip 안의 파일 이름이 Windows가 장치용으로 예약한 이름(NUL, CON, COM1...)입니다. 이름을 바꾼 뒤 zip을 다시 추가하세요."},
+{"1 file", "파일 1개"},

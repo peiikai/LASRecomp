@@ -2345,3 +2345,4 @@
 {"Not used: its message files couldn't be read.", "Niet gebruikt: de tekstbestanden konden niet worden gelezen."},
 {"Not used: no font has the characters its text needs.", "Niet gebruikt: geen lettertype heeft de tekens die de tekst nodig heeft."},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "Kon de mod niet toevoegen: een bestand in de zip heeft een naam die Windows voor apparaten reserveert (NUL, CON, COM1...). Geef het een andere naam en voeg de zip opnieuw toe."},
+{"1 file", "1 bestand"},

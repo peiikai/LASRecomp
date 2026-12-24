@@ -3404,7 +3404,7 @@ extern "C" void launcher_run(const char *root) {
                 ImGui::Spacing();
                 // the controller's cursor starts on the first row (not the X), a few frames while the window lays out
                 static int seen_frame = -10, focus_first;
-                if (seen_frame != ImGui::GetFrameCount() - 1) focus_first = 4;
+                if (seen_frame != ImGui::GetFrameCount() - 1 || mods_page_refocus()) focus_first = 4;
                 seen_frame = ImGui::GetFrameCount();
                 opt_focus_first(focus_first > 0 && focus_first--);
                 opt_begin("##modlist", sc);
@@ -3496,7 +3496,7 @@ extern "C" void launcher_run(const char *root) {
 
                 // the controller's cursor starts on the first row (not the X), a few frames while the window lays out
                 static int seen_frame = -10, focus_first;  // (not drawn last frame: the window has just opened)
-                if (seen_frame != ImGui::GetFrameCount() - 1) focus_first = 4;
+                if (seen_frame != ImGui::GetFrameCount() - 1 || mods_page_refocus()) focus_first = 4;
                 seen_frame = ImGui::GetFrameCount();
                 auto first_row = [&] {
                     if (focus_first > 0 && focus_first--) ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());

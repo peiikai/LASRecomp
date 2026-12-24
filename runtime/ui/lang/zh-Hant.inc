@@ -2345,3 +2345,4 @@
 {"Not used: its message files couldn't be read.", "未使用：無法讀取其文字檔案。"},
 {"Not used: no font has the characters its text needs.", "未使用：沒有字型包含其文字所需的字元。"},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "無法新增模組：zip 中有檔案使用了 Windows 為裝置保留的名稱（NUL、CON、COM1 等）。請重新命名後再次新增該 zip。"},
+{"1 file", "1 個檔案"},
