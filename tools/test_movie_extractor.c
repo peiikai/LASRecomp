@@ -38,6 +38,7 @@ Settings g_settings = {.movie_audio = true};
 volatile int g_inject_plus;
 uint64_t input_buttons_now(void) { return 0; }
 uint64_t guest_sym(const char *name) { return 0; }
+bool mods_romfs_file(const char *rel, char *out, size_t cap) { return false; }  // (no mods: runtime/mods.h)
 void guest_call(Cpu *c, uint64_t address) { assert(!"No decoder events in the fixture"); }
 void run_timer_ending_movie(void) {}
 void run_timer_title(void) {}  // (runtime/hle/run_timer.c: the run timer's end)

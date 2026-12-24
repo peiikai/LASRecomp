@@ -16,6 +16,7 @@ static uint64_t g_pc;      // a crash's host pc (0: a FATAL)
 int rt_romfs_files = -1;   // the game's own RomFS files (runtime/services/fs.c; -1: not read yet)
 uint64_t rt_romfs_bytes;   // their sizes summed (issue #391: one damaged file, every file there)
 int rt_romfs_missing;      // the game's files not found by name and size (#391: a renamed file keeps count and bytes)
+char rt_mods_on[512];     // the mods that were on, by name (runtime/mods.c; "": none)
 enum { ROMFS_FILES = 3836 };  // (every supported version: runtime/ui/launcher.mm counts the same)
 
 void rt_fatal_msg(const char *fmt, ...) {
@@ -72,23 +73,28 @@ bool rt_fatal_is_driver(void) { return in_gpu_driver(g_pc) || has("VK_") || has(
 void rt_crash_explain(char *out, size_t n, const char *log_path) {
     static const char *const report = "Please report it as a GitHub issue and attach the log file below. "
                                       "Your progress up to your last save or autosave is safe.";
-    char head[160], what[400];
+    char head[160], what[1000];
+    bool mods_may_matter = true;  // (not when the game's own files or the game code are the cause)
     if (rt_romfs_files >= 0 && rt_romfs_files < ROMFS_FILES) {
         snprintf(head, sizeof head, "Your game files are incomplete");
+        mods_may_matter = false;
         snprintf(what, sizeof what, "ReAwakening found %d of the game's %d files, and the game stopped when it needed "
                  "one that's missing. Copy your game files again so none are missing, then set them up again on the "
                  "start screen (System).", rt_romfs_files, (int)ROMFS_FILES);
     } else if (has("doesn't fit its language")) {
         snprintf(head, sizeof head, "Your game files' text has been changed");
+        mods_may_matter = false;
         snprintf(what, sizeof what, "The game's text for this language comes from another language (a translation "
                  "patch), and the game stopped at a question it can't show that way. Set up unmodified game files on "
                  "the start screen (System). To play in another language, pick it in Settings (Language).");
     } else if (has("built for another version")) {
         snprintf(head, sizeof head, "The game code was built for other game files or another version of ReAwakening");
+        mods_may_matter = false;
         snprintf(what, sizeof what, "Start ReAwakening again: the start screen rebuilds the game code for these game "
                  "files by itself.");
     } else if (has("unsupported version of the game")) {
         snprintf(head, sizeof head, "Wrong version of the game");
+        mods_may_matter = false;
         snprintf(what, sizeof what, "ReAwakening needs version 1.0.0, 1.0.1 or 1.1.0 of the game. Set up those game "
                  "files on the start screen (System).");
     } else if (has("no font for the game's text")) {
@@ -99,6 +105,7 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
                (rt_romfs_missing > 0 ||
                 (game_romfs_bytes(game_version()) && rt_romfs_bytes != game_romfs_bytes(game_version())))) {
         snprintf(head, sizeof head, "Your game files are damaged or changed");
+        mods_may_matter = false;
         snprintf(what, sizeof what, "All of the game's files are there, but some don't match the game, and the game "
                  "stopped when it needed one of them. Copy your game files again, then set them up again on the start "
                  "screen (System).");
@@ -134,6 +141,11 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
     } else {
         snprintf(head, sizeof head, "ReAwakening stopped because of an error");
         snprintf(what, sizeof what, "%s", report);
+    }
+    if (rt_mods_on[0] && mods_may_matter) {  // (a mod's file may be what the game stopped on: the first thing to try)
+        size_t l = strlen(what);
+        snprintf(what + l, sizeof what - l, "\n\nMods were on: %s. If it happens again, turn them off in Mods on the "
+                 "start screen and try without them.", rt_mods_on);
     }
     fprintf(stderr, "[crash] %s\n", head);
     if (log_path && *log_path) snprintf(out, n, "%s\n\n%s\n\nLog file:\n%s", head, what, log_path);

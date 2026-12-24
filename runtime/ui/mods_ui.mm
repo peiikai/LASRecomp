@@ -1,0 +1,269 @@
+// The start screen's Mods page (runtime/mods.h): the mods in the list's order, each on or off; a mod's own rows (on,
+// move up / down, remove) open from its row. Mods are set up here only, not in the in-game menu: they're read when the
+// game starts.
+#include "mods_ui.h"
+
+#include <SDL3/SDL.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string>
+
+#include "../i18n_mark.h"
+#include "../mods.h"
+#include "i18n.h"
+#include "option_rows.h"
+#include "plastic.h"
+#include "imgui_internal.h"  // (SetFocusID)
+
+static int g_sel = -1;         // the mod whose rows are open (-1: the list)
+static bool g_refocus;         // the page's first row takes the controller's cursor again (after Remove's question)
+static bool g_confirm_remove;  // its Remove asked: the question is up (mods_page_popups)
+static std::string g_note;     // the last add's result
+static bool g_note_bad;
+
+void mods_page_open(void) {
+    g_sel = -1, g_confirm_remove = false, g_note.clear();
+    if (!mods_page_busy()) mods_clean_adding();  // (left by an import the window was closed during)
+    mods_scan();
+}
+
+void mods_page_select(int i) { g_sel = i < mods_count() ? i : -1; }
+void mods_page_ask_remove(void) { g_confirm_remove = g_sel >= 0; }
+
+bool mods_page_refocus(void) {
+    bool r = g_refocus;
+    g_refocus = false;
+    return r;
+}
+
+bool mods_page_took_back(void) {
+    if (g_confirm_remove) { g_confirm_remove = false, g_refocus = true; return true; }
+    if (g_sel >= 0) { g_sel = -1; return true; }
+    return false;
+}
+
+#if LARECOMP_IOSEXPORT  // (zips are read with miniz: the desktops for now)
+// Add mod...: the zip chosen in the file window (its callback may come on another thread), unpacked on a thread of
+// its own (a big texture pack takes a while; the start screen keeps drawing), then put first in the list here
+static pthread_mutex_t g_pick_lock = PTHREAD_MUTEX_INITIALIZER;
+static std::string g_picked;          // chosen, not started yet
+static bool g_unpacking, g_unpacked;  // running / done (its result below)
+static bool g_unpack_ok;
+static char g_unpack_id[256], g_unpack_why[256];
+
+static void SDLCALL picked_zip(void *, const char *const *files, int) {
+    if (!files || !files[0]) return;
+    pthread_mutex_lock(&g_pick_lock);
+    g_picked = files[0];
+    pthread_mutex_unlock(&g_pick_lock);
+}
+
+static void *unpack_thread(void *arg) {
+    std::string *zip = (std::string *)arg;
+    char id[256] = "", why[256] = "";
+    bool ok = mods_unpack_zip(zip->c_str(), id, sizeof id, why, sizeof why);
+    delete zip;
+    pthread_mutex_lock(&g_pick_lock);
+    g_unpack_ok = ok;
+    snprintf(g_unpack_id, sizeof g_unpack_id, "%s", id);
+    snprintf(g_unpack_why, sizeof g_unpack_why, "%s", why);
+    g_unpacking = false, g_unpacked = true;
+    pthread_mutex_unlock(&g_pick_lock);
+    return NULL;
+}
+
+// a pick starts its unpacking; a finished one goes into the list. True while one runs.
+static bool zip_step(void) {
+    // LARECOMP_MODS_ADD=<zip> (test): taken as picked in Add mod... the first time the page draws, so a launcher shot
+    // or a hand test can see "Working..." and the page held open without the file window (a big zip keeps it going)
+    static const char *test_zip = getenv("LARECOMP_MODS_ADD");
+    pthread_mutex_lock(&g_pick_lock);
+    if (test_zip && *test_zip) g_picked = test_zip;
+    test_zip = NULL;
+    std::string zip;
+    if (!g_picked.empty() && !g_unpacking) zip.swap(g_picked), g_unpacking = true;
+    bool done = g_unpacked, ok = g_unpack_ok, busy = g_unpacking;
+    std::string id = g_unpack_id, why = g_unpack_why;
+    g_unpacked = false;
+    pthread_mutex_unlock(&g_pick_lock);
+    if (!zip.empty()) {
+        pthread_t t;
+        std::string *arg = new std::string(zip);
+        if (pthread_create(&t, NULL, unpack_thread, arg) == 0) pthread_detach(t);
+        else {
+            delete arg;
+            pthread_mutex_lock(&g_pick_lock);
+            g_unpacking = false;
+            pthread_mutex_unlock(&g_pick_lock);
+            busy = false, done = true, ok = false, why = LN("Couldn't add the mod.");
+        }
+    }
+    if (done) {
+        if (ok) mods_put_first(id.c_str());
+        g_note_bad = !ok;
+        g_note = ok ? L("Mod added.") : L(why.c_str());
+        g_sel = -1;
+    }
+    return busy;
+}
+bool mods_page_busy(void) {
+    pthread_mutex_lock(&g_pick_lock);
+    bool busy = g_unpacking || g_unpacked || !g_picked.empty();
+    pthread_mutex_unlock(&g_pick_lock);
+    return busy;
+}
+#else
+bool mods_page_busy(void) { return false; }
+#endif
+
+// Remove's question, in the menus' look over the page (user 2026-12-23: a dialog, not rows swapped in place; the
+// controller's cursor starts on Cancel). B / Esc are the launcher's: mods_page_took_back answers Cancel, and the
+// dialog closes on the next frame.
+void mods_page_popups(float s, ImFont *title_font, ImFont *body_font) {
+    bool want = g_confirm_remove && g_sel >= 0 && g_sel < mods_count();
+    static int fresh;      // frames left to put the cursor on Cancel (the first, auto-sized frame of a popup isn't drawn)
+    static bool keep_lit;  // the cursor shown until the mouse moves (ImGui hides it on any mouse event)
+    if (want && !ImGui::IsPopupOpen("##modremove")) ImGui::OpenPopup("##modremove"), fresh = 2, keep_lit = true;
+    ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.8f, 760 * s), 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * s, 28 * s));
+    bool open = ImGui::BeginPopupModal("##modremove", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PopStyleVar();
+    if (!open) return;
+    if (!want) {
+        g_confirm_remove = false;
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    const Mod *m = mods_at(g_sel);
+    if (body_font) ImGui::PushFont(body_font);  // (the buttons' text fits them, as in the launcher's other questions)
+    ImGui::PushTextWrapPos(0);
+    if (title_font) ImGui::PushFont(title_font);
+    ImGui::TextColored(plastic_col(plastic_theme().title), "%s", m->name);
+    if (title_font) ImGui::PopFont();
+    ImGui::Spacing();
+    ImGui::TextColored(plastic_col(plastic_theme().text_dim), "%s", L("Deletes this mod's folder now."));
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 14 * s));
+    float bw = 300 * s, gap = 20 * s;
+    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
+    // drawn lit while the cursor is on it and the mouse hasn't moved (the cursor isn't shown until a pad or key moves it)
+    static ImGuiID cancel_id;
+    bool lit = keep_lit && (fresh > 0 || !cancel_id || ImGui::GetFocusID() == cancel_id);
+    if (lit) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+    // (Cancel or a remove: the cursor back on the page's first row - the popup's close gives the page no focus, and a
+    // controller then had nothing to move from: Windows recheck)
+    if (ImGui::Button(L("Cancel"), ImVec2(bw, 54 * s))) g_confirm_remove = false, g_refocus = true, ImGui::CloseCurrentPopup();
+    if (lit) ImGui::PopStyleColor();
+    cancel_id = ImGui::GetItemID();
+    ImGui::SetItemDefaultFocus();  // (after the item: it names the last one, and a popup's first focus goes to it)
+    // Cancel focused and shown lit from the start (a delete isn't the default; user 2026-12-23: a default highlighted
+    // for controllers), as menu.mm's notice puts its cursor
+    // (and again whenever the page behind takes the focus: its first row asks for it on the frames after it opens)
+    if (fresh > 0 || GImGui->NavWindow != ImGui::GetCurrentWindow()) {
+        ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+        if (fresh > 0) fresh--;
+    }
+    ImVec2 md = ImGui::GetIO().MouseDelta;
+    if (md.x != 0 || md.y != 0 || ImGui::IsMouseClicked(0)) keep_lit = false;
+    if (keep_lit) ImGui::SetNavCursorVisible(true);
+    ImGui::SameLine(0, gap);
+    if (ImGui::Button(L("Yes, remove it"), ImVec2(bw, 54 * s))) {
+        mods_remove(g_sel);
+        g_sel = -1, g_confirm_remove = false, g_refocus = true;
+        ImGui::CloseCurrentPopup();
+    }
+    if (body_font) ImGui::PopFont();
+    ImGui::EndPopup();
+}
+
+// what the row of a mod says about it
+static std::string mod_desc(const Mod *m) {
+    std::string d;
+    if (m->desc[0]) d += std::string(m->desc) + "\n\n";
+    if (m->version[0]) d += std::string(L("Version")) + ": " + m->version + "\n";
+    if (m->author[0]) d += std::string(L("By")) + ": " + m->author + "\n";
+    char n[96];
+    if (m->files == 1) snprintf(n, sizeof n, "%s", L("1 file"));
+    else snprintf(n, sizeof n, L("%d files"), m->files);
+    d += n;
+    if (!m->romfs[0]) d += std::string("\n") + L("No romfs folder: this mod changes nothing.");
+    if (!mods_game_ok(m)) d += std::string("\n") + L("Made for another game version:") + " " + m->games;
+    if (m->exefs) d += std::string("\n") + L("Its exefs code patches aren't used yet.");
+    if (m->bad_json) d += std::string("\n") + L("Its mod.json couldn't be read.");
+    if (m->on && m->over[0]) {
+        d += std::string("\n") + L("Overlaps with:") + " " + m->over;
+        if (m->shadowed) {
+            snprintf(n, sizeof n, L("%d of its files are used from a mod higher up."), m->shadowed);
+            d += std::string(" ") + n;
+        }
+    }
+    return d;
+}
+
+bool mods_page_rows(SDL_Window *win) {
+    bool reveal = false;
+#if LARECOMP_IOSEXPORT
+    bool adding = zip_step();
+#endif
+    if (g_sel >= mods_count()) g_sel = -1;
+    if (g_sel >= 0) {
+        const Mod *m = mods_at(g_sel);
+        std::string d = mod_desc(m);
+        i18n_glyph_text(m->name), i18n_glyph_text(d.c_str());  // (Japanese, Korean, Chinese names: not "?")
+        i18n_glyph_text(i18n_upper(m->name).c_str());  // (the section title is drawn in capitals: Cyrillic's are others)
+        opt_section(m->name);  // (a section's title is shown as it is when no table has it: the mod's own name)
+        bool on = m->on;
+        if (opt_toggle("Use this mod", &on, true, d.c_str())) mods_set_on(g_sel, on);
+        if (g_sel == 0) opt_disable_next();
+        if (opt_button("Move up", "Its files win over the mods below it.")) mods_move(g_sel, -1), g_sel--;
+        if (g_sel == mods_count() - 1) opt_disable_next();
+        if (opt_button("Move down", "The mods above it win where they change the same files.")) mods_move(g_sel, 1), g_sel++;
+        if (opt_button("Remove", "Deletes this mod's folder.")) g_confirm_remove = true;  // (the question: mods_page_popups)
+        if (opt_button("Back", "Back to the list of mods.")) g_sel = -1;
+        return false;
+    }
+
+    opt_section("Mods");
+    int n = mods_count();
+    for (int i = 0; i < n; i++) {
+        const Mod *m = mods_at(i);
+        std::string d = mod_desc(m);
+        i18n_glyph_text(m->name), i18n_glyph_text(d.c_str());
+        i18n_glyph_text(i18n_upper(m->name).c_str());  // (the row draws it in capitals too)
+        bool ok = mods_game_ok(m) && m->romfs[0];
+        const char *v = !m->on ? L("Off") : ok ? L("On") : L("Not used");
+        if (m->on && !ok) opt_warn_next();
+        opt_shown_next();
+        if (opt_link(m->name, d.c_str(), v)) g_sel = i, g_confirm_remove = false;
+    }
+    if (!n)
+        opt_action("No mods yet", "", "Add a mod as a .zip, or put its folder in the mods folder. Each mod needs a romfs "
+                   "folder.", true);
+    opt_section("Add");
+#if LARECOMP_IOSEXPORT
+    if (adding) opt_disable_next();
+    if (opt_action("Add mod...", adding ? LN("Working...") : "", "Pick a mod's .zip. It's added at the top of the list, "
+                   "turned on.", true)) {
+        static const SDL_DialogFileFilter zip_f[] = {{"Zip", "zip"}};
+        SDL_ShowOpenFileDialog(picked_zip, NULL, win, zip_f, 1, NULL, false);
+    }
+#else
+    (void)win;
+#endif
+#if !defined(__ANDROID__)
+    if (opt_action("Open mods folder", "", "Mods are folders in here. Changes take effect the next time the game starts.",
+                   true))
+        reveal = true;
+#endif
+    if (!g_note.empty()) {
+        ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.5f));
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(g_note_bad ? ImVec4(1, 0.72f, 0.4f, 1) : ImVec4(0.45f, 0.95f, 0.55f, 1), "%s", g_note.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    return reveal;
+}

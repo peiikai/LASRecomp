@@ -99,6 +99,15 @@ bool game_romfs_check_file(GameRomfsCheck *c, const char *rel, uint64_t size, ui
 }
 int game_romfs_check_end(GameRomfsCheck *c) { return 0; }
 bool game_romfs_exefs_copy(const char *game_dir, const char *rel, uint64_t size) { return false; }
+const char *game_release_label(const char *exefs_dir, char *buf, size_t size) { return NULL; }
+// (no mods in these tests: runtime/mods.h)
+void mods_set_game(const char *release) { (void)release; }
+void mods_mount(void) {}
+void mods_unmount(void) {}
+bool mods_romfs_file(const char *rel, char *out, size_t cap) { (void)rel, (void)out, (void)cap; return false; }
+int mods_file_count(void) { return 0; }
+const char *mods_file_rel(int i) { (void)i; return NULL; }
+const char *mods_file_host(int i) { (void)i; return NULL; }
 __attribute__((constructor)) static void test_ga_init(void) { test_ga.LIVE_SAVE = (uintptr_t)live_save; }
 #include "../runtime/hle/flags_ext.c"
 Service *service_new(const char *name, ServiceHandler handler, void *state) {

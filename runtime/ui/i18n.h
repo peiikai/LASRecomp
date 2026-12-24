@@ -27,7 +27,12 @@ std::string i18n_upper(const char *s);
 // and the language names), and the fonts of the other scripts merged after a Latin one so those glyphs exist.
 // rel: the merged glyphs' size to the font's (Baloo 2 runs small: its CJK would stand out at the same size).
 const ImWchar *i18n_glyph_ranges(void);
-void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel = 1.0f);
-// the atlas's fonts were built for another language than the menus' (or never): clear and add them again before the
+// other_scripts_small: the scripts other than the menus' (mod and language names) drawn about the size of Latin
+// capitals (the start screen, whose rows are capitals)
+void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel = 1.0f, bool other_scripts_small = false);
+// text drawn as it is, in no table (a mod's name, author, description): its characters join every language's glyphs.
+// New ones make i18n_fonts_stale say rebuild (the next frame draws them; this one shows "?").
+void i18n_glyph_text(const char *s);
+// the atlas's fonts were built for another language than the menus' (or never), or before new i18n_glyph_text: clear and add them again before the
 // next frame. Marks them built for the current one.
 bool i18n_fonts_stale(ImFontAtlas *atlas);

@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "../hle.h"
+#include "../mods.h"
 #include "../settings.h"
 
 #define MOVIE_EOS 4u
@@ -224,7 +225,8 @@ static void ex_set_data_source(Cpu *c) {
     // "rom:/region_common/movie/title.webm" -> extracted/romfs/region_common/movie/title.webm
     const char *rel = path && strstr(path, ":/") ? strstr(path, ":/") + 2 : path;
     char host[1024];
-    snprintf(host, sizeof host, "%s/%s", g_romfs_dir, rel ? rel : "");
+    if (!rel || !mods_romfs_file(rel, host, sizeof host))  // (a mod's movie: runtime/mods.h)
+        snprintf(host, sizeof host, "%s/%s", g_romfs_dir, rel ? rel : "");
     LOG("[movie] open %s -> %s\n", path ? path : "(null)", host);
     { extern void pace_hitch(const char *why);  // nvn/pace.c
       pace_hitch("a movie"); }

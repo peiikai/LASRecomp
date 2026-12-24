@@ -24,6 +24,9 @@ fit together. File names are on the current development branch.
 5. **Loading.** `runtime/loader.c` loads the game code library (`runtime/gamelib.c`) and binds its imports, host
    (HLE) replacements first. `runtime/romfs_build.c` lays out the game's RomFS from the player's `romfs/` folder
    without copying the data.
+6. **Mods** (`runtime/mods.c`, [mods.md](mods.md)): folders in the data folder's `mods/`, each with a `romfs/` that is
+   laid over the game's files the same way a randomizer seed's are (`runtime/services/fs.c`). A seed's files win over a
+   mod's; between mods, the one higher in the list (Mods on the start screen, `runtime/ui/mods_ui.mm`) wins.
 
 ## The host: standing in for the Switch
 
