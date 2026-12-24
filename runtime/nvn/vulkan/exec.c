@@ -3309,6 +3309,18 @@ static uint64_t ring_take(uint64_t need) {
 // what it was copied from right behind it, and a remake merges: a byte the GPU changed (copy != pristine) that the
 // CPU didn't (original == pristine) keeps the GPU's value; everything else is the original's, the CPU's write winning
 // where both changed (its write is the later one, as in place). Draw-only copies have no GPU state and no image.
+// The merge rule, per 4-byte word (the GPU's stores are words): a word the GPU changed (copy c != pristine p) that the
+// CPU didn't touch (original o == pristine) takes the GPU's word; any CPU change keeps the CPU's whole word. Per byte,
+// a word both changed in different bytes came out half one, half the other - a value neither wrote, and its pristine
+// image the CPU's word, so a later write-back took it for the GPU's (ReTri #152: trees jumping, grass flashing; the
+// review of #1131's write-back). Bytes taken.
+static uint64_t rs_merge_words(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {
+    uint64_t n = 0, i = 0;
+    for (; i + 4 <= size; i += 4)
+        if (memcmp(c + i, p + i, 4) && !memcmp(o + i, p + i, 4)) { memcpy(o + i, c + i, 4); n += 4; }
+    for (; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    return n;
+}
 // A copy of e's range in the ring: its guest address, or 0 when none can be made now
 static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     bool keep = e->cs_bound;
@@ -3319,9 +3331,8 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
     memcpy(dst, src, e->size);
     if (keep && old && old_p) {
-        const uint8_t *oc = (const uint8_t *)(uintptr_t)old, *op = (const uint8_t *)(uintptr_t)old_p;
-        uint64_t kept = 0;
-        for (uint64_t i = 0; i < e->size; i++) if (oc[i] != op[i] && src[i] == op[i]) { dst[i] = oc[i]; kept++; }
+        // (dst holds the original: a word the GPU changed in the old copy that the CPU didn't takes the GPU's word)
+        uint64_t kept = rs_merge_words(dst, (const uint8_t *)(uintptr_t)old, (const uint8_t *)(uintptr_t)old_p, e->size);
         if (kept) {
             static int n;
             extern uint64_t renderer_exec_frame(void);
@@ -3344,9 +3355,7 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
 // took the original again, and the GPU-kept data went back to what it was when the copy was first made (#1131: an
 // evicted copy of BowWow's 1552-byte teeth / eyes output held 1123 bytes of the GPU's, with the table cut to 64
 // entries; cut to 32 the whole of Moriblin Cave lost its lighting). So an evicted copy's GPU bytes go back into the
-// original first, by rs_copy_make's rule per 4-byte word (the GPU's stores are words): a word the GPU changed
-// (copy != pristine) that the CPU didn't (original == pristine) takes the GPU's word; any CPU change keeps the CPU's
-// whole word. That needs the GPU done with the copy (e->seq, the submission of its last bind): waited for when `wait`
+// original first, by rs_copy_make's rule (rs_merge_words, per 4-byte word). That needs the GPU done with the copy (e->seq, the submission of its last bind): waited for when `wait`
 // and already queued; otherwise false, and the copy is kept. Unbound for 10 s: dropped without a write-back - the
 // game may have freed the range and put other data there (ReTri #152: the GPU's words landed in the new data and a
 // long play corrupted the game's memory). Same as ReTri's rs_write_back (#152).
@@ -3361,10 +3370,7 @@ static bool rs_write_back(RangeState *e, bool wait, const char *why, uint64_t f)
     if (heap_noncoherent()) plat_cache_op(e->copy, e->size * 2, true);  // (the GPU's writes, not stale CPU lines)
     uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
     const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy, *p = (const uint8_t *)(uintptr_t)e->pristine;
-    uint64_t n = 0, i = 0;
-    for (; i + 4 <= e->size; i += 4)
-        if (memcmp(c + i, p + i, 4) && !memcmp(o + i, p + i, 4)) { memcpy(o + i, c + i, 4); n += 4; }
-    for (; i < e->size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    uint64_t n = rs_merge_words(o, c, p, e->size);
     if (n) {
         heap_clean(e->addr, e->size);
         static int logged;

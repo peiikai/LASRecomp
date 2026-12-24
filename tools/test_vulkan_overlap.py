@@ -700,11 +700,13 @@ int main(int argc, char **argv) {
     assert(ex->addr == X && ex->mode == RS_COPY && ex->pristine == x1 + 2048);
     ((uint8_t *)(uintptr_t)x1)[10] = 9;  // the GPU writes bytes 10 and 20
     ((uint8_t *)(uintptr_t)x1)[20] = 9;
+    ((uint8_t *)(uintptr_t)x1)[44] = 9;  // and byte 44, while the CPU writes byte 45 of the same word
     frame++;
-    x[20] = 3, x[30] = 4;  // the CPU writes bytes 20 and 30
+    x[20] = 3, x[30] = 4, x[45] = 6;  // the CPU writes bytes 20, 30 and 45
     uint64_t x2 = snap_storage(X, 2048, true);
     const uint8_t *m2 = (const uint8_t *)(uintptr_t)x2;
     assert(x2 != x1 && m2[10] == 9 && m2[20] == 3 && m2[30] == 4 && m2[100] == 2 && m2[0] == 1);
+    assert(m2[44] == 1 && m2[45] == 6);  // (per word: the CPU's whole word, never half each)
     assert(!memcmp((void *)(uintptr_t)ex->pristine, x, 2048));
     // 8d. a full table evicts the entry bound longest ago (never the whole table)
     frame++;
