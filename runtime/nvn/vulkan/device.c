@@ -28,6 +28,7 @@
 #include <sys/sysinfo.h>  // (android_import_ram_ok)
 #include "vk_compat.h"
 #include "vk_fixed_state.h"
+#include "vk_render_pass.h"
 #include "vk_sync1.h"
 #endif
 
@@ -259,7 +260,8 @@ static uint32_t device_api(VkPhysicalDevice pd, const VkPhysicalDeviceProperties
 
 // Below 1.3 the extensions' functions stand in for the core ones the backend calls (after volkLoadDevice)
 static void compat_aliases(void) {
-    if (g_vk.api < VK_API_VERSION_1_3) {
+    if (!g_vk.dyn_render) rp1_install(g_vk.dev);
+    else if (g_vk.api < VK_API_VERSION_1_3) {
         vkCmdBeginRendering = vkCmdBeginRenderingKHR;
         vkCmdEndRendering = vkCmdEndRenderingKHR;
     }
@@ -296,6 +298,12 @@ static void compat_aliases(void) {
         vkQueueSubmit2 = vkQueueSubmit2KHR;
         vkCmdWriteTimestamp2 = vkCmdWriteTimestamp2KHR;
     }
+}
+
+// The window image's render pass for ImGui's pipeline (imgui_glue.cpp); none with dynamic rendering
+VkRenderPass vk_window_render_pass(void) {
+    if (g_vk.dyn_render) return VK_NULL_HANDLE;
+    return rp1_compatible(1, &g_vk.sc_format, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_SAMPLE_COUNT_1_BIT);
 }
 #endif
 
@@ -767,11 +775,24 @@ static void create_device(void) {
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     bool driver_props = true;  // (VkPhysicalDeviceDriverProperties can be queried)
-    g_vk.sync2 = g_vk.eds = g_vk.pipe_feedback = g_vk.format_list = true;
+    g_vk.dyn_render = g_vk.sync2 = g_vk.eds = g_vk.pipe_feedback = g_vk.format_list = true;
 #ifdef __ANDROID__
     for (size_t i = 0; i < VK_COMPAT_EXT_N; i++)  // (there: device_api)
         if (g_vk.api < VK_COMPAT_EXT[i].core) ext[n_ext++] = VK_COMPAT_EXT[i].name;
     driver_props = g_vk.api >= VK_API_VERSION_1_2 || has_ext(ep, ne, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
+    const char *dr = getenv("LARECOMP_VK_DYN_RENDER");  // (=0, test: without it on any driver)
+    if (dr && !strcmp(dr, "0")) g_vk.dyn_render = false;
+    else if (g_vk.api < VK_API_VERSION_1_3) {  // (it needs the other two, which 1.2 includes)
+        bool core12 = g_vk.api >= VK_API_VERSION_1_2;
+        g_vk.dyn_render = has_ext(ep, ne, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) &&
+                          (core12 || (has_ext(ep, ne, VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME) &&
+                                      has_ext(ep, ne, VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)));
+        if (g_vk.dyn_render) {
+            ext[n_ext++] = VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME;
+            if (!core12) ext[n_ext++] = VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME, ext[n_ext++] = VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME;
+        }
+    }
+    if (!g_vk.dyn_render) LOG("[vk] no dynamic rendering: Vulkan 1.0 render passes and framebuffers\n");
     const char *s2 = getenv("LARECOMP_VK_SYNC2");  // (=0, test: without it on any driver)
     if (s2 && !strcmp(s2, "0")) g_vk.sync2 = false;
     else if (g_vk.api < VK_API_VERSION_1_3) {
@@ -1055,7 +1076,7 @@ static void create_device(void) {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT, .customBorderColors = VK_TRUE,
         .customBorderColorWithoutFormat = VK_TRUE, .pNext = g_vk.divisor ? &div : NULL};
     VkPhysicalDeviceVulkan13Features f13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-                                            .dynamicRendering = VK_TRUE, .synchronization2 = g_vk.sync2,
+                                            .dynamicRendering = g_vk.dyn_render, .synchronization2 = g_vk.sync2,
                                             .shaderDemoteToHelperInvocation = VK_TRUE, .shaderTerminateInvocation = VK_TRUE,
                                             .maintenance4 = VK_TRUE,
                                             .pNext = g_vk.custom_border ? (void *)&cbc : g_vk.divisor ? (void *)&div : NULL};
@@ -1078,11 +1099,13 @@ static void create_device(void) {
     VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures c_dem = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES,
         .shaderDemoteToHelperInvocation = VK_TRUE, .pNext = f13.pNext};
+    void *c_base = g_vk.demote ? (void *)&c_dem : f13.pNext;
     VkPhysicalDeviceDynamicRenderingFeatures c_dr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES,
-                                                     .dynamicRendering = VK_TRUE, .pNext = g_vk.demote ? (void *)&c_dem : f13.pNext};
+                                                     .dynamicRendering = VK_TRUE, .pNext = c_base};
+    if (g_vk.dyn_render) c_base = &c_dr;
     VkPhysicalDeviceSynchronization2Features c_s2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,
-                                                     .synchronization2 = VK_TRUE, .pNext = &c_dr};
-    void *c_base = g_vk.sync2 ? (void *)&c_s2 : (void *)&c_dr;
+                                                     .synchronization2 = VK_TRUE, .pNext = c_base};
+    if (g_vk.sync2) c_base = &c_s2;
     VkPhysicalDeviceExtendedDynamicStateFeaturesEXT c_eds = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, .extendedDynamicState = VK_TRUE,
         .pNext = c_base};
@@ -1174,6 +1197,7 @@ static void create_device(void) {
                                  .flags = budget ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0};
 #ifdef __ANDROID__
     VmaVulkanFunctions vf = {.vkGetInstanceProcAddr = vkGetInstanceProcAddr, .vkGetDeviceProcAddr = vkGetDeviceProcAddr};
+    if (!g_vk.dyn_render) vf.vkCreateImage = vkCreateImage, vf.vkDestroyImage = vkDestroyImage;  // (vk_render_pass.h's)
     ai.pVulkanFunctions = &vf;  // (VMA_DYNAMIC_VULKAN_FUNCTIONS: from what volk loaded)
 #endif
     VK_CHECK(vmaCreateAllocator(&ai, &g_vk.vma));

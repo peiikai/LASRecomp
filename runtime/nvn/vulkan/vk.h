@@ -48,6 +48,7 @@ typedef struct {
     VkPhysicalDeviceProperties props;
     uint32_t api;          // the Vulkan version in use: 1.3, or on Android 1.1 / 1.2 with extensions (vk_compat.h)
     VkDriverId driver_id;  // (device.c; 0 when the driver doesn't say)
+    bool dyn_render;  // dynamic rendering in use; off on Android drivers without it (vk_render_pass.h) or with LARECOMP_VK_DYN_RENDER=0
     bool sync2;  // synchronization2 in use; off on Android drivers without it (vk_sync1.h) or with LARECOMP_VK_SYNC2=0
     bool eds;    // extended dynamic state 1 and 2 in use; off likewise, or with LARECOMP_VK_EDS=0 (vk_fixed_state.h)
     bool pipe_feedback, format_list;  // VkPipelineCreationFeedbackCreateInfo (1.3) / VkImageFormatListCreateInfo (1.2) can be chained
@@ -91,6 +92,9 @@ typedef struct {
 } VkG;
 // (device.c) a rect / viewport of the window (sc_extent) in the swapchain image (sc_phys): turned with sc_quarter
 VkRect2D vk_sc_rect(int32_t x, int32_t y, uint32_t w, uint32_t h);
+#ifdef __ANDROID__
+VkRenderPass vk_window_render_pass(void);  // (without dynamic rendering, for ImGui)
+#endif
 VkViewport vk_sc_viewport(float x, float y, float w, float h);
 void vk_log_memory(const char *why);  // (device.c: per-heap budget and use, at start and on allocation failures)
 extern VkG g_vk;

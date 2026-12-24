@@ -185,8 +185,9 @@ unbound vertex attributes on drivers that allow only 16 vertex input bindings, w
 CPU without AVX-512 only the plain ones run.
 
 `tools/test_vk_compat.c` (build line at its top) checks which drivers below Vulkan 1.3 the Android build accepts, without
-a GPU. `tools/test_vk_sync1.c` checks what reaches a driver without synchronization2, and
-`tools/test_vk_fixed_state.c` what a pipeline gets without extended dynamic state. All three need the Vulkan headers.
+a GPU. `tools/test_vk_sync1.c` checks what reaches a driver without synchronization2, `tools/test_vk_fixed_state.c` what a
+pipeline gets without extended dynamic state, and `tools/test_vk_render_pass.c` the render passes and framebuffers made
+without dynamic rendering. All four need the Vulkan headers.
 
 Build-cache regression tests use synthetic inputs and the production scheduler:
 `python tools/test_build_cache.py` and `python tools/test_gamebuild_resume.py`.
