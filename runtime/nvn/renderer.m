@@ -2469,7 +2469,7 @@ static void bind_textures(int stage, ShaderInfo *si) {
 // LARECOMP_OVERLAP_SNAP=0: off (everything in place).
 #define SNAP_RING (16u << 20)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
-typedef struct { uint64_t addr, size, copy, pristine, hash, frame; uint32_t gen, level; uint8_t mode; bool cs_bound, draw_bound; } RangeState;
+typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq; uint32_t gen, level; uint8_t mode; bool cs_bound, draw_bound; } RangeState;  // (seq: its last bind's submission, rs_write_back)
 static RangeState rs_tab[512];
 static int nrs;
 static uint64_t snap_ring_base, snap_ring_off;
@@ -2536,6 +2536,17 @@ static uint64_t ring_take(uint64_t need, const RangeState *skip) {
 // what it was copied from right behind it, and a remake merges: a byte the GPU changed (copy != pristine) that the
 // CPU didn't (original == pristine) keeps the GPU's value; everything else is the original's, the CPU's write winning
 // where both changed (its write is the later one, as in place). Draw-only copies have no GPU state and no image.
+// The merge rule, per 4-byte word (the GPU's stores are words): a word the GPU changed (copy c != pristine p) that the
+// CPU didn't touch (original o == pristine) takes the GPU's word; any CPU change keeps the CPU's whole word. Per byte,
+// a word both changed in different bytes came out half one, half the other - a value neither wrote, and its pristine
+// image the CPU's word, so a later write-back took it for the GPU's (ReTri #152; the review of #1131). Bytes taken.
+static uint64_t rs_merge_words(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {
+    uint64_t n = 0, i = 0;
+    for (; i + 4 <= size; i += 4)
+        if (memcmp(c + i, p + i, 4) && !memcmp(o + i, p + i, 4)) { memcpy(o + i, c + i, 4); n += 4; }
+    for (; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    return n;
+}
 static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     bool keep = e->cs_bound;
     uint64_t need = (e->size * (keep ? 2 : 1) + 255) & ~255ull;
@@ -2550,9 +2561,7 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
     memcpy(dst, src, e->size);
     if (keep && old && old_p) {
-        const uint8_t *a = (const uint8_t *)(uintptr_t)old, *b = (const uint8_t *)(uintptr_t)old_p;
-        uint64_t kept = 0;
-        for (uint64_t i = 0; i < e->size; i++) if (a[i] != b[i] && src[i] == b[i]) { dst[i] = a[i]; kept++; }
+        uint64_t kept = rs_merge_words(dst, (const uint8_t *)(uintptr_t)old, (const uint8_t *)(uintptr_t)old_p, e->size);
         if (kept) { static int n; if (n++ < 20 || ENV("LARECOMP_LOG_BINDS")) LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame()); }
     }
     e->copy = at;
@@ -2561,11 +2570,57 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     e->hash = h, e->gen = snap_gen;
     return e->copy;
 }
+// A copy a compute dispatch binds holds the GPU's writes into the game's memory, and only the copy does: the original
+// keeps what the CPU last put there. Dropped as it was (its entry evicted from a full table), the range's next use
+// took the original again, and the GPU-kept data went back to what it was when the copy was first made (#1131: on
+// Vulkan an evicted copy of BowWow's 1552-byte teeth / eyes output held 1123 bytes of the GPU's, with the table cut to
+// 64 entries; vulkan/exec.c has the same). So an evicted copy's GPU bytes go back into the original first
+// (rs_merge_words). That needs the GPU done with the copy (e->seq, the submission of its last bind): waited for when
+// `wait` and already committed; otherwise false, and the copy is kept. Unbound for 10 s: dropped without a write-back -
+// the game may have freed the range and put other data there (ReTri #152: a long play corrupted the game's memory).
+static bool rs_seq_done(uint64_t seq, bool wait) {  // (false: still being recorded, or not done and not waited for)
+    pthread_mutex_lock(&cb_lock);
+    bool recorded = seq <= submit_seq;
+    id<MTLCommandBuffer> c = recorded && submit_seq - seq < CB_HIST ? cb_hist[seq % CB_HIST] : nil;  // (older: long done)
+    pthread_mutex_unlock(&cb_lock);
+    if (!recorded) return false;
+    if (!c || c.status >= MTLCommandBufferStatusCompleted) return true;
+    if (!wait) return false;
+    [c waitUntilCompleted];
+    return true;
+}
+static bool rs_write_back(RangeState *e, bool wait, const char *why, uint64_t f) {
+    if (!e->copy || !e->pristine) return true;  // (no GPU state: in place, or a draw-only copy)
+    if (!rs_seq_done(e->seq, wait)) return false;
+    if (f - e->frame > 600) return true;
+    uint64_t n = rs_merge_words((uint8_t *)(uintptr_t)e->addr, (const uint8_t *)(uintptr_t)e->copy, (const uint8_t *)(uintptr_t)e->pristine, e->size);
+    if (n) {
+        static int logged;
+        if (logged++ < 20 || ENV("LARECOMP_LOG_BINDS"))
+            LOG("[snap] %llx+%llu %s: %llu bytes of the GPU's written back (frame %llu)\n", (unsigned long long)e->addr,
+                (unsigned long long)e->size, why, (unsigned long long)n, (unsigned long long)f);
+    }
+    return true;
+}
+// The table-full victim: the entry bound longest ago, never one bound this frame - but a copied range (RS_COPY) only
+// when every other entry was bound in the last 600 frames: its "copied for good" is learned, and made again it starts
+// in place and races the CPU's rewrites until the watch copies it again (vulkan/exec.c rs_victim, ReTri #152).
+static int rs_victim(uint64_t f) {
+    int k = -1, c = -1;
+    for (int i = 0; i < nrs; i++) {
+        if (rs_tab[i].frame >= f) continue;
+        if (k < 0 || rs_tab[i].frame < rs_tab[k].frame) k = i;
+        if (rs_tab[i].mode != RS_COPY && (c < 0 || rs_tab[i].frame < rs_tab[c].frame)) c = i;
+    }
+    return c >= 0 && f - rs_tab[c].frame > 600 ? c : k;
+}
 static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of entries unbound for 10 s go back to the ring
     static uint64_t last;
     if (f - last < 600) return;
     last = f;
-    for (int i = 0; i < nrs; i++) if (rs_tab[i].copy && f - rs_tab[i].frame > 600) rs_tab[i].copy = rs_tab[i].pristine = 0;
+    for (int i = 0; i < nrs; i++)
+        if (rs_tab[i].copy && f - rs_tab[i].frame > 600 && rs_write_back(&rs_tab[i], false, "released (unused)", f))
+            rs_tab[i].copy = rs_tab[i].pristine = 0;
 }
 // Write watch (compute-only ranges). The CPU's rewrite of a range can't be seen in its bytes (the light lists are
 // rewritten with the same bytes while the view stands still, and the race is the GPU reading them mid-rewrite), so it
@@ -2707,9 +2762,17 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     RangeState *e = NULL;
     for (int i = 0; i < nrs; i++) if (rs_tab[i].addr == addr && rs_tab[i].size == size) { e = &rs_tab[i]; break; }
     if (!e) {
-        if (nrs == 512) {  // table full: the entry bound longest ago makes room (never the whole table at once)
-            int k = 0;
-            for (int i = 1; i < nrs; i++) if (rs_tab[i].frame < rs_tab[k].frame) k = i;
+        if (nrs == 512) {  // table full: an entry bound long ago makes room (never the whole table at once; rs_victim)
+            // (every range bound this frame, or the victim's copy still being recorded: in place this once, unrecorded;
+            // its GPU bytes go back into the original first: rs_write_back)
+            int k = rs_victim(f);
+            if (k < 0 || !rs_write_back(&rs_tab[k], true, "evicted", f)) {
+                static int logged;
+                if (logged++ < 20) LOG("[snap] %llx+%llu in place this once: the table is full (%s) (%s bind, frame %llu)\n", (unsigned long long)addr,
+                                       (unsigned long long)size, k < 0 ? "every range bound this frame" : "the oldest's copy still being recorded",
+                                       cs_slot ? "compute" : "draw", (unsigned long long)f);
+                return addr;
+            }
             rs_log(&rs_tab[k], "evicted (table full, bound longest ago)", cs_slot, f);
             rs_tab[k].copy = rs_tab[k].pristine = 0;
             e = &rs_tab[k];
@@ -2718,7 +2781,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         // (stamped with this frame: a second binder in the probe frame - the exposure dispatch and the draws read the
         // list the first dispatch wrote - must share the copy, not rehash an original the CPU hasn't had a frame to
         // touch and settle it in place for good; that left the race on the beach at 4x on an M6)
-        e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f;
+        e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f, e->seq = submit_seq + 1;
         e->cs_bound = cs_slot;
         rs_cpu_wrote[e - rs_tab] = 0, rs_store_frame[e - rs_tab] = 0, rs_hit_inside[e - rs_tab] = 0;
         rs_rewrites[e - rs_tab] = 0;
@@ -2740,6 +2803,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         return rs_copy_make(e, range_hash(addr, size));  // the probe frame
     }
     if (cs_slot) e->cs_bound = true; else e->draw_bound = true;
+    e->seq = submit_seq + 1;  // (rs_write_back: the GPU is done with the copy once this submission is)
     if (e->mode != RS_COPY && rs_cpu_wrote[e - rs_tab]) {  // a CPU store hit its page since the last bind
         int k = (int)(e - rs_tab);
         int inside = rs_cpu_wrote[k] == 2;
