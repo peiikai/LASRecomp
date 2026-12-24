@@ -13,8 +13,8 @@ MINIZ = ROOT / 'build' / 'miniz'
 if not (MINIZ / '.fetched').exists():
     subprocess.run(['bash', 'tools/fetch_miniz.sh'], cwd=ROOT, check=True)
 cc = shlex.split(os.environ.get('CC', 'clang'))
-extra = ['-D_FILE_OFFSET_BITS=64', '-D_POSIX_THREAD_SAFE_FUNCTIONS', '-DNOMINMAX'] \
-    if os.name == 'nt' else []
+# (-pthread everywhere: mods.c locks with a pthread mutex; Windows' UCRT64 clang links winpthreads only when told)
+extra = (['-D_FILE_OFFSET_BITS=64', '-D_POSIX_THREAD_SAFE_FUNCTIONS', '-DNOMINMAX'] if os.name == 'nt' else []) + ['-pthread']
 # Windows 10 and Server 2022 take "CON.zip" and "aux.v2.zip" as the devices (Windows 11 doesn't; CON.zip "made"
 # there is written to the console): those two imports are left out on Windows. The same renaming runs, and is
 # checked, on macOS and Linux.
@@ -53,6 +53,8 @@ def zips(scratch):
         with zipfile.ZipFile(scratch / f'dev{i}.zip', 'w') as z:
             z.writestr('romfs/region_common/ok.bin', 'ok')
             z.writestr(name, 'no')
+    with zipfile.ZipFile(scratch / 'order.txt.zip', 'w') as z:  # (the list's own file's name)
+        z.writestr('romfs/region_common/o.bin', 'o')
     with zipfile.ZipFile(scratch / 'console.zip', 'w') as z:
         z.writestr('romfs/con_tent/console.bin', 'c')
     for i, name in enumerate(['C:drive.bin', '\\\\?\\C:\\long.bin', 'romfs/x.bin:stream']):

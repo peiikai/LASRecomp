@@ -207,6 +207,10 @@ int main(void) {
         CHECK(!mods_add_zip(zip, why, sizeof why) && strstr(why, "devices") && !exists(dir) && !exists("mods/.adding"),
               "%s refused: %s", zip, why);
     }
+    CHECK(mods_add_zip("order.txt.zip", why, sizeof why) && exists("mods/order.txt_/romfs/region_common/o.bin"),
+          "order.txt.zip as order.txt_: %s", why);
+    mods_set_on(find("order.txt_"), false);
+    CHECK(strstr(slurp("mods/order.txt"), "-order.txt_\n") != NULL, "the order still saved after order.txt.zip");
     CHECK(mods_add_zip("console.zip", why, sizeof why) && exists("mods/console/romfs/con_tent/console.bin"),
           "console.zip (CON only in longer names) taken: %s", why);
     if (!(getenv("LARECOMP_TEST_DEVICE_NAMES") && *getenv("LARECOMP_TEST_DEVICE_NAMES"))) {  // (test_mods.py)
@@ -374,18 +378,31 @@ int main(void) {
     CHECK(mkfifo("mods/fj/mod.json", 0644) == 0, "fifo made");
     put("mods/zj/romfs/region_common/z.bin", "z");
     CHECK(symlink("/dev/zero", "mods/zj/mod.json") == 0, "zero link made");
-    put("mods/bj/romfs/region_common/b.bin", "b");
-    FILE *big = fopen("mods/bj/mod.json", "w");
-    if (big) { fputc('{', big); fseek(big, 2 << 20, SEEK_SET); fputc('}', big); fclose(big); }
     mods_scan();
-    CHECK(find("fj") >= 0 && find("zj") >= 0 && find("bj") >= 0 && mods_at(find("fj"))->bad_json &&
-          mods_at(find("zj"))->bad_json && mods_at(find("bj"))->bad_json && mods_at(find("bj"))->files == 1,
+    put("mods/pj/romfs/region_common/p.bin", "p");
+    put("mods/pj/mod.json", "{\"game\": [\"9.9.9\"]}");
+    chmod("mods/pj/mod.json", 0);  // (there but not opened: refused, not taken as no mod.json)
+    mods_scan();
+    CHECK(find("fj") >= 0 && find("zj") >= 0 && mods_at(find("fj"))->bad_json && mods_at(find("zj"))->bad_json,
           "unsafe mod.json files passed over");
+    CHECK(find("pj") >= 0 && (mods_at(find("pj"))->bad_json || getuid() == 0), "an unreadable mod.json said so");
+    chmod("mods/pj/mod.json", 0644);
     unlink("mods/fj/mod.json"), unlink("mods/zj/mod.json");
-    mods_remove(find("fj")), mods_remove(find("zj")), mods_remove(find("bj"));
+    mods_remove(find("fj")), mods_remove(find("zj")), mods_remove(find("pj"));
     unlink("mods/rl/romfs"), unlink("mods/fl/romfs/region_common/link.bin");
     mods_remove(find("rl")), mods_remove(find("fl"));
 #endif
+
+    // mod.json too big, or a folder: not read, the scan goes on (every system)
+    put("mods/bj/romfs/region_common/b.bin", "b");
+    FILE *big = fopen("mods/bj/mod.json", "wb");
+    if (big) { fputc('{', big); fseek(big, 2 << 20, SEEK_SET); fputc('}', big); fclose(big); }
+    put("mods/dj/romfs/region_common/d.bin", "d");
+    put("mods/dj/mod.json/inside.txt", "x");
+    mods_scan();
+    CHECK(find("bj") >= 0 && mods_at(find("bj"))->bad_json && mods_at(find("bj"))->files == 1, "a 2 MB mod.json");
+    CHECK(find("dj") >= 0 && mods_at(find("dj"))->bad_json && mods_at(find("dj"))->files == 1, "a mod.json folder");
+    mods_remove(find("bj")), mods_remove(find("dj"));
 
     // remove
     CHECK(mods_remove(find("a")) && !exists("mods/a") && find("a") < 0, "a removed");
