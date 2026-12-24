@@ -338,16 +338,35 @@ int main(void) {
     put("mods/la/Pack/romfs/region_common/ui/Game.arc", "u");
     put("mods/la/Pack/font.ttf", "f");
     put("mods/la/mod.json", "{\"name\": \"Arabic\", \"language\": \"Arabic\"}");
-    put("mods/lb/romfs/regionEU/EUfr/message/x.msbt", "m");
-    put("mods/lb/romfs/regionUS/USfr/message/x.msbt", "m");  // (a tie: the first in the table, US English's side)
+    put("mods/lb/romfs/regionEU/EUfr/message/x.msbt", "m");  // (two files, no mod.json name: an ordinary mod)
+    put("mods/lb/romfs/regionUS/USfr/message/x.msbt", "m");
     put("mods/lc/romfs/regionUS/USen/notmessage/x.msbt", "m");
+    // translation-sized: 6 of one language's message files (ld); the same plus one German file (le: two languages, an
+    // ordinary mod); a romfs root file whose name starts like a language folder (lf: it crashed the scan)
+    for (int k = 0; k < 6; k++) {
+        char p[128];
+        snprintf(p, sizeof p, "mods/ld/romfs/regionUS/USen/message/m%d.msbt", k), put(p, "m");
+        snprintf(p, sizeof p, "mods/le/romfs/regionEU/EUfr/message/m%d.msbt", k), put(p, "m");
+        snprintf(p, sizeof p, "mods/lf/romfs/regionEU/EUfr/message/m%d.msbt", k), put(p, "m");
+    }
+    put("mods/le/romfs/regionEU/EUde/message/one.msbt", "m");
+    put("mods/lf/romfs/regionEU-EUfr-readme.txt", "r");
     mods_scan();
     const Mod *la = mods_at(find("la")), *lb = mods_at(find("lb")), *lc = mods_at(find("lc"));
     CHECK(!strcmp(la->lang, "en-US") && !strcmp(la->lang_dir, "regionUS/USen") && !strcmp(la->lang_name, "Arabic"),
           "la: %s / %s / %s", la->lang, la->lang_dir, la->lang_name);
     CHECK(strstr(la->font, "Pack/font.ttf") != NULL, "la's font beside its romfs: %s", la->font);
-    CHECK(!strcmp(lb->lang, "fr-CA") || !strcmp(lb->lang, "fr"), "lb: %s", lb->lang);
+    CHECK(!lb->lang[0], "lb (two message files) isn't a language mod: %s", lb->lang);
     CHECK(!lc->lang[0], "lc isn't a language mod: %s", lc->lang);
+    const Mod *ld = mods_at(find("ld")), *le = mods_at(find("le")), *lf = mods_at(find("lf"));
+    CHECK(!strcmp(ld->lang, "en-US") && !strcmp(ld->lang_dir, "regionUS/USen"), "ld: %s / %s", ld->lang, ld->lang_dir);
+    CHECK(!le->lang[0], "le (French and German) isn't a language mod: %s", le->lang);
+    CHECK(!strcmp(lf->lang, "fr") && !strcmp(lf->lang_dir, "regionEU/EUfr"), "lf: %s / %s", lf->lang, lf->lang_dir);
+    unsigned long long sig = ld->lang_sig;
+    FILE *grow = fopen("mods/ld/romfs/regionUS/USen/message/m0.msbt", "a");
+    if (grow) fputs("more", grow), fclose(grow);
+    mods_scan();
+    CHECK(mods_at(find("ld"))->lang_sig != sig, "an edited message file changes the check's key");
     CHECK(!strcmp(mods_language_folder("en-GB"), "EUen") && !strcmp(mods_language_code("TWch"), "zh-Hant") &&
           !mods_language_code("XXyy"), "language folders");
     mods_language_checker = refuse_all;
@@ -360,6 +379,20 @@ int main(void) {
     mods_unmount();
     mods_language_checker = NULL;
     mods_remove(find("la")), mods_remove(find("lb")), mods_remove(find("lc"));
+    mods_remove(find("ld")), mods_remove(find("le")), mods_remove(find("lf"));
+#ifndef _WIN32
+    // a font that is a link (to /dev/zero: reading it never ends) isn't taken
+    for (int k = 0; k < 6; k++) {
+        char p[128];
+        snprintf(p, sizeof p, "mods/lg/romfs/regionUS/USen/message/m%d.msbt", k), put(p, "m");
+    }
+    CHECK(symlink("/dev/zero", "mods/lg/font.ttf") == 0, "font link made");
+    mods_scan();
+    CHECK(find("lg") >= 0 && !mods_at(find("lg"))->font[0], "a font link isn't taken: %s",
+          find("lg") >= 0 ? mods_at(find("lg"))->font : "?");
+    unlink("mods/lg/font.ttf");
+    mods_remove(find("lg"));
+#endif
 #ifndef _WIN32
     // a romfs that is itself a link (to anywhere: / or ~), and a file link inside one: never followed
     put("outside2/region_common/o.bin", "o");

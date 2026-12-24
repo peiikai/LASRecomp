@@ -211,7 +211,9 @@ static std::string mod_desc(const Mod *m) {
             char t[200];
             snprintf(t, sizeof t, L("Not used: its font lacks %d characters its text needs."), n);
             d += std::string("\n") + t;
-        } else if (strstr(m->lang_why, "other than Arabic"))
+        } else if (strstr(m->lang_why, "font can't be used"))  // (CFF / not TrueType / too big: mods_language.cpp)
+            d += std::string("\n") + L("Not used: its font isn't one the game can draw. It needs a TrueType .ttf font.");
+        else if (strstr(m->lang_why, "other than Arabic"))
             d += std::string("\n") + L("Not used: right-to-left text other than Arabic isn't supported yet.");
         else if (strstr(m->lang_why, "message files"))
             d += std::string("\n") + L("Not used: its message files couldn't be read.");

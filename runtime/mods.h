@@ -10,7 +10,8 @@
 // few folders down (atmosphere/contents/<program ID>/romfs). Their exefs/ code patches aren't applied (yet).
 //
 // A language mod (a translation): its romfs has message files (.msbt) in one of the game's language folders
-// (regionUS/USen/message...), which it replaces. While it's on, the game is told that language whatever the Language
+// (regionUS/USen/message...), which it replaces - about half of that language's at least and no other language's,
+// or mod.json names its language ("language"). While it's on, the game is told that language whatever the Language
 // setting says (the menus keep theirs): the pack wins. Its font is a .ttf / .otf in its folder; right-to-left text
 // (Arabic) is shaped and laid out by runtime/arabic.cpp, checked first against the font (mods_language.cpp). mod.json's
 // "language" only names it. Of the language mods that are on, the one highest in the list is used.
@@ -45,6 +46,7 @@ typedef struct {
     // a language mod that can't be used, and why (mods_language_check: its font lacks characters...; "" usable or
     // not checked)
     char lang_why[200];
+    unsigned long long lang_sig;  // its language folder's files, by size and time (when its check is due again)
 } Mod;
 
 // What a language mod's text needs, as the check found it (mods_language.cpp)
@@ -97,6 +99,11 @@ const char *mods_on_names(void);
 // passed over (its files aren't laid over the game's either: its text would be drawn wrong), and logged.
 // A mod's romfs files, as paths relative to its romfs folder, each handed to fn (path order; links passed over)
 void mods_each_file(const Mod *m, void (*fn)(const char *rel, void *ctx), void *ctx);
+// A language mod's check as the last scan made it (false: failed, or not checked)
+bool mods_language_result(const Mod *m, ModsLangCheck *out);
+// path's bytes (malloc'ed) if it's a regular file, not a link, FIFO or device, of at most max bytes; false: absent
+// (*len 0) or refused (*len 1)
+bool mods_read_small_file(const char *path, size_t max, char **out, size_t *len);
 // The check put to use (mods_language_checker): the start screen's Mods page and the boot
 void mods_language_init(void);
 void mods_language_boot(const char *exefs);  // (exefs: the game version the mods are checked against)

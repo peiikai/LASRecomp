@@ -2346,3 +2346,5 @@
 {"Not used: no font has the characters its text needs.", "使用されません：テキストに必要な文字を持つフォントがありません。"},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "MODを追加できませんでした：zip内のファイルに、Windowsがデバイス用に予約している名前（NUL、CON、COM1など）が使われています。名前を変えてから、もう一度zipを追加してください。"},
 {"1 file", "1 ファイル"},
+{"The language of the menus. A language mod is on: the game's text is in its language while it's on.", "メニューの言語です。言語MODがオンのため、オンの間はゲームのテキストがそのMODの言語になります。"},
+{"Not used: its font isn't one the game can draw. It needs a TrueType .ttf font.", "使用されません：このフォントはゲームで表示できません。TrueType（.ttf）フォントが必要です。"},

@@ -2,10 +2,9 @@
 // runtime/arabic_text.h says, the same checks 7akeem0's language packs ran (#1024): right-to-left text needs every
 // letter form it's drawn with in the font, or the game would show boxes.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#include <fstream>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -20,11 +19,14 @@
 
 namespace {
 
+// a message file's bytes: a plain file of at most 16 MB (the game's biggest is well under 1 MB), "" otherwise
 std::string slurp(const std::string &p) {
-    std::ifstream f(p, std::ios::binary);
-    std::stringstream s;
-    s << f.rdbuf();
-    return s.str();
+    char *buf = NULL;
+    size_t len = 0;
+    if (!mods_read_small_file(p.c_str(), 16u << 20, &buf, &len)) return std::string();
+    std::string out(buf, len);
+    free(buf);
+    return out;
 }
 
 // its message files' strings, in its language folder (UTF-8, control tags included). The files through mods.c's walk:
@@ -50,19 +52,59 @@ std::vector<std::string> messages(const Mod *m) {
     return out;
 }
 
+// Its text's characters as the game reads them (UTF-8), the control tags' payloads left out - their bytes aren't text
+// (the game's own French text read as Arabic and Hebrew through them: Fable check of #1138). A byte that doesn't
+// start a well-formed sequence is passed over.
+template <class F> void each_char(const std::string &s, F fn) {
+    auto at = [&](size_t i) -> unsigned { return i < s.size() ? (unsigned char)s[i] : 0; };
+    for (size_t i = 0; i < s.size();) {
+        unsigned b = at(i);
+        if (b == 0x0E) { i += 7 + (at(i + 5) | at(i + 6) << 8); continue; }  // (a tag: group, type, size, payload)
+        if (b == 0x0F) { i += 5; continue; }                                    // (a tag's end)
+        int n = b < 0x80 ? 1 : (b & 0xE0) == 0xC0 ? 2 : (b & 0xF0) == 0xE0 ? 3 : (b & 0xF8) == 0xF0 ? 4 : 0;
+        bool ok = n > 0 && i + n <= s.size();
+        for (int k = 1; ok && k < n; k++) ok = (at(i + k) & 0xC0) == 0x80;
+        if (!ok) { i++; continue; }
+        unsigned c = n == 1 ? b : b & (0x7F >> n);
+        for (int k = 1; k < n; k++) c = c << 6 | (at(i + k) & 0x3F);
+        fn(c);
+        i += n;
+    }
+}
 // Arabic letters (base forms or the joined ones console packs hold), Hebrew letters: right-to-left
 bool has_script(const std::vector<std::string> &msgs, unsigned lo, unsigned hi, unsigned lo2 = 1, unsigned hi2 = 0) {
-    for (const std::string &s : msgs)
-        for (size_t i = 0; i + 1 < s.size(); i++) {
-            unsigned char b = (unsigned char)s[i];
-            unsigned c;
-            if ((b & 0xE0) == 0xC0) c = (b & 0x1F) << 6 | ((unsigned char)s[i + 1] & 0x3F);
-            else if ((b & 0xF0) == 0xE0 && i + 2 < s.size())
-                c = (b & 0x0F) << 12 | ((unsigned char)s[i + 1] & 0x3F) << 6 | ((unsigned char)s[i + 2] & 0x3F);
-            else continue;
-            if ((c >= lo && c <= hi) || (c >= lo2 && c <= hi2)) return true;
-        }
+    bool found = false;
+    for (const std::string &s : msgs) {
+        each_char(s, [&](unsigned c) { found |= (c >= lo && c <= hi) || (c >= lo2 && c <= hi2); });
+        if (found) return true;
+    }
     return false;
+}
+
+// A font file for the game's text: read safely (a regular file, not a link, FIFO or device, at most 32 MB - the
+// game's font memory is far smaller), and one its font engine can draw: TrueType outlines ('glyf'), not CFF ('OTTO',
+// most .otf files: the engine crashes on them). A collection (.ttc) is judged by its first face, the one the game gets.
+// "" when it can be used; else why not (English).
+std::string font_problem(const std::string &path, std::string *data) {
+    char *buf = NULL;
+    size_t len = 0;
+    if (!mods_read_small_file(path.c_str(), 32u << 20, &buf, &len)) return len ? "isn't a plain file under 32 MB" : "can't be read";
+    data->assign(buf, len);
+    free(buf);
+    auto be32 = [&](size_t o) -> uint32_t {
+        return o + 4 <= data->size() ? (uint32_t)(uint8_t)(*data)[o] << 24 | (uint32_t)(uint8_t)(*data)[o + 1] << 16 |
+                                           (uint32_t)(uint8_t)(*data)[o + 2] << 8 | (uint8_t)(*data)[o + 3]
+                                     : 0;
+    };
+    size_t face = 0;
+    if (be32(0) == 0x74746366) face = be32(12);  // 'ttcf': the first face's offset
+    uint32_t tag = be32(face);
+    if (tag == 0x4F54544F) return "has CFF outlines (most .otf fonts), which the game can't draw";
+    if (tag != 0x00010000 && tag != 0x74727565) return "isn't a TrueType font";
+    uint32_t n = be32(face + 4) >> 16;
+    for (uint32_t k = 0; k < n && face + 12 + 16 * (uint64_t)(k + 1) <= data->size(); k++)
+        if (be32(face + 12 + 16 * k) == 0x676C7966) return "";  // 'glyf'
+    return "has no TrueType outlines (glyf), which the game needs";
 }
 
 // the fonts tried for right-to-left text the mod brings no font for, in order: Arial (macOS, Windows: it has the
@@ -86,24 +128,32 @@ bool check(const Mod *m, ModsLangCheck *c) {
         return false;
     }
     c->rtl = has_script(msgs, 0x0600, 0x06FF, 0xFB50, 0xFEFC);
-    if (!c->rtl) {  // (left to right: its own font if it has one, else the game's usual fonts)
-        snprintf(c->font, sizeof c->font, "%s", m->font);
-        return true;
+    if (c->rtl) {
+        rtl::WordOrder order = rtl::word_order(msgs);
+        c->as_stored = order.as_stored();
+        LOG("[mods] %s: right-to-left, %d words in reading order, %d stored reversed: %s\n", m->name, order.reading,
+            order.reversed, c->as_stored ? "drawn as stored" : "laid out right to left");
     }
-    rtl::WordOrder order = rtl::word_order(msgs);
-    c->as_stored = order.as_stored();
-    LOG("[mods] %s: right-to-left, %d words in reading order, %d stored reversed: %s\n", m->name, order.reading,
-        order.reversed, c->as_stored ? "drawn as stored" : "laid out right to left");
+    // its own font (left to right too: every font the game gets needs a space and U+25A1 - issue #45 - and TrueType
+    // outlines), or for right-to-left text without one the fallbacks; left-to-right text without one keeps the game's
     std::vector<std::string> fonts;
     if (m->font[0]) fonts.push_back(m->font);  // (its own font, or nothing: it's the one the author checked)
-    else fonts = fallback_fonts();
+    else if (c->rtl) fonts = fallback_fonts();
+    else return true;
     size_t fewest = (size_t)-1;
     for (const std::string &f : fonts) {
-        std::string data = slurp(f);
-        if (data.empty()) continue;
+        std::string data;
+        std::string bad = font_problem(f, &data);
+        if (!bad.empty()) {
+            if (data.empty() && !m->font[0]) continue;  // (a fallback this system doesn't have)
+            LOG("[mods] %s: the font %s %s\n", m->name, f.c_str(), bad.c_str());
+            if (!c->why[0]) snprintf(c->why, sizeof c->why, "its font can't be used: it %s", bad.c_str());
+            continue;
+        }
         std::vector<uint32_t> miss = rtl::missing_characters(msgs, c->as_stored, data);
         if (miss.empty()) {
             snprintf(c->font, sizeof c->font, "%s", f.c_str());
+            c->why[0] = 0;
             return true;
         }
         if (miss.size() < fewest) {
@@ -143,7 +193,7 @@ extern "C" void mods_language_boot(const char *exefs) {
             continue;
         }
         ModsLangCheck c;
-        check(m, &c);  // (cached result had no reason: run again for the font and direction)
+        if (!mods_language_result(m, &c)) continue;  // (the scan's check, not run again; failed ones are logged above)
         snprintf(g_game_language, sizeof g_game_language, "%s", m->lang);
         snprintf(g_game_font, sizeof g_game_font, "%s", c.font);
         g_rtl_layout = c.rtl && !c.as_stored;

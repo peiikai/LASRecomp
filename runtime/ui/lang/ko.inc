@@ -2346,3 +2346,5 @@
 {"Not used: no font has the characters its text needs.", "사용 안 함: 텍스트에 필요한 문자가 있는 글꼴이 없습니다."},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "모드를 추가할 수 없습니다: zip 안의 파일 이름이 Windows가 장치용으로 예약한 이름(NUL, CON, COM1...)입니다. 이름을 바꾼 뒤 zip을 다시 추가하세요."},
 {"1 file", "파일 1개"},
+{"The language of the menus. A language mod is on: the game's text is in its language while it's on.", "메뉴 언어입니다. 언어 모드가 켜져 있어, 켜져 있는 동안 게임 텍스트는 그 모드의 언어로 표시됩니다."},
+{"Not used: its font isn't one the game can draw. It needs a TrueType .ttf font.", "사용 안 함: 게임이 이 글꼴을 그릴 수 없습니다. TrueType(.ttf) 글꼴이 필요합니다."},

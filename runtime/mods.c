@@ -280,7 +280,7 @@ static bool find_named(const char *dir, const char *name, char *out, size_t cap)
 
 // path's bytes, malloc'ed, if it's a regular file (not a link, FIFO or device) of at most max bytes. false: absent
 // (len 0) or refused (len 1).
-static bool read_small_file(const char *path, size_t max, char **out, size_t *len) {
+bool mods_read_small_file(const char *path, size_t max, char **out, size_t *len) {
     *out = NULL, *len = 0;
 #ifdef _WIN32
     wchar_t w[2048];
@@ -325,7 +325,7 @@ static void read_json(Mod *m, const char *dir) {
     // waits forever) or a huge file would hang or fill memory at the start screen and the game's start.
     char *text = NULL;
     size_t len = 0;
-    if (!read_small_file(p, 1 << 20, &text, &len)) {
+    if (!mods_read_small_file(p, 1 << 20, &text, &len)) {
         if (len) m->bad_json = true, LOG("[mods] %s/mod.json: not read (empty, locked, or not a plain file under 1 MB)\n", m->id);
         return;
     }
@@ -412,10 +412,22 @@ static bool ends_ci(const char *s, const char *end) {
     size_t a = strlen(s), b = strlen(end);
     return a >= b && same_ci(s + a - b, end);
 }
-// the language folder most of its message files are in ("regionUS/USen/message/x.msbt": USen; a tie: the first in
-// k_lang_folders, US English before UK English)
+// Whether it's a language mod, its language and folder. A translation, not a mod that edits a few lines: mod.json names
+// its language, or its message files cover about half of one language's at least (the game has 11 to 13 per
+// folder) and no other language's (a US / EU pair of one language counts as one: a pack often replaces both). A
+// gameplay mod editing one German message, or a text fix in every language, stays an ordinary mod: it doesn't take
+// the game's language from the player (Fable check of #1138). The folder: the one with most of its files (a tie: the
+// first in k_lang_folders, US English before UK English).
+#define LANG_MOD_MIN_FILES 6
+static const char *lang_family(const char *code) {  // ("en-US" and "en-GB": "en"; "zh-Hans" stays itself)
+    static char f[8];
+    snprintf(f, sizeof f, "%s", code);
+    if (strncmp(f, "zh", 2)) f[strcspn(f, "-")] = 0;
+    return f;
+}
 static void detect_language(Mod *m, const Names *files) {
-    int count[N_LANG_FOLDERS] = {0}, best = -1;
+    int count[N_LANG_FOLDERS] = {0}, first[N_LANG_FOLDERS], best = -1;
+    for (int j = 0; j < N_LANG_FOLDERS; j++) first[j] = -1;
     for (int k = 0; k < files->n; k++) {
         const char *r = files->v[k], *a = strchr(r, '/'), *b = a ? strchr(a + 1, '/') : NULL;
         if (strncmp(r, "region", 6) || !b || strncmp(b, "/message/", 9) || !ends_ci(r, ".msbt")) continue;
@@ -424,19 +436,34 @@ static void detect_language(Mod *m, const Names *files) {
         if (n >= sizeof folder) continue;
         memcpy(folder, a + 1, n), folder[n] = 0;
         for (int j = 0; j < N_LANG_FOLDERS; j++)
-            if (!strcmp(folder, k_lang_folders[j][0])) count[j]++;
+            if (!strcmp(folder, k_lang_folders[j][0])) {
+                if (first[j] < 0) first[j] = k;  // (its path: regionUS/USen/message/x.msbt - two '/' checked above)
+                count[j]++;
+            }
     }
     for (int j = 0; j < N_LANG_FOLDERS; j++)
         if (count[j] && (best < 0 || count[j] > count[best])) best = j;
     if (best < 0) return;
+    char fam[8];
+    snprintf(fam, sizeof fam, "%s", lang_family(k_lang_folders[best][1]));
+    bool other = false;  // (message files of another language too)
+    for (int j = 0; j < N_LANG_FOLDERS; j++)
+        if (count[j] && strcmp(lang_family(k_lang_folders[j][1]), fam)) other = true;
+    if (!m->lang_name[0] && (other || count[best] < LANG_MOD_MIN_FILES)) return;
     snprintf(m->lang, sizeof m->lang, "%s", k_lang_folders[best][1]);
-    const char *r = NULL;
-    for (int k = 0; k < files->n && !r; k++)
-        if (!strncmp(files->v[k], "region", 6) && strstr(files->v[k], k_lang_folders[best][0])) r = files->v[k];
-    if (r) {  // (regionUS/USen)
-        const char *a = strchr(r, '/'), *b = strchr(a + 1, '/');
-        snprintf(m->lang_dir, sizeof m->lang_dir, "%.*s", (int)(b - r), r);
+    const char *r = files->v[first[best]], *b = strchr(strchr(r, '/') + 1, '/');
+    snprintf(m->lang_dir, sizeof m->lang_dir, "%.*s", (int)(b - r), r);
+    // what its check depends on (mods_language.cpp reads these files): their sizes and times, to know when it's due
+    // again (the Mods page scans at every change)
+    unsigned long long sig = 0;
+    for (int k = 0; k < files->n; k++) {
+        if (strncmp(files->v[k], m->lang_dir, strlen(m->lang_dir)) || files->v[k][strlen(m->lang_dir)] != '/') continue;
+        char p[1400];
+        struct stat sb;
+        snprintf(p, sizeof p, "%s/%s", m->romfs, files->v[k]);
+        if (!stat(p, &sb)) sig = sig * 1000003u + (unsigned long long)sb.st_size * 31u + (unsigned long long)sb.st_mtime;
     }
+    m->lang_sig = sig;
 }
 // its font: a .ttf / .otf in its folder, or beside its romfs folder (emulator layouts); the first by name
 static void find_font(Mod *m) {
@@ -452,8 +479,13 @@ static void find_font(Mod *m) {
         Names fonts = {0};
         ModDir d;
         if (dir_open(&d, dirs[i])) {
-            for (const char *nm; (nm = dir_next(&d));)
-                if (nm[0] != '.' && (ends_ci(nm, ".ttf") || ends_ci(nm, ".otf"))) names_add(&fonts, nm);
+            for (const char *nm; (nm = dir_next(&d));) {
+                char p[1400];
+                if (nm[0] == '.' || !(ends_ci(nm, ".ttf") || ends_ci(nm, ".otf"))) continue;
+                snprintf(p, sizeof p, "%s/%s", dirs[i], nm);
+                if (entry_is_link(&d, p)) { log_link(p); continue; }  // (a link to a device or FIFO would stall)
+                names_add(&fonts, nm);
+            }
             dir_close(&d);
         }
         if (fonts.n) {
@@ -466,24 +498,34 @@ static void find_font(Mod *m) {
 
 // the language mods' checks (mods_language_checker), kept per mod while its files and font stay the same: the Mods
 // page scans again at every change
-typedef struct { char id[256], font[1100]; int files; ModsLangCheck c; bool ok; } LangCache;
+typedef struct { char id[256], font[1100]; unsigned long long sig; ModsLangCheck c; bool ok; } LangCache;
 static LangCache *g_lang_cache;
 static int g_nlang_cache;
 static void check_language(Mod *m) {
     if (!m->lang[0] || !mods_language_checker) return;
     for (int i = 0; i < g_nlang_cache; i++) {
         LangCache *e = &g_lang_cache[i];
-        if (strcmp(e->id, m->id) || strcmp(e->font, m->font) || e->files != m->files) continue;
+        if (strcmp(e->id, m->id) || strcmp(e->font, m->font) || e->sig != m->lang_sig) continue;
         if (!e->ok) snprintf(m->lang_why, sizeof m->lang_why, "%s", e->c.why);
         return;
     }
     LangCache e;
     memset(&e, 0, sizeof e);
-    snprintf(e.id, sizeof e.id, "%s", m->id), snprintf(e.font, sizeof e.font, "%s", m->font), e.files = m->files;
+    snprintf(e.id, sizeof e.id, "%s", m->id), snprintf(e.font, sizeof e.font, "%s", m->font), e.sig = m->lang_sig;
     e.ok = mods_language_checker(m, &e.c);
     if (!e.ok) snprintf(m->lang_why, sizeof m->lang_why, "%s", e.c.why);
-    g_lang_cache = realloc(g_lang_cache, sizeof *g_lang_cache * (g_nlang_cache + 1));
-    g_lang_cache[g_nlang_cache++] = e;
+    LangCache *grown = realloc(g_lang_cache, sizeof *g_lang_cache * (g_nlang_cache + 1));
+    if (grown) g_lang_cache = grown, g_lang_cache[g_nlang_cache++] = e;
+}
+
+bool mods_language_result(const Mod *m, ModsLangCheck *out) {
+    for (int i = 0; i < g_nlang_cache; i++) {
+        const LangCache *e = &g_lang_cache[i];
+        if (strcmp(e->id, m->id) || strcmp(e->font, m->font) || e->sig != m->lang_sig) continue;
+        *out = e->c;
+        return e->ok;
+    }
+    return false;
 }
 
 // which files of each mod the game gets a mod above it also has, and with which of those mods it overlaps (mods

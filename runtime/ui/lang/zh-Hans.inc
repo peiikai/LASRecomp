@@ -2346,3 +2346,5 @@
 {"Not used: no font has the characters its text needs.", "未使用：没有字体包含其文本所需的字符。"},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "无法添加模组：zip 中有文件使用了 Windows 为设备保留的名称（NUL、CON、COM1 等）。请重命名后再次添加该 zip。"},
 {"1 file", "1 个文件"},
+{"The language of the menus. A language mod is on: the game's text is in its language while it's on.", "菜单的语言。已开启语言模组：开启期间，游戏文本使用该模组的语言。"},
+{"Not used: its font isn't one the game can draw. It needs a TrueType .ttf font.", "未使用：游戏无法显示其字体。需要 TrueType（.ttf）字体。"},

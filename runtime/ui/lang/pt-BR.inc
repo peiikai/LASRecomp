@@ -2346,3 +2346,5 @@
 {"Not used: no font has the characters its text needs.", "Não usado: nenhuma fonte tem os caracteres de que o texto precisa."},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "Não foi possível adicionar o mod: um arquivo do zip tem um nome que o Windows reserva para dispositivos (NUL, CON, COM1...). Renomeie-o e adicione o zip de novo."},
 {"1 file", "1 arquivo"},
+{"The language of the menus. A language mod is on: the game's text is in its language while it's on.", "O idioma dos menus. Um mod de idioma está ativado: o texto do jogo fica no idioma dele enquanto estiver ativado."},
+{"Not used: its font isn't one the game can draw. It needs a TrueType .ttf font.", "Não usado: o jogo não consegue desenhar a fonte. É preciso uma fonte TrueType (.ttf)."},
