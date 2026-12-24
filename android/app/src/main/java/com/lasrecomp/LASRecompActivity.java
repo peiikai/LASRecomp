@@ -512,6 +512,48 @@ public class LASRecompActivity extends SDLActivity {
         return out.toArray(new String[0]);
     }
 
+    // ---- mods (the start screen's Mods page, Add mod...: runtime/ui/mods_ui.mm). The picked .zip is copied to the
+    // cache by its own name (the mod's folder is named after it), then unpacked from there and removed.
+    static native void nativeModZipCopying();
+    static native void nativeModZipPicked(String path);  // "" cancelled, null no picker or no copy
+    private static final int PICK_MOD_ZIP = 0x4c4d;
+
+    public void pickModZip() {
+        runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");  // (a .zip a cloud app or a PC put there may carry any type)
+            try {
+                startActivityForResult(i, PICK_MOD_ZIP);
+            } catch (Exception e) {
+                Log.e(TAG, "file picker: " + e);
+                nativeModZipPicked(null);
+            }
+        });
+    }
+
+    private String copyModZip(Uri f) {
+        File dir = new File(getCacheDir(), "picked-mod");
+        deleteTree(dir);
+        dir.mkdirs();
+        String name = null;
+        try (Cursor c = getContentResolver().query(f, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            int k = c != null ? c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME) : -1;
+            if (k >= 0 && c.moveToFirst() && !c.isNull(k)) name = c.getString(k);
+        } catch (Exception ignored) {
+        }
+        if (name == null || name.isEmpty() || name.contains("/") || name.equals(".") || name.equals("..")) name = "mod.zip";
+        File dst = new File(dir, name);
+        try (InputStream in = getContentResolver().openInputStream(f); OutputStream o = new FileOutputStream(dst)) {
+            if (!copyStream(in, o)) throw new IOException("no stream");
+            return dst.getPath();
+        } catch (Exception e) {
+            Log.e(TAG, "picked mod: " + e);
+            deleteTree(dir);
+            return null;
+        }
+    }
+
     public void exportSaves(String from, String name) {
         runOnUiThread(() -> {
             exportFrom = from;
@@ -595,6 +637,13 @@ public class LASRecompActivity extends SDLActivity {
             }
             if (picks.isEmpty()) { nativeSavesPicked(new String[0]); return; }
             new Thread(() -> nativeSavesPicked(copySaves(picks)), "copy-saves").start();
+            return;
+        }
+        if (requestCode == PICK_MOD_ZIP) {
+            Uri f = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (f == null) { nativeModZipPicked(""); return; }
+            nativeModZipCopying();
+            new Thread(() -> nativeModZipPicked(copyModZip(f)), "copy-mod").start();
             return;
         }
         if (requestCode == EXPORT_SAVES) {

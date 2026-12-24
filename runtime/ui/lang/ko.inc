@@ -2316,7 +2316,6 @@
 {"No romfs folder in this zip.", "이 zip에 romfs 폴더가 없습니다."},
 {"A mod with this name is already there.", "같은 이름의 모드가 이미 있습니다."},
 {"Couldn't add the mod.", "모드를 추가할 수 없습니다."},
-{"Adding a zip isn't supported here yet.", "여기서는 아직 zip을 추가할 수 없습니다."},
 // saves manager: one list to tick, saves placed in their own slots
 {"There are no saves of this game in those files.", "그 파일들에 이 게임의 저장 데이터가 없습니다."},
 {"Your saves, with the seeds they use, in one file.", "저장 데이터를 사용하는 시드와 함께 파일 하나로 묶습니다."},

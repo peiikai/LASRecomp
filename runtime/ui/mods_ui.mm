@@ -5,11 +5,15 @@
 
 #include <SDL3/SDL.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string>
 
 #include "../i18n_mark.h"
 #include "../mods.h"
+#include "../platform.h"
+#include "../platform/android_storage.h"
+#include "../platform/ios_sdl.h"  // (iOS: SDL's file dialogs as the Files app's)
 #include "../settings.h"  // (the language names)
 #include "i18n.h"
 #include "option_rows.h"
@@ -44,27 +48,50 @@ bool mods_page_took_back(void) {
     return false;
 }
 
-#if LARECOMP_IOSEXPORT  // (zips are read with miniz: the desktops for now)
 // Add mod...: the zip chosen in the file window (its callback may come on another thread), unpacked on a thread of
-// its own (a big texture pack takes a while; the start screen keeps drawing), then put first in the list here
+// its own (a big texture pack takes a while; the start screen keeps drawing), then put first in the list here.
+// Android and iOS pick through the system's picker, which gives a copy of the zip in the app's cache (Android:
+// LASRecompActivity's PICK_MOD_ZIP; iOS: the Files picker's tmp copy): removed once it's unpacked.
 static pthread_mutex_t g_pick_lock = PTHREAD_MUTEX_INITIALIZER;
 static std::string g_picked;          // chosen, not started yet
+static bool g_picked_copy;            // (that is the picker's copy: removed after)
+static bool g_copying;                // Android: the picked zip being copied into the cache
 static bool g_unpacking, g_unpacked;  // running / done (its result below)
 static bool g_unpack_ok;
 static char g_unpack_id[256], g_unpack_why[256];
 
+#ifdef __ANDROID__
+static void picked_copying(void) {
+    pthread_mutex_lock(&g_pick_lock);
+    g_copying = true;
+    pthread_mutex_unlock(&g_pick_lock);
+}
+static void picked_android(const char *path) {  // (the copy; "" cancelled, NULL no picker or no copy)
+    pthread_mutex_lock(&g_pick_lock);
+    g_copying = false;
+    if (!path) {
+        g_unpack_ok = false, g_unpacked = true;
+        snprintf(g_unpack_why, sizeof g_unpack_why, "%s", LN("Couldn't add the mod."));
+    } else if (*path) g_picked = path, g_picked_copy = true;
+    pthread_mutex_unlock(&g_pick_lock);
+}
+#else
 static void SDLCALL picked_zip(void *, const char *const *files, int) {
     if (!files || !files[0]) return;
     pthread_mutex_lock(&g_pick_lock);
     g_picked = files[0];
+    g_picked_copy = PLAT_IOS;
     pthread_mutex_unlock(&g_pick_lock);
 }
+#endif
 
+struct Unpack { std::string zip; bool copy; };
 static void *unpack_thread(void *arg) {
-    std::string *zip = (std::string *)arg;
+    Unpack *u = (Unpack *)arg;
     char id[256] = "", why[256] = "";
-    bool ok = mods_unpack_zip(zip->c_str(), id, sizeof id, why, sizeof why);
-    delete zip;
+    bool ok = mods_unpack_zip(u->zip.c_str(), id, sizeof id, why, sizeof why);
+    if (u->copy) remove(u->zip.c_str());
+    delete u;
     pthread_mutex_lock(&g_pick_lock);
     g_unpack_ok = ok;
     snprintf(g_unpack_id, sizeof g_unpack_id, "%s", id);
@@ -80,19 +107,21 @@ static bool zip_step(void) {
     // or a hand test can see "Working..." and the page held open without the file window (a big zip keeps it going)
     static const char *test_zip = getenv("LARECOMP_MODS_ADD");
     pthread_mutex_lock(&g_pick_lock);
-    if (test_zip && *test_zip) g_picked = test_zip;
+    if (test_zip && *test_zip) g_picked = test_zip, g_picked_copy = false;
     test_zip = NULL;
     std::string zip;
+    bool copy = g_picked_copy;
     if (!g_picked.empty() && !g_unpacking) zip.swap(g_picked), g_unpacking = true;
-    bool done = g_unpacked, ok = g_unpack_ok, busy = g_unpacking;
+    bool done = g_unpacked, ok = g_unpack_ok, busy = g_unpacking || g_copying;
     std::string id = g_unpack_id, why = g_unpack_why;
     g_unpacked = false;
     pthread_mutex_unlock(&g_pick_lock);
     if (!zip.empty()) {
         pthread_t t;
-        std::string *arg = new std::string(zip);
+        Unpack *arg = new Unpack{zip, copy};
         if (pthread_create(&t, NULL, unpack_thread, arg) == 0) pthread_detach(t);
         else {
+            if (copy) remove(zip.c_str());
             delete arg;
             pthread_mutex_lock(&g_pick_lock);
             g_unpacking = false;
@@ -110,13 +139,10 @@ static bool zip_step(void) {
 }
 bool mods_page_busy(void) {
     pthread_mutex_lock(&g_pick_lock);
-    bool busy = g_unpacking || g_unpacked || !g_picked.empty();
+    bool busy = g_copying || g_unpacking || g_unpacked || !g_picked.empty();
     pthread_mutex_unlock(&g_pick_lock);
     return busy;
 }
-#else
-bool mods_page_busy(void) { return false; }
-#endif
 
 // Remove's question, in the menus' look over the page (user 2026-12-23: a dialog, not rows swapped in place; the
 // controller's cursor starts on Cancel). B / Esc are the launcher's: mods_page_took_back answers Cancel, and the
@@ -232,9 +258,7 @@ static std::string mod_desc(const Mod *m) {
 
 bool mods_page_rows(SDL_Window *win) {
     bool reveal = false;
-#if LARECOMP_IOSEXPORT
     bool adding = zip_step();
-#endif
     if (g_sel >= mods_count()) g_sel = -1;
     if (g_sel >= 0) {
         const Mod *m = mods_at(g_sel);
@@ -270,16 +294,17 @@ bool mods_page_rows(SDL_Window *win) {
         opt_action("No mods yet", "", "Add a mod as a .zip, or put its folder in the mods folder. Each mod needs a romfs "
                    "folder.", true);
     opt_section("Add");
-#if LARECOMP_IOSEXPORT
     if (adding) opt_disable_next();
     if (opt_action("Add mod...", adding ? LN("Working...") : "", "Pick a mod's .zip. It's added at the top of the list, "
                    "turned on.", true)) {
+#ifdef __ANDROID__
+        (void)win;
+        if (!android_pick_mod_zip(picked_copying, picked_android)) g_note_bad = true, g_note = L("The file picker couldn't open.");
+#else
         static const SDL_DialogFileFilter zip_f[] = {{"Zip", "zip"}};
         SDL_ShowOpenFileDialog(picked_zip, NULL, win, zip_f, 1, NULL, false);
-    }
-#else
-    (void)win;
 #endif
+    }
 #if !defined(__ANDROID__)
     if (opt_action("Open mods folder", "", "Mods are folders in here. Changes take effect the next time the game starts.",
                    true))

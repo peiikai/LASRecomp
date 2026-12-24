@@ -16,9 +16,7 @@
 #include "i18n_mark.h"  // (the reasons below: shown on the Mods page in the menus' language)
 #include "platform.h"  // (Windows: win_compat.h's mkdir)
 #include "rt.h"
-#if LARECOMP_IOSEXPORT
 #include "zipfile.h"
-#endif
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -657,7 +655,6 @@ void mods_put_first(const char *id) {
     mods_scan();
 }
 
-#if LARECOMP_IOSEXPORT
 // the zip's own name without .zip, made safe for a folder name on every system
 static void safe_folder_name(const char *name, char *out, size_t cap) {
     char tmp[1024];
@@ -821,13 +818,6 @@ bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t
     snprintf(id, id_cap, "%s", stem);
     return true;
 }
-#else
-bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t why_size) {
-    (void)zip, (void)id, (void)id_cap;
-    snprintf(why, why_size, "%s", LN("Adding a zip isn't supported here yet."));
-    return false;
-}
-#endif
 
 bool mods_add_zip(const char *zip, char *why, size_t why_size) {
     char id[sizeof g_mods->id];

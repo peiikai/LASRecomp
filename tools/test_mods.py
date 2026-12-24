@@ -63,21 +63,20 @@ def zips(scratch):
             z.writestr(name, 'no')
 
 
-# twice: with zip import (the desktops: LARECOMP_IOSEXPORT=1) and without (Android, iOS: no miniz in the build)
-for export in (1, 0):
+# (zip import is on every platform: Android and iOS pick the zip through the system's picker)
+for export in (1,):
     with tempfile.TemporaryDirectory() as directory:
         directory = Path(directory)
         exe = directory / ('test-mods.exe' if os.name == 'nt' else 'test-mods')
-        srcs = ['runtime/mods.c', 'runtime/rando/json.c', 'tools/test_mods.c']
-        if export:
-            srcs += [f'-I{MINIZ}', 'runtime/zipfile.c', str(MINIZ / 'miniz.c')]
+        srcs = ['runtime/mods.c', 'runtime/rando/json.c', 'tools/test_mods.c',
+                f'-I{MINIZ}', 'runtime/zipfile.c', str(MINIZ / 'miniz.c')]
         if os.name == 'nt':  # the game's manifest (UTF-8 paths), as the app links it: the test makes non-ASCII folders
             (directory / 'manifest.rc').write_text('1 24 "windows.manifest"\n')
             subprocess.run(shlex.split(os.environ.get('WINDRES', 'windres')) +
                            ['-I', str(ROOT / 'runtime' / 'platform'), '-O', 'coff', str(directory / 'manifest.rc'),
                             '-o', str(directory / 'manifest.o')], cwd=ROOT, check=True)
             srcs += [str(directory / 'manifest.o')]
-        subprocess.run(cc + ['-std=gnu11', f'-DLARECOMP_IOSEXPORT={export}', '-Iruntime'] + srcs +
+        subprocess.run(cc + ['-std=gnu11', '-Iruntime'] + srcs +
                        ['-o', str(exe)] + extra, cwd=ROOT, check=True)
         scratch = directory / 'scratch'
         scratch.mkdir()
@@ -88,4 +87,4 @@ for export in (1, 0):
         if run.returncode:
             print(run.stderr, end='')
         assert run.returncode == 0 and 'all checks passed' in run.stdout, f'mods test failed (zip import {export})'
-print('mods: order, overlaps, game versions, layouts, names and zip import work, with and without zip import')
+print('mods: order, overlaps, game versions, layouts, names and zip import work')
