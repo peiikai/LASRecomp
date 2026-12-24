@@ -2872,6 +2872,8 @@ extern "C" void launcher_run(const char *root) {
         last_frame = now;
         if (play_at_env && status.empty() && now - loop_t0 >= (uint64_t)(atof(play_at_env) * 1000)) play = true, play_at_env = NULL;
         if (skip_at_env && g_prep_wait && now - loop_t0 >= (uint64_t)(atof(skip_at_env) * 1000)) g_prep_skip = 1, skip_at_env = NULL;
+        static bool play_after_mods;  // (PLAY held for a mod's zip: below)
+        if (play_after_mods && !mods_page_busy()) play_after_mods = false, play = true;
         // PLAY while that still runs: its bar (with Skip) until it's done
         if (play && g_bg_prep) {
             play = false, g_prep_wait = true;
@@ -2885,12 +2887,13 @@ extern "C" void launcher_run(const char *root) {
         // LARECOMP_LAUNCHER_PLAY_AT): the game's start would clear the folder the import writes into while it writes,
         // and could install half a mod. It starts once the mod is in the list (the page stays up to finish it). (From
         // the ReTri port, #319.)
-        static bool play_after_mods;
+        // It's held after the shader preparation's wait just above; once the mod is in, the PLAY released before that
+        // wait goes through it again if the preparation runs then (a rebuild just ended), so it never skips the bar and
+        // Skip (ReTri 18e49ff1).
         if (play && mods_page_busy()) {
             play = false, play_after_mods = true, page = MODS;
             fprintf(stderr, "[launcher] PLAY: waiting for the mod being added\n");
         }
-        if (play_after_mods && !mods_page_busy()) play_after_mods = false, play = true;
         if (play) {
             menu_hint_arm();  // (how to open the menu: over the game once it's up)
             break;
