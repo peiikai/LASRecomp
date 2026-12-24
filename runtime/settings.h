@@ -191,6 +191,10 @@ extern bool g_gpu_integrated;
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO (en-US for a
 // language of the menus only)
 const char *settings_language(void);
+// A language mod's (runtime/mods_language.cpp, at boot): the language the game is told instead of the setting's, and
+// the font for its Standard text ("" none)
+extern char g_game_language[16];
+extern char g_game_font[1100];
 // The menus' language code: the setting's, or the host locale's (pt-BR too, which the game itself doesn't have)
 const char *settings_menu_language(void);
 // That code's name for the menu ("Spanish")

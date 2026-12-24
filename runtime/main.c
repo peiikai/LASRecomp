@@ -18,6 +18,7 @@
 #include "gamelib.h"
 #include "paths.h"
 #include "settings.h"
+#include "mods.h"
 #include "hle.h"
 #include "kernel.h"
 #include "rando.h"
@@ -225,6 +226,7 @@ static void boot(const char *root) {
     loader_load(exefs);
     rando_boot();  // the chosen seed's data patches go into the freshly loaded module
     { extern void settings_load(void); settings_load(); }
+    mods_language_boot(exefs);  // (a language mod: the game's language and font, right-to-left; before the game asks)
     discord_poke();  // (Discord Rich Presence: --play skips the start screen)
     discord_set_scene(rando_seed_dir() ? DISCORD_RANDO : DISCORD_VANILLA);
     kernel_init();

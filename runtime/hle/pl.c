@@ -50,11 +50,13 @@ static void put32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2]
 static uint8_t *read_file(const char *path, size_t *len) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    *len = (size_t)ftell(f);
+    // (not seekable or bigger than any font: refused - 64 MB is past the biggest system collection the chains name)
+    long end = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    if (end < 0 || end > (64L << 20)) { fclose(f); return NULL; }
+    *len = (size_t)end;
     fseek(f, 0, SEEK_SET);
     uint8_t *p = malloc(*len + 4);
-    if (fread(p, 1, *len, f) != *len) { free(p); p = NULL; }
+    if (p && fread(p, 1, *len, f) != *len) { free(p); p = NULL; }
     fclose(f);
     return p;
 }
@@ -93,18 +95,21 @@ static size_t bfttf_decode(uint8_t *d, size_t len) {
 // .ttc -> face 0 as its own sfnt (table data copied, offsets rewritten)
 static uint8_t *ttc_face0(const uint8_t *f, size_t len, size_t *out_len) {
     if (len < 16 || memcmp(f, "ttcf", 4)) return NULL;
-    uint32_t o = be32(f + 12);
+    uint64_t o = be32(f + 12);  // (64 bits: o + 12 wrapped in 32 for an offset near 4 GB)
     if (o + 12 > len) return NULL;
     uint32_t nt = (uint32_t)f[o + 4] << 8 | f[o + 5];
-    size_t total = 12 + 16 * nt;
-    for (uint32_t i = 0; i < nt; i++) total += (be32(f + o + 12 + 16 * i + 12) + 3) & ~3u;
+    if (o + 12 + 16 * (uint64_t)nt > len) return NULL;  // (the table directory inside the file)
+    uint64_t total = 12 + 16 * (uint64_t)nt;
+    for (uint32_t i = 0; i < nt; i++) total += ((uint64_t)be32(f + o + 12 + 16 * i + 12) + 3) & ~3ull;
+    if (total > len + 16 * (uint64_t)nt + 12) return NULL;  // (tables bigger than the file: damaged)
     uint8_t *out = calloc(1, total);
+    if (!out) return NULL;
     memcpy(out, f + o, 12);
     size_t pos = 12 + 16 * nt;
     for (uint32_t i = 0; i < nt; i++) {
         const uint8_t *e = f + o + 12 + 16 * i;
         uint32_t off = be32(e + 8), n = be32(e + 12);
-        if ((size_t)off + n > len) { free(out); return NULL; }
+        if ((uint64_t)off + n > len || pos + n > total) { free(out); return NULL; }
         memcpy(out + 12 + 16 * i, e, 8);  // tag, checksum
         put32(out + 12 + 16 * i + 8, (uint32_t)pos);
         put32(out + 12 + 16 * i + 12, n);
@@ -439,6 +444,20 @@ static void load_fonts(void) {
             fclose(f);
     }
     char bundled[1100];
+    // a language mod's font (runtime/mods_language.cpp): Standard, the game's text, in any language, checked as the
+    // OS's fonts are (font_usable: a space and U+25A1, issue #45). Its language's own font type too when that's
+    // Chinese or Korean: the game draws those languages' text with it, not Standard
+    extern char g_game_font[1100];
+    if (!env && g_game_font[0]) {
+        int own = !strcmp(lang, "zh-Hans") ? F_ZH_CN : !strcmp(lang, "zh-Hant") ? F_ZH_TW : !strcmp(lang, "ko") ? F_KO : -1;
+        if (!load_one_checked(g_game_font, &fonts[F_STD], true))
+            LOG("[pl] the language mod's font %s isn't one the game can use, using the normal fonts\n", g_game_font);
+        else {
+            LOG("[pl] Standard: the language mod's font %s\n", g_game_font);
+            if (own >= 0 && load_one_checked(g_game_font, &fonts[own], true))
+                LOG("[pl] %s: the language mod's font too\n", own == F_KO ? "Korean" : "Chinese");
+        }
+    }
     for (int t = 0; t < N_FONT_TYPES; t++) {
         if (env && !load_one(env, &fonts[t])) {
             LOG("[pl] LARECOMP_FONT %s: not a font the game can use, using the normal fonts\n", env);

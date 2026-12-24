@@ -54,3 +54,34 @@ Files:
 - Share a mod as a .zip of its folder. Don't put the game's own files in it unchanged: they're the player's already.
 
 `lasrecomp.log` lists each mod that was on, with its version and how many files it gave the game (`[mods]` lines).
+
+## Language mods
+
+A language mod is a translation. It works like any other mod, plus a few things ReAwakening works out from its files.
+A mod counts as one when it replaces at least about half of one language's message files (6 or more) and no other
+language's (US and UK English count as one language, as do the two Spanish and the two French), or when its
+`mod.json` names its language. A mod that edits a few lines, or text in several languages, is an ordinary mod and
+doesn't change the game's language.
+
+- **The language it replaces.** Put its message files (`.msbt`) in one of the game's language folders, under the same
+  paths as the game's: `romfs/regionUS/USen/message/` for US English, `romfs/regionEU/EUfr/message/` for French, and so
+  on. While the mod is on, the game plays in that slot whatever Settings > Language says, so the translation always
+  shows. ReAwakening's own menus keep the player's menu language. Turn the mod off and the game is back in the
+  player's language. If several language mods are on, the one highest in the list is used.
+- **Right-to-left text.** Text with Arabic letters is joined and laid out right to left (wrapping, mixed English words,
+  numbers and buttons included). Write it as you'd type it: plain Arabic letters, first letter first. Text made for the
+  console, with each line already joined and reversed, is recognised too and drawn as stored, so its own line breaks
+  have to fit. Don't mix the two in one mod. Other right-to-left scripts (Hebrew) aren't supported yet: such a mod is
+  listed as "Not used".
+- **The font.** A `.ttf` in the mod's folder (or next to its `romfs` folder) becomes the font for the game's text, and
+  for Chinese or Korean slots that language's font too. It needs TrueType outlines (`glyf`; most `.otf` files have CFF
+  outlines, which the game can't draw), at most 32 MB, a space, □ (U+25A1) and, for Arabic, every presentation form
+  the text is drawn with, in its character map. A left-to-right mod without a font keeps the game's usual fonts. Many Arabic fonts only reach
+  those forms through OpenType features, which the game doesn't use. An Arabic mod without a font uses one that has
+  every form it needs (Arial where the system has it, else the DejaVu Sans that comes with ReAwakening).
+
+If its font can't be used or lacks characters its text needs, the mod is listed as "Not used" with the reason, the game
+keeps its own text, and `lasrecomp.log` lists the missing characters. Optionally, name the language in `mod.json`: `"language": "العربية"`.
+
+Code patches (`exefs`) that some console packs bring for their own right-to-left support aren't needed and aren't
+applied. Right-to-left layout and the text and font checks are 7akeem0's work (#1024, #1095).

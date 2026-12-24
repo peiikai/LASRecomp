@@ -183,7 +183,9 @@ const char *settings_menu_language(void) {
     return i > LANG_AUTO && i < N_LANGUAGES ? g_language_codes[i] : host_language();
 }
 
+char g_game_language[16], g_game_font[1100];
 const char *settings_language(void) {
+    if (g_game_language[0]) return g_game_language;  // (a language mod wins: runtime/mods.h)
     const char *c = settings_menu_language();
     for (int i = N_GAME_LANGUAGES; i < N_LANGUAGES; i++)
         if (!strcmp(c, g_language_codes[i])) return "en-US";  // (the menus' only)
