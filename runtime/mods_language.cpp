@@ -130,9 +130,16 @@ bool check(const Mod *m, ModsLangCheck *c) {
     c->rtl = has_script(msgs, 0x0600, 0x06FF, 0xFB50, 0xFEFC);
     if (c->rtl) {
         rtl::WordOrder order = rtl::word_order(msgs);
+        // (Arabic letters but no Arabic word - a stray sign in a Latin translation: left to right, the game's fonts)
+        if (!order.reading && !order.reversed) {
+            LOG("[mods] %s: a few Arabic characters but no Arabic words: left to right\n", m->name);
+            c->rtl = false;
+            if (!m->font[0]) return true;
+        }
         c->as_stored = order.as_stored();
-        LOG("[mods] %s: right-to-left, %d words in reading order, %d stored reversed: %s\n", m->name, order.reading,
-            order.reversed, c->as_stored ? "drawn as stored" : "laid out right to left");
+        if (c->rtl)
+            LOG("[mods] %s: right-to-left, %d words in reading order, %d stored reversed: %s\n", m->name, order.reading,
+                order.reversed, c->as_stored ? "drawn as stored" : "laid out right to left");
     }
     // its own font (left to right too: every font the game gets needs a space and U+25A1 - issue #45 - and TrueType
     // outlines), or for right-to-left text without one the fallbacks; left-to-right text without one keeps the game's
@@ -188,10 +195,7 @@ extern "C" void mods_language_boot(const char *exefs) {
     for (int i = 0; i < mods_count(); i++) {
         const Mod *m = mods_at(i);
         if (!m->on || !m->lang[0] || !mods_game_ok(m)) continue;
-        if (m->lang_why[0]) {
-            LOG("[mods] %s: language mod not used: %s\n", m->name, m->lang_why);
-            continue;
-        }
+        if (m->lang_why[0]) continue;  // (mods_mount logs it, once)
         ModsLangCheck c;
         if (!mods_language_result(m, &c)) continue;  // (the scan's check, not run again; failed ones are logged above)
         snprintf(g_game_language, sizeof g_game_language, "%s", m->lang);
