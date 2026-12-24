@@ -368,6 +368,17 @@ int main(void) {
     CHECK(find("dj") >= 0 && mods_at(find("dj"))->bad_json && mods_at(find("dj"))->files == 1, "a mod.json folder");
     mods_remove(find("bj")), mods_remove(find("dj"));
 
+    // a file two mods above it both have: counted once (it said "2 of its files")
+    put("mods/s1/romfs/region_common/shared.bin", "1");
+    put("mods/s2/romfs/region_common/shared.bin", "2");
+    put("mods/s3/romfs/region_common/shared.bin", "3");
+    mods_scan();
+    mods_put_first("s3"), mods_put_first("s2"), mods_put_first("s1");  // (s1, s2, s3 top down)
+    mods_scan();
+    CHECK(find("s3") >= 0 && mods_at(find("s3"))->shadowed == 1, "a file under two mods counted once: %d",
+          find("s3") >= 0 ? mods_at(find("s3"))->shadowed : -1);
+    mods_remove(find("s1")), mods_remove(find("s2")), mods_remove(find("s3"));
+
     // remove
     CHECK(mods_remove(find("a")) && !exists("mods/a") && find("a") < 0, "a removed");
     CHECK(!strstr(slurp("mods/order.txt"), "+a\n"), "a gone from order.txt");
