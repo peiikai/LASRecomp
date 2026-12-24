@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -106,7 +107,8 @@ static bool entry_is_link(const ModDir *d, const char *path) {
 #endif
 }
 // logged once per path, not at every scan (the Mods page scans at every change)
-// (the first 64; past them one line says more were skipped. Locked: the start screen and the game's start both scan)
+// (the first 64; past them one line says more were skipped. Locked: Add mod...'s worker thread looks for a mod's romfs
+// (find_named) while the start screen scans)
 static void log_link(const char *path) {
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     static char *seen[64];
@@ -115,8 +117,11 @@ static void log_link(const char *path) {
     pthread_mutex_lock(&lock);
     bool known = false;
     for (int i = 0; i < n && !known; i++) known = !strcmp(seen[i], path);
-    if (!known && n < 64 && (seen[n] = strdup(path))) n++, LOG("[mods] a link, skipped: %s\n", path);
-    else if (!known && !capped) capped = true, LOG("[mods] more links skipped (not listed)\n");
+    if (!known && n < 64) {
+        char *c = strdup(path);
+        if (c) seen[n++] = c;
+        LOG("[mods] a link, skipped: %s\n", path);
+    } else if (!known && !capped) capped = true, LOG("[mods] more links skipped (not listed)\n");
     pthread_mutex_unlock(&lock);
 }
 
@@ -270,18 +275,27 @@ static bool read_small_file(const char *path, size_t max, char **out, size_t *le
         *len = 1;
         return false;
     }
-#else
-    struct stat sb;
-    if (lstat(path, &sb)) return false;
-    if (!S_ISREG(sb.st_mode) || (uint64_t)sb.st_size > max) { *len = 1; return false; }
-#endif
+    // (there but not opened - antivirus or an indexer holding it just after an unpack: refused, not taken as absent,
+    // or a mod for another game version would load with no "game" read)
     FILE *f = fopen(path, "rb");
-    if (!f) return false;
-    char *buf = malloc(max + 1);
-    size_t n = buf ? fread(buf, 1, max + 1, f) : 0;
+    if (!f) { *len = 1; return false; }
+#else
+    // opened without following a link and without waiting (a FIFO), then checked on what was opened: nothing can be
+    // swapped in between
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) { *len = errno == ENOENT ? 0 : 1; return false; }
+    struct stat sb;
+    if (fstat(fd, &sb) || !S_ISREG(sb.st_mode) || (uint64_t)sb.st_size > max) { close(fd); *len = 1; return false; }
+    uint64_t size = (uint64_t)sb.st_size;
+    FILE *f = fdopen(fd, "rb");
+    if (!f) { close(fd); *len = 1; return false; }
+#endif
+    char *buf = malloc((size_t)size + 1);
+    size_t n = buf ? fread(buf, 1, (size_t)size + 1, f) : 0;
     fclose(f);
-    if (!buf || n > max) { free(buf); *len = 1; return false; }  // (grew since: refused all the same)
+    if (!buf || n > size) { free(buf); *len = 1; return false; }  // (changed since: refused all the same)
     *out = buf, *len = n;
+    if (!n) { free(buf), *out = NULL, *len = 1; return false; }  // (empty: no mod.json to read, said as unreadable)
     return true;
 }
 
@@ -293,7 +307,7 @@ static void read_json(Mod *m, const char *dir) {
     char *text = NULL;
     size_t len = 0;
     if (!read_small_file(p, 1 << 20, &text, &len)) {
-        if (len) m->bad_json = true, LOG("[mods] %s/mod.json: not a plain file under 1 MB, not read\n", m->id);
+        if (len) m->bad_json = true, LOG("[mods] %s/mod.json: not read (empty, locked, or not a plain file under 1 MB)\n", m->id);
         return;
     }
     yyjson_read_err err;
@@ -505,6 +519,8 @@ static void safe_folder_name(const char *name, char *out, size_t cap) {
     size_t bl = strcspn(out, ".");
     if (is_device(out, bl) && n + 1 < cap)  // (the _ after the name itself: "aux_.v2" - "aux.v2_" is still AUX)
         memmove(out + bl + 1, out + bl, n - bl + 1), out[bl] = '_';
+    // the list's own files: a mod folder named order.txt stopped the order and on / off from being saved
+    if ((same_ci(out, "order.txt") || same_ci(out, "order.txt.tmp")) && strlen(out) + 1 < cap) strcat(out, "_");
 }
 
 // a zip entry with a part named like a device ("romfs/NUL", "x/COM1.bin"): Windows opens the device for it
