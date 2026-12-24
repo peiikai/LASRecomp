@@ -3515,6 +3515,19 @@ extern "C" void launcher_run(const char *root) {
                 auto first_row = [&] {
                     if (focus_first > 0 && focus_first--) ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
                 };
+                // Up / Down: the next / previous row in order (opt_nav_step), and this frame's rows recorded afresh
+                // (opt_frame_reset: they piled up a few per frame while the page was open), as the Mods page does
+                {
+                    bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+                    bool down = !popup && !typing && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) ||
+                                                      ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown) ||
+                                                      ImGui::IsKeyPressed(ImGuiKey_DownArrow));
+                    bool up = !popup && !typing && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) ||
+                                                    ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp) ||
+                                                    ImGui::IsKeyPressed(ImGuiKey_UpArrow));
+                    if ((down || up) && opt_nav_step(down ? 1 : -1)) ImGui::NavMoveRequestCancel();
+                    opt_frame_reset();
+                }
                 opt_begin(ios_page ? "##ios" : "##files", sc, !ios_page && !ready);  // (before the setup: the example folder on the right)
 #if LARECOMP_IOSEXPORT
                 if (ios_page) {

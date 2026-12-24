@@ -224,7 +224,7 @@ static std::string mod_desc(const Mod *m) {
         d += std::string("\n") + L("Overlaps with:") + " " + m->over;
         if (m->shadowed) {
             snprintf(n, sizeof n, L("%d of its files are used from a mod higher up."), m->shadowed);
-            d += std::string(" ") + n;
+            d += std::string(". ") + n;  // (after the list of names: its own sentence)
         }
     }
     return d;

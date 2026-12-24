@@ -545,11 +545,18 @@ static void find_overlaps(void) {
             int both = 0;
             for (int k = 0; k < files[i].n; k++) both += names_has(&files[j], files[i].v[k]);
             if (!both) continue;
-            if (j < i) m->shadowed += both;
             size_t l = strlen(m->over);
             if (l + 2 + strlen(g_mods[j].name) < sizeof m->over)
                 snprintf(m->over + l, sizeof m->over - l, "%s%s", l ? ", " : "", g_mods[j].name);
         }
+        // its files a mod above it has (each counted once, however many mods above have it: a file under two mods
+        // counted twice - found porting the mods to ReTri)
+        for (int k = 0; k < files[i].n; k++)
+            for (int j = 0; j < i; j++)
+                if (g_mods[j].on && mods_game_ok(&g_mods[j]) && names_has(&files[j], files[i].v[k])) {
+                    m->shadowed++;
+                    break;
+                }
     }
     for (int i = 0; i < g_nmods; i++) names_free(&files[i]);
     free(files);
