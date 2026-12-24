@@ -5,9 +5,9 @@ typedef struct SDL_Window SDL_Window;
 struct ImFont;
 
 void mods_page_open(void);  // the page is opened: the list read again
-void mods_page_select(int i);
+void mods_page_select(int i);  // (tests: mod i's own rows open)
 // true once after Remove's question closed (Cancel, a remove, B / Esc): the page's first row takes the cursor again
-bool mods_page_refocus(void);  // (tests: mod i's own rows open)
+bool mods_page_refocus(void);
 void mods_page_ask_remove(void);  // (tests: its Remove question up)
 // its rows, between opt_begin and opt_end; true when Open mods folder was pressed (the launcher shows the folder)
 bool mods_page_rows(SDL_Window *win);

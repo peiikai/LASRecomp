@@ -2,6 +2,8 @@
 #include "mods.h"
 
 #include <dirent.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +32,19 @@ static char g_game[32];  // the game's release ("1.0.1"); "" not known
 // A folder's names, one at a time ("." and ".." too). Windows: read in UTF-16 and given as UTF-8. mingw's readdir
 // holds a name in 260 bytes, and under the UTF-8 manifest a longer one (90 Japanese characters: 270 bytes, a name
 // Windows takes) made the C library end the program from inside readdir.
+#ifdef _WIN32
+// A listing entry that redirects (never followed): a reparse point whose tag says it names another place (the
+// name-surrogate bit: junctions, symbolic links...), or that gives no tag (some network shares), or any folder with a
+// reparse point but a cloud one (OneDrive's files on demand are real). A file with a tag that doesn't redirect (Data
+// Deduplication, HSM, Azure File Sync, WOF) is a real file and is read. Folders are judged as platform/windows.c
+// remove_tree_w deletes them: what's walked as a folder is removed as one.
+static bool win_is_link(DWORD attr, DWORD tag) {
+    if (!(attr & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    bool cloud = (tag & 0xFFFF0FFF) == 0x9000001A;
+    return (tag & 0x20000000) || tag == 0 || ((attr & FILE_ATTRIBUTE_DIRECTORY) && !cloud);
+}
+#endif
+
 typedef struct {
 #ifdef _WIN32
     HANDLE h;
@@ -58,10 +73,7 @@ static const char *dir_next(ModDir *d) {
 #ifdef _WIN32
     while (d->more) {
         int ok = WideCharToMultiByte(CP_UTF8, 0, d->fd.cFileName, -1, d->name, sizeof d->name, NULL, NULL);
-        // a link: any reparse point but a cloud file's (OneDrive's files on demand are real files) - the rule the
-        // folder removal follows too (platform/windows.c remove_tree_w): what's walked as a folder is removed as one
-        DWORD tag = d->fd.dwReserved0;
-        d->link = (d->fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && (tag & 0xFFFF0FFF) != 0x9000001A;
+        d->link = win_is_link(d->fd.dwFileAttributes, d->fd.dwReserved0);
         d->more = FindNextFileW(d->h, &d->fd);
         if (ok > 1) return d->name;
     }
@@ -94,12 +106,18 @@ static bool entry_is_link(const ModDir *d, const char *path) {
 #endif
 }
 // logged once per path, not at every scan (the Mods page scans at every change)
+// (the first 64; past them one line says more were skipped. Locked: the start screen and the game's start both scan)
 static void log_link(const char *path) {
-    static char **seen;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static char *seen[64];
     static int n;
-    for (int i = 0; i < n; i++) if (!strcmp(seen[i], path)) return;
-    if (n < 64) { seen = realloc(seen, sizeof *seen * (n + 1)); seen[n++] = strdup(path); }
-    LOG("[mods] a link, skipped: %s\n", path);
+    static bool capped;
+    pthread_mutex_lock(&lock);
+    bool known = false;
+    for (int i = 0; i < n && !known; i++) known = !strcmp(seen[i], path);
+    if (!known && n < 64 && (seen[n] = strdup(path))) n++, LOG("[mods] a link, skipped: %s\n", path);
+    else if (!known && !capped) capped = true, LOG("[mods] more links skipped (not listed)\n");
+    pthread_mutex_unlock(&lock);
 }
 
 static bool is_dir(const char *p) {
@@ -174,9 +192,14 @@ static void walk(const char *root, const char *rel, Names *out, int depth) {
             LOG("[mods] path too long, skipped: %s/%s/%s\n", root, rel, nm);
             continue;
         }
-        if (entry_is_link(&d, h2)) { log_link(h2); continue; }
         struct stat sb;
+#ifdef _WIN32
+        if (d.link) { log_link(h2); continue; }
         int r = stat(h2, &sb);
+#else
+        int r = lstat(h2, &sb);  // (one call: a link is passed over, anything else read from it)
+        if (!r && S_ISLNK(sb.st_mode)) { log_link(h2); continue; }
+#endif
         if (r) { LOG("[mods] can't read %s (%s), skipped\n", h2, strerror(errno)); continue; }
         if (S_ISDIR(sb.st_mode)) { if (depth < 16) walk(root, r2, out, depth + 1); }
         else if (S_ISREG(sb.st_mode)) names_add(out, r2);
@@ -231,13 +254,51 @@ static bool find_named(const char *dir, const char *name, char *out, size_t cap)
     return found;
 }
 
+// path's bytes, malloc'ed, if it's a regular file (not a link, FIFO or device) of at most max bytes. false: absent
+// (len 0) or refused (len 1).
+static bool read_small_file(const char *path, size_t max, char **out, size_t *len) {
+    *out = NULL, *len = 0;
+#ifdef _WIN32
+    wchar_t w[2048];
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 2048) <= 0) return false;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileExW(w, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FindClose(h);
+    uint64_t size = (uint64_t)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
+    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || win_is_link(fd.dwFileAttributes, fd.dwReserved0) || size > max) {
+        *len = 1;
+        return false;
+    }
+#else
+    struct stat sb;
+    if (lstat(path, &sb)) return false;
+    if (!S_ISREG(sb.st_mode) || (uint64_t)sb.st_size > max) { *len = 1; return false; }
+#endif
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    char *buf = malloc(max + 1);
+    size_t n = buf ? fread(buf, 1, max + 1, f) : 0;
+    fclose(f);
+    if (!buf || n > max) { free(buf); *len = 1; return false; }  // (grew since: refused all the same)
+    *out = buf, *len = n;
+    return true;
+}
+
 static void read_json(Mod *m, const char *dir) {
     char p[1400];
     snprintf(p, sizeof p, "%s/mod.json", dir);
-    struct stat sb;
-    if (stat(p, &sb)) return;
+    // a plain file only, and a small one: read at every scan, on or off. A link (to /dev/zero), a FIFO (its open
+    // waits forever) or a huge file would hang or fill memory at the start screen and the game's start.
+    char *text = NULL;
+    size_t len = 0;
+    if (!read_small_file(p, 1 << 20, &text, &len)) {
+        if (len) m->bad_json = true, LOG("[mods] %s/mod.json: not a plain file under 1 MB, not read\n", m->id);
+        return;
+    }
     yyjson_read_err err;
-    yyjson_doc *doc = yyjson_read_file(p, YYJSON_READ_ALLOW_TRAILING_COMMAS | YYJSON_READ_ALLOW_COMMENTS, NULL, &err);
+    yyjson_doc *doc = yyjson_read_opts(text, len, YYJSON_READ_ALLOW_TRAILING_COMMAS | YYJSON_READ_ALLOW_COMMENTS, NULL, &err);
+    free(text);
     yyjson_val *root = doc ? yyjson_doc_get_root(doc) : NULL;
     if (!yyjson_is_obj(root)) {
         m->bad_json = true;

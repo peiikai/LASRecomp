@@ -309,6 +309,15 @@ int main(void) {
     CHECK(find("h") >= 0 && mods_at(find("h"))->files == 1, "junction not followed: %d",
           find("h") >= 0 ? mods_at(find("h"))->files : -1);
     RemoveDirectoryW(L"mods\\h\\romfs\\region_common\\j");  // (the junction only: the test's removal would follow it)
+    // a romfs that is itself a junction (to a folder outside): not walked, not mounted
+    put("outside3/region_common/o.bin", "o");
+    _mkdir("mods\\rl");
+    CHECK(system("mklink /J mods\\rl\\romfs outside3 >NUL") == 0, "romfs junction made");
+    mods_scan();
+    CHECK(find("rl") >= 0 && !mods_at(find("rl"))->files, "a romfs junction isn't walked: %d files",
+          find("rl") >= 0 ? mods_at(find("rl"))->files : -1);
+    RemoveDirectoryW(L"mods\\rl\\romfs");
+    mods_remove(find("rl"));
 #endif
 
 #ifndef _WIN32
@@ -324,6 +333,20 @@ int main(void) {
           find("rl") >= 0 ? mods_at(find("rl"))->files : -1);
     CHECK(find("fl") >= 0 && mods_at(find("fl"))->files == 1, "a file link isn't taken: %d",
           find("fl") >= 0 ? mods_at(find("fl"))->files : -1);
+    // mod.json as a FIFO (its open would wait forever), a link to /dev/zero, or too big: not read, the scan goes on
+    put("mods/fj/romfs/region_common/f.bin", "f");
+    CHECK(mkfifo("mods/fj/mod.json", 0644) == 0, "fifo made");
+    put("mods/zj/romfs/region_common/z.bin", "z");
+    CHECK(symlink("/dev/zero", "mods/zj/mod.json") == 0, "zero link made");
+    put("mods/bj/romfs/region_common/b.bin", "b");
+    FILE *big = fopen("mods/bj/mod.json", "w");
+    if (big) { fputc('{', big); fseek(big, 2 << 20, SEEK_SET); fputc('}', big); fclose(big); }
+    mods_scan();
+    CHECK(find("fj") >= 0 && find("zj") >= 0 && find("bj") >= 0 && mods_at(find("fj"))->bad_json &&
+          mods_at(find("zj"))->bad_json && mods_at(find("bj"))->bad_json && mods_at(find("bj"))->files == 1,
+          "unsafe mod.json files passed over");
+    unlink("mods/fj/mod.json"), unlink("mods/zj/mod.json");
+    mods_remove(find("fj")), mods_remove(find("zj")), mods_remove(find("bj"));
     unlink("mods/rl/romfs"), unlink("mods/fl/romfs/region_common/link.bin");
     mods_remove(find("rl")), mods_remove(find("fl"));
 #endif
