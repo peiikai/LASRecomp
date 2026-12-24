@@ -50,9 +50,10 @@ static void put32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2]
 static uint8_t *read_file(const char *path, size_t *len) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    // (not seekable or bigger than any font: refused - 64 MB is past the biggest system collection the chains name)
+    // (not seekable or bigger than any font: refused. 256 MB: a system collection the chains name is up to about 70 MB
+    // (macOS's Songti, PingFang) and grows with OS versions; a language mod's own font has its own 32 MB cap)
     long end = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
-    if (end < 0 || end > (64L << 20)) { fclose(f); return NULL; }
+    if (end < 0 || end > (256L << 20)) { fclose(f); return NULL; }
     *len = (size_t)end;
     fseek(f, 0, SEEK_SET);
     uint8_t *p = malloc(*len + 4);

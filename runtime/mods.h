@@ -80,6 +80,9 @@ bool mods_add_zip(const char *zip, char *why, size_t why_size);
 // The game version a mod's "game" entry is checked against ("1.0.0", "1.0.1"...; NULL: not known, every mod loads).
 void mods_set_game(const char *release);
 bool mods_game_ok(const Mod *m);
+// on its game version and its mod.json read: the game gets its files when it's on (one whose mod.json couldn't be read
+// is listed as Not used: it might be for another game version)
+bool mods_usable(const Mod *m);
 
 // ---- the game's side (runtime/services/fs.c), when it opens the RomFS: the mods that are on, their files
 void mods_mount(void);

@@ -2881,6 +2881,16 @@ extern "C" void launcher_run(const char *root) {
             g_prep_wait = false, play = true;
             fprintf(stderr, "[launcher] shader preparation %s: playing\n", g_prep_skip ? "skipped" : "done");
         }
+        // PLAY while a mod's zip is still being added (Add mod...; PLAY can come from off the page: --play after a rebuild,
+        // LARECOMP_LAUNCHER_PLAY_AT): the game's start would clear the folder the import writes into while it writes,
+        // and could install half a mod. It starts once the mod is in the list (the page stays up to finish it). (From
+        // the ReTri port, #319.)
+        static bool play_after_mods;
+        if (play && mods_page_busy()) {
+            play = false, play_after_mods = true, page = MODS;
+            fprintf(stderr, "[launcher] PLAY: waiting for the mod being added\n");
+        }
+        if (play_after_mods && !mods_page_busy()) play_after_mods = false, play = true;
         if (play) {
             menu_hint_arm();  // (how to open the menu: over the game once it's up)
             break;
