@@ -714,6 +714,37 @@ int main(int argc, char **argv) {
     frame++;
     uint64_t Z = HEAP_BASE + (6ull << 20) + 65536 + 4096;
     assert(snap_storage(Z, 256, true) != Z && nrs == 512 && rs_tab[3].addr == Z && rs_tab[0].addr == a0);
+    // 8e. an evicted copy's GPU bytes go back into its original first (#1131: BowWow's teeth / eyes output), per 4-byte
+    //     word, a word the CPU changed meanwhile staying the CPU's; never a victim bound this frame, nor one whose copy
+    //     is still being recorded (in place this once, no entry); a copied range only when every other entry was bound
+    //     in the last 600 frames (a learned "copied for good" isn't thrown away for a range long gone)
+    int xi = (int)(ex - rs_tab);
+    assert(rs_tab[xi].addr == X && rs_tab[xi].copy == x2 && rs_tab[xi].mode == RS_COPY);
+    memset((void *)(uintptr_t)(x2 + 40), 7, 4);  // the GPU writes word 40, and byte 60 of word 60
+    ((uint8_t *)(uintptr_t)x2)[60] = 8;
+    x[61] = 5;  // the CPU writes byte 61: word 60 stays the CPU's
+    frame += 10;
+    for (int i = 0; i < nrs; i++) rs_tab[i].frame = frame;
+    uint64_t Y = HEAP_BASE + (6ull << 20) + 65536 + 8192;
+    assert(snap_storage(Y, 256, true) == Y && nrs == 512 && rs_tab[xi].addr == X);  // (every range bound this frame)
+    frame++;
+    rs_tab[xi].frame = frame - 5;  // X bound longest ago, its last bind's submission not queued yet: in place this once
+    rs_tab[xi].seq = issued + 1;
+    assert(snap_storage(Y, 256, true) == Y && rs_tab[xi].addr == X && x[40] == 1);
+    rs_tab[xi].seq = issued; completed = issued - 1;  // queued, not done: waited for, then written back and evicted
+    assert(snap_storage(Y, 256, true) != Y && waited == issued && rs_tab[xi].addr == Y);
+    assert(x[40] == 7 && x[43] == 7 && x[60] == 1 && x[61] == 5 && x[100] == 2 && x[20] == 3);
+    frame++;
+    int ca = xi == 5 ? 7 : 5, pb = xi == 6 ? 8 : 6;
+    for (int i = 0; i < nrs; i++) rs_tab[i].frame = frame - 1;
+    rs_tab[ca].mode = RS_COPY, rs_tab[ca].frame = frame - 700;  // the oldest is a copied range
+    rs_tab[pb].mode = RS_PLACE, rs_tab[pb].frame = frame - 650;  // an in-place one unbound for over 600 frames: it goes
+    uint64_t ca_addr = rs_tab[ca].addr, W = HEAP_BASE + (6ull << 20) + 65536 + 12288;
+    assert(snap_storage(W, 256, true) != W && rs_tab[pb].addr == W && rs_tab[ca].addr == ca_addr);
+    frame++;
+    rs_tab[pb].frame = frame - 1;  // every other entry bound in the last 600 frames: the copied range goes after all
+    uint64_t V = HEAP_BASE + (6ull << 20) + 65536 + 16384;
+    assert(snap_storage(V, 256, true) != V && rs_tab[ca].addr == V);
     // 9. the game grows its heap into the ring: off, everything in place from then on
     heap_size = snap_base + 4096;
     assert(snap_storage(A, 32640, true) == A && snap_state == 0 && snap_ring_end() == 0);
@@ -723,7 +754,7 @@ int main(int argc, char **argv) {
     assert(!snap_on() && snap_state == -1);
     heap_size = 8ull << 20;
     assert(snap_on() && snap_base == (8ull << 20) && commits == 2 && nrs == 0);
-    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction, heap growth, reboot");
+    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (the GPU's bytes written back, never a range bound this frame, copied ranges last), heap growth, reboot");
 }
 '''
 # gmap_build: the fast-copy table and the store report's bit mapping. A store's report bit is the TABLE ENTRY it lands
