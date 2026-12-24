@@ -3407,6 +3407,20 @@ extern "C" void launcher_run(const char *root) {
                 if (seen_frame != ImGui::GetFrameCount() - 1 || mods_page_refocus()) focus_first = 4;
                 seen_frame = ImGui::GetFrameCount();
                 opt_focus_first(focus_first > 0 && focus_first--);
+                // Up / Down: the next / previous row in order (opt_nav_step, as the menus' pages): ImGui's own pick
+                // found no row in the page's panes, and the cursor never moved (Windows recheck). opt_frame_reset:
+                // this frame's rows recorded afresh (they piled up, a few per frame, without it)
+                {
+                    bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+                    bool down = !popup && !typing && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) ||
+                                                      ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown) ||
+                                                      ImGui::IsKeyPressed(ImGuiKey_DownArrow));
+                    bool up = !popup && !typing && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) ||
+                                                    ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp) ||
+                                                    ImGui::IsKeyPressed(ImGuiKey_UpArrow));
+                    if ((down || up) && opt_nav_step(down ? 1 : -1)) ImGui::NavMoveRequestCancel();
+                    opt_frame_reset();
+                }
                 opt_begin("##modlist", sc);
                 if (mods_page_rows(win)) {
 #ifndef __ANDROID__
