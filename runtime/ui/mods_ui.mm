@@ -16,6 +16,7 @@
 #include "imgui_internal.h"  // (SetFocusID)
 
 static int g_sel = -1;         // the mod whose rows are open (-1: the list)
+static bool g_refocus;         // the page's first row takes the controller's cursor again (after Remove's question)
 static bool g_confirm_remove;  // its Remove asked: the question is up (mods_page_popups)
 static std::string g_note;     // the last add's result
 static bool g_note_bad;
@@ -29,8 +30,14 @@ void mods_page_open(void) {
 void mods_page_select(int i) { g_sel = i < mods_count() ? i : -1; }
 void mods_page_ask_remove(void) { g_confirm_remove = g_sel >= 0; }
 
+bool mods_page_refocus(void) {
+    bool r = g_refocus;
+    g_refocus = false;
+    return r;
+}
+
 bool mods_page_took_back(void) {
-    if (g_confirm_remove) { g_confirm_remove = false; return true; }
+    if (g_confirm_remove) { g_confirm_remove = false, g_refocus = true; return true; }
     if (g_sel >= 0) { g_sel = -1; return true; }
     return false;
 }
@@ -147,7 +154,9 @@ void mods_page_popups(float s, ImFont *title_font, ImFont *body_font) {
     static ImGuiID cancel_id;
     bool lit = keep_lit && (fresh > 0 || !cancel_id || ImGui::GetFocusID() == cancel_id);
     if (lit) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
-    if (ImGui::Button(L("Cancel"), ImVec2(bw, 54 * s))) g_confirm_remove = false, ImGui::CloseCurrentPopup();
+    // (Cancel or a remove: the cursor back on the page's first row - the popup's close gives the page no focus, and a
+    // controller then had nothing to move from: Windows recheck)
+    if (ImGui::Button(L("Cancel"), ImVec2(bw, 54 * s))) g_confirm_remove = false, g_refocus = true, ImGui::CloseCurrentPopup();
     if (lit) ImGui::PopStyleColor();
     cancel_id = ImGui::GetItemID();
     ImGui::SetItemDefaultFocus();  // (after the item: it names the last one, and a popup's first focus goes to it)
@@ -164,7 +173,7 @@ void mods_page_popups(float s, ImFont *title_font, ImFont *body_font) {
     ImGui::SameLine(0, gap);
     if (ImGui::Button(L("Yes, remove it"), ImVec2(bw, 54 * s))) {
         mods_remove(g_sel);
-        g_sel = -1, g_confirm_remove = false;
+        g_sel = -1, g_confirm_remove = false, g_refocus = true;
         ImGui::CloseCurrentPopup();
     }
     if (body_font) ImGui::PopFont();
@@ -178,7 +187,8 @@ static std::string mod_desc(const Mod *m) {
     if (m->version[0]) d += std::string(L("Version")) + ": " + m->version + "\n";
     if (m->author[0]) d += std::string(L("By")) + ": " + m->author + "\n";
     char n[96];
-    snprintf(n, sizeof n, L("%d files"), m->files);
+    if (m->files == 1) snprintf(n, sizeof n, "%s", L("1 file"));
+    else snprintf(n, sizeof n, L("%d files"), m->files);
     d += n;
     if (!m->romfs[0]) d += std::string("\n") + L("No romfs folder: this mod changes nothing.");
     if (!mods_game_ok(m)) d += std::string("\n") + L("Made for another game version:") + " " + m->games;

@@ -2340,3 +2340,4 @@
 {"Remove from app menu", "Убрать из меню приложений"},
 {"Takes ReAwakening out of your desktop's app menu. The AppImage stays where it is.", "Убирает ReAwakening из меню приложений рабочего стола. Сам AppImage остаётся на месте."},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "Не удалось добавить мод: у файла в zip имя, которое Windows резервирует для устройств (NUL, CON, COM1...). Переименуйте его и добавьте zip снова."},
+{"1 file", "Файлов: 1"},

@@ -2340,3 +2340,4 @@
 {"Remove from app menu", "Retirer du menu des applications"},
 {"Takes ReAwakening out of your desktop's app menu. The AppImage stays where it is.", "Retire ReAwakening du menu des applications de votre bureau. L'AppImage reste où il est."},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "Impossible d'ajouter le mod : un fichier du zip porte un nom que Windows réserve aux périphériques (NUL, CON, COM1...). Renommez-le, puis ajoutez le zip à nouveau."},
+{"1 file", "1 fichier"},

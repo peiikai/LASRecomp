@@ -2340,3 +2340,4 @@
 {"Remove from app menu", "从应用菜单移除"},
 {"Takes ReAwakening out of your desktop's app menu. The AppImage stays where it is.", "将 ReAwakening 从桌面的应用菜单中移除。AppImage 本身保持原位。"},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "无法添加模组：zip 中有文件使用了 Windows 为设备保留的名称（NUL、CON、COM1 等）。请重命名后再次添加该 zip。"},
+{"1 file", "1 个文件"},
