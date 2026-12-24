@@ -14,7 +14,9 @@ extern "C" {
 }
 #include "i18n.h"
 #include "live_preview.h"
+#include "../input_bind.h"
 #include "option_rows.h"
+#include "pad_nav.h"
 #include "plastic.h"
 extern "C" {
 #include "../platform.h"  // (PLAT_TOUCH)
@@ -86,6 +88,24 @@ static bool pressed(std::initializer_list<ImGuiKey> keys, bool repeat) {
     return false;
 }
 
+// The buttons show the controller's glyphs while it's the input in use: a controller button or stick press turns them
+// on, a key, a click, a touch or the mouse moving off. On opening: as the menu's navigation was last driven.
+static bool g_pad;
+static void pad_in_use(bool opening) {
+    ImGuiContext &g = *GImGui;
+    ImGuiIO &io = g.IO;
+    if (opening) g_pad = g.NavInputSource == ImGuiInputSource_Gamepad;
+    for (int k = ImGuiKey_Gamepad_BEGIN; k < ImGuiKey_Gamepad_END; k++)
+        if (ImGui::IsKeyPressed((ImGuiKey)k, false)) { g_pad = true; return; }
+    for (int k = ImGuiKey_Keyboard_BEGIN; k < ImGuiKey_Keyboard_END; k++)
+        if (ImGui::IsKeyPressed((ImGuiKey)k, false)) { g_pad = false; return; }
+    if (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || io.MouseWheel != 0 ||
+        fabsf(io.MouseDelta.x) + fabsf(io.MouseDelta.y) > 2)
+        g_pad = false;
+}
+// The button driving menu action act (BIND_UI_*): the player's own menu buttons or the Confirm button setting
+static int act_host(int act) { return bind_ui_host(act); }
+
 static bool in_rect(ImVec2 m, ImVec2 a, ImVec2 b) { return m.x >= a.x && m.x <= b.x && m.y >= a.y && m.y <= b.y; }
 
 // text with a soft shadow (it sits on the game); bold: drawn twice, a hair apart
@@ -119,6 +139,8 @@ bool preview_draw(float scale, ImFont *font, ImFont *font_big, void (*page)(void
     bool right = pressed({ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow}, true);
     bool a = pressed({ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space}, false);
     bool b = pressed({ImGuiKey_GamepadFaceRight, ImGuiKey_Escape}, false);  // (its sound: menu_sfx_frame)
+    bool y = pressed({ImGuiKey_GamepadFaceUp}, false);  // (the menus' Option button: Reset to default)
+    pad_in_use(P.orig < 0);
     int clicked = -1;
     if (click)
         for (int i = 0; i < 7; i++)
@@ -136,7 +158,7 @@ bool preview_draw(float scale, ImFont *font, ImFont *font_big, void (*page)(void
             P.step = left ? -1 : 1;
             menu_sfx_play(MENU_SFX_TAB);  // (as a ◀ value ▶ row's step: option_rows.mm step_sfx)
         }
-        if (clicked == 3 && !P.off && P.cur != P.def) P.set = P.def, menu_sfx_play(MENU_SFX_DECIDE);
+        if ((clicked == 3 || y) && !P.off && P.cur != P.def) P.set = P.def, menu_sfx_play(MENU_SFX_DECIDE);
         if (a || clicked == 6) close = true, menu_sfx_play(MENU_SFX_DECIDE);  // (A / Apply keeps it)
         else if (b || clicked == 2) {
             if (clicked == 2) menu_sfx_play(MENU_SFX_CANCEL);
@@ -238,10 +260,19 @@ bool preview_draw(float scale, ImFont *font, ImFont *font_big, void (*page)(void
         dl->AddLine(ImVec2(mx, y_rule + 1.5f * scale), ImVec2(mx + w, y_rule + 1.5f * scale),
                     ImGui::ColorConvertFloat4ToU32(ImVec4(pt.ring.x, pt.ring.y, pt.ring.z, 0.45f)), 1.2f * scale);
     }
-    // a button: a plastic pill (lit: chosen with the controller; the mouse over it lights it too)
-    auto button = [&](int i, const char *label, float x, bool right_aligned, bool lit, bool enabled, bool arrow) {
+    // a button: a plastic pill (lit: chosen with the controller; the mouse over it lights it too). act: the menu action
+    // (BIND_UI_*) that presses it, shown as the controller's glyph before the text while one is in use (in place of
+    // Return's arrow); -1 none. slot: the glyph's room even when it has none (Yes / No don't move as the cursor does).
+    int fam = ui_pad_family();
+    float gh = btn * 1.25f;
+    auto glyph_w = [&](int act) { return ui_pad_glyph(NULL, font, ImVec2(0, 0), gh, act_host(act), fam, 0, 0); };
+    auto button = [&](int i, const char *label, float x, bool right_aligned, bool lit, bool enabled, bool arrow,
+                      int act = -1, float slot = 0) {
         std::string t = i18n_upper(L(label));
-        float tw = font->CalcTextSizeA(btn, FLT_MAX, 0, t.c_str()).x, ax = arrow ? btn * 0.85f : 0;
+        bool glyph = g_pad && (act >= 0 || slot > 0);
+        float gw = glyph ? fmaxf(act >= 0 ? glyph_w(act) : 0, slot) : 0;
+        if (glyph) arrow = false;
+        float tw = font->CalcTextSizeA(btn, FLT_MAX, 0, t.c_str()).x, ax = arrow ? btn * 0.85f : glyph ? gw + btn * 0.4f : 0;
         float bw = tw + ax + btn * 1.6f, x0 = right_aligned ? x - bw : x;
         hit[i][0] = ImVec2(x0, y_btn), hit[i][1] = ImVec2(x0 + bw, y_btn + bh);
         bool sel = enabled && (lit || in_rect(m, hit[i][0], hit[i][1]));
@@ -256,6 +287,12 @@ bool preview_draw(float scale, ImFont *font, ImFont *font_big, void (*page)(void
             ImVec2 pts[3] = {ImVec2(tx + ah, cy - ah), ImVec2(tx, cy), ImVec2(tx + ah, cy + ah)};
             dl->AddPolyline(pts, 3, c, 0, th);
         }
+        if (glyph && act >= 0) {  // (the glyph in the text's colour, its symbol cut out in the pill's)
+            ImVec4 ink = col;
+            ink.w = 1;
+            ui_pad_glyph(dl, font, ImVec2(tx, y_btn + (bh - gh) * 0.5f), gh, act_host(act), fam, c,
+                         ImGui::ColorConvertFloat4ToU32(ink));
+        }
         dl->AddText(font, btn, ImVec2(tx + ax, ty), c, t.c_str());
         return x0 + bw;
     };
@@ -264,13 +301,16 @@ bool preview_draw(float scale, ImFont *font, ImFont *font_big, void (*page)(void
         std::string q = L("Save changes?");
         text(dl, font, btn * 1.05f, ImVec2(mx, y_btn + (bh - btn * 1.05f) * 0.5f), pt.text, q.c_str(), true);
         float x = mx + font->CalcTextSizeA(btn * 1.05f, FLT_MAX, 0, q.c_str()).x + fs * 1.2f;
-        x = button(4, LN("Yes"), x, false, P.sel == 0, true, false) + fs * 0.6f;
-        button(5, LN("No"), x, false, P.sel == 1, true, false);
+        // (controller: Confirm picks the lit one, Back is always No)
+        float slot = fmaxf(glyph_w(BIND_UI_CONFIRM), glyph_w(BIND_UI_BACK));
+        x = button(4, LN("Yes"), x, false, P.sel == 0, true, false, P.sel == 0 ? BIND_UI_CONFIRM : -1, slot) + fs * 0.6f;
+        button(5, LN("No"), x, false, P.sel == 1, true, false, P.sel == 1 ? BIND_UI_CONFIRM : BIND_UI_BACK, slot);
     } else {
-        button(2, LN("Return"), mx, false, false, true, true);
+        button(2, LN("Return"), mx, false, false, true, true, BIND_UI_BACK);
         // (bottom right: Apply, and Reset to default left of it)
-        button(6, LN("Apply"), mx + w, true, false, true, false);
-        button(3, LN("Reset to default"), hit[6][0].x - fs * 0.6f, true, false, !P.off && P.cur != P.def, false);
+        button(6, LN("Apply"), mx + w, true, false, true, false, BIND_UI_CONFIRM);
+        button(3, LN("Reset to default"), hit[6][0].x - fs * 0.6f, true, false, !P.off && P.cur != P.def, false,
+               BIND_UI_OPTION);
     }
     ImGui::End();
     return false;
