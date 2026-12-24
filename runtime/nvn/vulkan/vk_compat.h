@@ -2,6 +2,7 @@
 // of them runs the same code as a 1.3 one: their functions take the core names' place (device.c compat_aliases) and
 // their structures are the same. Not asked for:
 // - synchronization2: used when the driver has it, else Vulkan 1.0's barriers and submissions (vk_sync1.h)
+// - extended dynamic state: used when the driver has 1 and 2, else each pipeline has those states (vk_fixed_state.h)
 // - demote: used when the driver has it (vk_compat_demote)
 // - maintenance4: only the 1.3 shaders use it (SPIR-V 1.6: LocalSizeId; older SPIR-V has LocalSize)
 // - 8 / 16-bit storage and scalar layout: no shader declares them
@@ -20,8 +21,6 @@ static const struct { const char *name; uint32_t core; } VK_COMPAT_EXT[] = {  //
     {VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, VK_API_VERSION_1_3},
     {VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME, VK_API_VERSION_1_2},  // (dynamic rendering needs this one and the next)
     {VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME, VK_API_VERSION_1_2},
-    {VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME, VK_API_VERSION_1_3},
-    {VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME, VK_API_VERSION_1_3},
     {VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME, VK_API_VERSION_1_2},
     {VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME, VK_API_VERSION_1_2},
 };
