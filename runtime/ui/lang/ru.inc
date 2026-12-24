@@ -2344,3 +2344,4 @@
 {"Not used: right-to-left text other than Arabic isn't supported yet.", "Не используется: текст справа налево, кроме арабского, пока не поддерживается."},
 {"Not used: its message files couldn't be read.", "Не используется: не удалось прочитать его текстовые файлы."},
 {"Not used: no font has the characters its text needs.", "Не используется: ни в одном шрифте нет символов, нужных тексту."},
+{"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "Не удалось добавить мод: у файла в zip имя, которое Windows резервирует для устройств (NUL, CON, COM1...). Переименуйте его и добавьте zip снова."},

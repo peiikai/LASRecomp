@@ -2344,3 +2344,4 @@
 {"Not used: right-to-left text other than Arabic isn't supported yet.", "未使用：尚不支持阿拉伯语以外的从右到左文本。"},
 {"Not used: its message files couldn't be read.", "未使用：无法读取其文本文件。"},
 {"Not used: no font has the characters its text needs.", "未使用：没有字体包含其文本所需的字符。"},
+{"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "无法添加模组：zip 中有文件使用了 Windows 为设备保留的名称（NUL、CON、COM1 等）。请重命名后再次添加该 zip。"},

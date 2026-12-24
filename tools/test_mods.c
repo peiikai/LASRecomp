@@ -198,11 +198,14 @@ int main(void) {
     CHECK(!mods_add_zip("empty.zip", why, sizeof why) && strstr(why, "No romfs"), "empty.zip: %s", why);
     CHECK(!mods_add_zip("evil.zip", why, sizeof why), "evil.zip refused");
     CHECK(!exists("escaped.bin") && !exists("mods/evil"), "evil.zip wrote nothing outside");
-    for (int i = 0; i < 3; i++) {  // a part named like a Windows device (NUL, COM1.bin, "aux .txt"): refused everywhere
+    // a part named like a Windows device: refused everywhere, the reason said, nothing written (NUL, COM1/, "aux .txt",
+    // a backslash, nul.tar.gz, "con.", COM¹, COM0, CONIN$, LPT³/, prn.txt)
+    for (int i = 0; i < 11; i++) {
         char zip[32], dir[64];
         snprintf(zip, sizeof zip, "dev%d.zip", i);
         snprintf(dir, sizeof dir, "mods/dev%d", i);
-        CHECK(!mods_add_zip(zip, why, sizeof why) && !exists(dir), "%s refused", zip);
+        CHECK(!mods_add_zip(zip, why, sizeof why) && strstr(why, "devices") && !exists(dir) && !exists("mods/.adding"),
+              "%s refused: %s", zip, why);
     }
     CHECK(mods_add_zip("console.zip", why, sizeof why) && exists("mods/console/romfs/con_tent/console.bin"),
           "console.zip (CON only in longer names) taken: %s", why);
@@ -344,6 +347,22 @@ int main(void) {
     mods_unmount();
     mods_language_checker = NULL;
     mods_remove(find("la")), mods_remove(find("lb")), mods_remove(find("lc"));
+#ifndef _WIN32
+    // a romfs that is itself a link (to anywhere: / or ~), and a file link inside one: never followed
+    put("outside2/region_common/o.bin", "o");
+    mkdir("mods/rl", 0755);
+    CHECK(symlink("../../outside2", "mods/rl/romfs") == 0, "romfs link made");
+    put("mods/fl/romfs/region_common/real.bin", "r");
+    CHECK(symlink("../../../../outside2/region_common/o.bin", "mods/fl/romfs/region_common/link.bin") == 0,
+          "file link made");
+    mods_scan();
+    CHECK(find("rl") >= 0 && !mods_at(find("rl"))->files, "a romfs link isn't walked: %d files",
+          find("rl") >= 0 ? mods_at(find("rl"))->files : -1);
+    CHECK(find("fl") >= 0 && mods_at(find("fl"))->files == 1, "a file link isn't taken: %d",
+          find("fl") >= 0 ? mods_at(find("fl"))->files : -1);
+    unlink("mods/rl/romfs"), unlink("mods/fl/romfs/region_common/link.bin");
+    mods_remove(find("rl")), mods_remove(find("fl"));
+#endif
 
     // remove
     CHECK(mods_remove(find("a")) && !exists("mods/a") && find("a") < 0, "a removed");
