@@ -39,7 +39,10 @@ Android don't have it.
   distances in the middle of the picture, or nearer, so that the nearest things there don't come out of the screen by more
   than a third of the depth. It eases there over about a third of a second, holds still while the target moves by less than
   2 %, and jumps at a camera cut (the camera somewhere else, turned or with another field of view from one frame to the
-  next).
+  next). A camera that moves in for a text box, or back out, takes the plane along at once.
+  The depth is the scene's: of the buffers draws with a camera went to, the largest of a picture's shape, and of those as
+  large the one with the most draws. The shadow map is square and larger, and effects are drawn into it with the camera's
+  block; a dungeon's darkness comes last, with an empty buffer.
 - **HUD, menus and movies** have no camera: they are the same in both eyes, at the depth of the screen. A frame with no
   camera at all (the title, a movie, loading) is drawn once and shown to both eyes.
 - Generated frames (frame interpolation) are off while 3D is on.

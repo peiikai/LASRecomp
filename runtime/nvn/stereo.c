@@ -70,7 +70,7 @@ static int frame_on;  // the frame's 3D mode (STEREO_*, 0: a flat frame)
 static uint64_t frame_no;
 static float eye_e, plane_c = 10.0f;  // the offset of each eye, the screen plane's distance
 static float both_shift;  // (stereo_patch's `both`) how far the eyes see beyond the game's camera, for a projection of 1
-static float main_p00 = 0, main_a, main_b;  // the main camera's projection (the one with the most blocks last frame)
+static float main_p00 = 0;  // the main camera of the last frame (cam_main): its projection, ...
 static float main_pos[3], main_dir[3];
 static bool main_known;
 
@@ -260,6 +260,13 @@ bool stereo_patch(const void *src, uint32_t size, uint32_t whole, void *left, vo
     return hit;
 }
 
+// The frame's main camera, so far: the one the most blocks were patched with. NULL: none
+static const Cam *cam_main(void) {
+    int best = -1;
+    for (int i = 0; i < ncams; i++) if (best < 0 || cams[i].uses > cams[best].uses) best = i;
+    return best < 0 ? NULL : &cams[best];
+}
+
 int stereo_on(void) { return frame_on; }
 bool stereo_have_camera(void) { return frame_on && ncams > 0; }
 
@@ -267,8 +274,34 @@ bool stereo_have_camera(void) { return frame_on && ncams > 0; }
 // Automatic: the plane goes where the picture's subject is, from the scene's own depth (a grid of samples over the
 // middle of the picture, a frame or two old: stereo_depth_note), so that what the camera looks at has no parallax,
 // what is nearer comes a little out of the screen and the rest lies behind it. It eases there while the camera moves,
-// and jumps at a cut: a plane still on its way from the last shot would show the new one doubled.
+// and jumps at a cut: a plane still on its way from the last shot would show the new one doubled. A camera that moves in
+// on someone who talks, or back out, takes the plane along (plane_follow): easing alone was a second behind it.
 // Manual: the setting's distance.
+//
+// Which depth buffer is the scene's: a frame has several with a camera's draws. The largest, and of those as large the one
+// with the most draws - not the last: a dungeon's or a castle's darkness comes after the scene, with an empty one, and the
+// plane stayed where it was at the door. And never one that isn't a picture's shape: the shadow map is square, larger than
+// the scene, and gets draws with a camera's block while an effect is there (an enemy's puff, a pot's pieces, cut grass).
+// Its depths, taken for the scene's, put the plane right in front of the camera.
+void stereo_depth_draw(StereoDepths *d, void *image, uint32_t w, uint32_t h) {
+    if (w * 5 < h * 6) return;  // (as is_projection)
+    for (int i = 0; i < d->n; i++) if (d->of[i].image == image) { d->of[i].draws++; return; }
+    if (d->n == (int)(sizeof d->of / sizeof d->of[0])) return;
+    d->of[d->n].image = image, d->of[d->n].w = w, d->of[d->n].h = h, d->of[d->n].draws = 1;
+    d->n++;
+}
+void stereo_depth_forget(StereoDepths *d, const void *image) {
+    for (int i = 0; i < d->n; i++) if (d->of[i].image == image) d->of[i--] = d->of[--d->n];
+}
+void *stereo_depth_scene(const StereoDepths *d) {
+    int k = -1;
+    for (int i = 0; i < d->n; i++) {
+        uint64_t a = (uint64_t)d->of[i].w * d->of[i].h, b = k < 0 ? 0 : (uint64_t)d->of[k].w * d->of[k].h;
+        if (a > b || (a == b && d->of[i].draws > d->of[k].draws)) k = i;
+    }
+    return k < 0 ? NULL : d->of[k].image;
+}
+
 static float seen[96];
 static int nseen;
 static uint64_t seen_frame;
@@ -279,11 +312,33 @@ void stereo_depth_note(const float *dist, int n, uint64_t frame) {
     seen_frame = frame;
 }
 bool stereo_depth_terms(float *a, float *b) {
-    if (!main_known) return false;
-    *a = main_a, *b = main_b;
+    const Cam *k = cam_main();
+    if (!k) return false;
+    *a = k->m[M_PROJ][10], *b = k->m[M_PROJ][11];
     return true;
 }
 void stereo_status(float *convergence, float *eye) { *convergence = plane_c, *eye = eye_e; }
+
+// The camera of the last frames: its height, and how far down it looks (the sine). The depth comes a frame or two late, and
+// belongs to the camera of its own frame.
+static struct { uint64_t frame; float y, down; } shots[16];
+// A new depth (`target`: the plane it asks for) and the one before it. Between the two the camera may have moved in or out:
+// the plane keeps its height in the world, as the ground and who stands on it do, and so its distance changes at once by as
+// much as the camera's did. By no more than the target did, though, and not the other way: up a stair the camera rises with
+// Link, and what it looks at stays as far away. Returns the change (0: none; a camera that looks along the ground).
+static float plane_follow(float target, float scale, bool cut) {
+    static uint64_t last;
+    static float last_target, last_y, last_down;
+    if (seen_frame == last) return 0;
+    int i = (int)(seen_frame % (sizeof shots / sizeof shots[0]));
+    float y = shots[i].y, down = shots[i].frame == seen_frame ? shots[i].down : 0, move = 0;
+    if (!cut && down > 0.25f && last_down > 0.25f) {
+        float c = plane_c / scale, by = scale * ((y - (last_y - last_down * c)) / down - c), want = target - last_target;
+        if (by * want > 0) move = fabsf(by) < fabsf(want) ? by : want;
+    }
+    last = seen_frame, last_target = target, last_y = y, last_down = down;
+    return move;
+}
 
 static void plane_update(void) {
     static uint64_t last_ns;
@@ -321,6 +376,7 @@ static void plane_update(void) {
     float subject = fminf(seen[nseen / 3], 1.33f * seen[nseen / 24]);
     float scale = fminf(fmaxf((float)g_settings.stereo_converge_scale, 50.0f), 200.0f) / 100.0f;
     float target = fminf(fmaxf(subject * scale, 0.5f), 500.0f);
+    plane_c += plane_follow(target, scale, settle > 0);
     // At rest the plane holds still until its target is 2% away: the depth wobbles a little from frame to frame
     if (settle > 0 || fabsf(target - plane_c) > 0.02f * plane_c) resting = false;
     else if (fabsf(target - plane_c) < 0.003f * plane_c) resting = true;
@@ -334,15 +390,15 @@ static void plane_update(void) {
 
 void stereo_frame_begin(uint64_t frame, bool shown) {
     static int was;
-    // the main camera of the frame that ended: the one most blocks were patched with
-    int best = -1;
-    for (int i = 0; i < ncams; i++) if (best < 0 || cams[i].uses > cams[best].uses) best = i;
-    if (best >= 0) {
-        const Cam *k = &cams[best];
-        main_p00 = fabsf(k->m[M_PROJ][0]), main_a = k->m[M_PROJ][10], main_b = k->m[M_PROJ][11];
+    // the main camera of the frame that ended
+    const Cam *k = cam_main();
+    if (k) {
+        main_p00 = fabsf(k->m[M_PROJ][0]);
         memcpy(main_pos, k->pos, sizeof main_pos);
         for (int i = 0; i < 3; i++) main_dir[i] = -k->m[M_VIEW][8 + i];
         main_known = true;
+        int s = (int)(frame_no % (sizeof shots / sizeof shots[0]));
+        shots[s].frame = frame_no, shots[s].y = main_pos[1], shots[s].down = -main_dir[1];
     }
     if (log_on() && frame_on && frame % 300 == 0)
         LOG("[stereo] frame %llu: %d camera%s, screen plane %.2f, eyes +-%.4f, depth %.2f%%\n", (unsigned long long)frame, ncams,

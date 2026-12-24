@@ -19,10 +19,16 @@ bool stereo_have_camera(void);  // ... and a camera was found in it
 bool stereo_patch(const void *src, uint32_t size, uint32_t whole, void *left, void *right, void *both);
 
 // ---- the screen plane
+// The depth buffers a frame's draws with a camera go to, for finding the scene's (images: exec.c's textures).
+typedef struct { struct { void *image; uint32_t w, h, draws; } of[8]; int n; } StereoDepths;
+void stereo_depth_draw(StereoDepths *d, void *image, uint32_t w, uint32_t h);
+void stereo_depth_forget(StereoDepths *d, const void *image);  // (the image is gone)
+void *stereo_depth_scene(const StereoDepths *d);               // NULL: none
 // The scene's depth as distances along the view, sorted, nearest first (n samples of a grid over the picture's middle),
 // from the picture of `frame`: what the automatic convergence goes by.
 void stereo_depth_note(const float *dist, int n, uint64_t frame);
-// The main camera's projection terms for turning a depth value into a distance: ndc z = -a + b / distance. false: none yet
+// The projection terms of the frame's main camera, for turning its depth into distances: ndc z = -a + b / distance. false:
+// the frame has no camera
 bool stereo_depth_terms(float *a, float *b);
 // What is in effect (the menu's readout, logs): the screen plane's distance and the eyes' offset, in the game's units
 void stereo_status(float *convergence, float *eye);

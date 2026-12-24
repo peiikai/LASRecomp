@@ -980,7 +980,7 @@ static const EyeBlock *eye_block(uint64_t addr, uint64_t whole) {  // NULL: the 
     }
     return e->hit ? e : NULL;
 }
-static NvnTexture *eye_depth;  // the depth buffer of the frame's last draw with a camera, as large as they come
+static StereoDepths eye_depths;  // the depth buffers of the frame's draws with a camera
 static bool eye_hit;       // (cbuf_info) the block it returned is the left eye's; the right eye's:
 static VkSpan eye_right;
 static bool eye_shared;    // (dispatch_compute) both eyes use the results: the block's shared version
@@ -7847,7 +7847,7 @@ static void draw_(CmdRec *r, bool indexed) {
     VkDescriptorSet sets[2] = {vset, fset};
     rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pr->layout, 0, 2, sets, ndyn, ndyn ? dyn : NULL);
     if (eye_diff[0] || eye_diff[1]) {  // (3D: a camera's block among them)
-        if (st.rt.depth && (!eye_depth || st.rt.depth->width >= eye_depth->width)) eye_depth = st.rt.depth;
+        if (st.rt.depth) stereo_depth_draw(&eye_depths, st.rt.depth, (uint32_t)st.rt.depth->width, (uint32_t)st.rt.depth->height);
         VkDescriptorSet right[2] = {eye_set[0] ? eye_set[0] : vset, eye_set[1] ? eye_set[1] : fset};
         rec_tape_eye_sets(2, right, ndyn, eye_dyn);
     }
@@ -9111,7 +9111,7 @@ static TexBackend *sharp_ui_depth(NvnTexture *d, TexBackend *db, NvnTexture *c, 
 void vk_sharp_ui_flush(void) { if (cut_tex) sharp_ui_cut(); }  // (device.c: at the present)
 void vk_sharp_ui_forget(NvnTexture *t) {  // (textures.c: the texture went away)
     if (t == cut_tex) cut_tex = NULL;
-    if (t == eye_depth) eye_depth = NULL;
+    stereo_depth_forget(&eye_depths, t);
 }
 
 // The game image as drawn into the window this frame (its view, the uv rect shown): NULL until vk_present_draw
@@ -9219,8 +9219,8 @@ static int depth_order(const void *a, const void *b) { float x = *(const float *
 static void eye_depth_sample(uint64_t frame) {
     enum { N = EYE_DEPTH_NX * EYE_DEPTH_NY };
     static struct { VkBuffer buf; VmaAllocation mem; const uint8_t *ptr; uint64_t seq, frame; VkFormat fmt; float a, b; } slot[4];
-    NvnTexture *t = eye_depth;
-    eye_depth = NULL;
+    NvnTexture *t = stereo_depth_scene(&eye_depths);
+    eye_depths.n = 0;
     uint64_t done = vk_completed_seq();
     int into = -1;
     for (int i = 0; i < 4; i++) {
@@ -9324,6 +9324,7 @@ void vk_stereo_frame_begin(uint64_t frame) {
     subs_used = on ? VK_SUBS : VK_SUBS_2D;
     if (!on) { rec_tape_end(); return; }
     eye_mem_used = 0;
+    eye_depths.n = 0;
     pthread_mutex_lock(&seq_lock);
     eye_first = submit_seq + 1;
     pthread_mutex_unlock(&seq_lock);
