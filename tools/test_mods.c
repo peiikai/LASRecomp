@@ -433,6 +433,13 @@ int main(void) {
     mods_scan();
     CHECK(find("bj") >= 0 && mods_at(find("bj"))->bad_json && mods_at(find("bj"))->files == 1, "a 2 MB mod.json");
     CHECK(find("dj") >= 0 && mods_at(find("dj"))->bad_json && mods_at(find("dj"))->files == 1, "a mod.json folder");
+    // such a mod isn't loaded (it may be for another game version: its "game" couldn't be read) and shows Not used
+    CHECK(!mods_usable(mods_at(find("bj"))) && !mods_usable(mods_at(find("dj"))), "unreadable mod.json: not usable");
+    mods_mount();
+    char bhost[1400];
+    CHECK(!mods_romfs_file("region_common/b.bin", bhost, sizeof bhost) &&
+          !mods_romfs_file("region_common/d.bin", bhost, sizeof bhost), "unreadable mod.json: not mounted");
+    mods_unmount();
     mods_remove(find("bj")), mods_remove(find("dj"));
 
     // a file two mods above it both have: counted once (it said "2 of its files")
