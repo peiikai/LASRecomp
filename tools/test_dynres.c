@@ -68,6 +68,9 @@ typedef struct {
     double wf;          // > 0: W grows with the factor: W = w * (1 + wf * (f - 0.5)) (RP5 FSR 1: 4.7 ms at 0.33, 6.6 at 0.85)
     double noise;       // > 0: G's frame-to-frame noise amplitude (default 0.04 = +-2%)
     double cpu_until;   // > 0: the CPU time above ends then (s)
+    double tail_at, tail_until, tail_ms;  // > 0: a load's tail - each frame tail_ms of CPU time on top of the GPU's from tail_at
+                                          // to tail_until (s): shaders, stream-in. The pacer's grace after the load leaves
+                                          // these frames out of its counts, so pace_cpu_frames doesn't see them (pace.c)
     double ease;        // > 0: paced: the share of the way the clock moves each frame (default 0.05; the RP5's settles within
                         // a decision: a step down saves nothing measurable)
     double fill;        // > 0: paced: the clock eases to where G + W is this share of a frame (default 0.9)
@@ -274,6 +277,8 @@ static Result run(const Case *c) {
             clk += (target - clk) * fmin(1.0, p / 1000.0);
         }
         if (c->cpu > 0 && (c->cpu_until <= 0 || now < c->cpu_until)) p = c->fifo ? ceil((c->cpu + gw) / 16.667 - 1e-9) * 16.667 : c->cpu + gw;
+        if (c->tail_ms > 0 && now > c->tail_at && now < c->tail_until)
+            p = c->fifo ? ceil((c->tail_ms + gw) / 16.667 - 1e-9) * 16.667 : c->tail_ms + gw;
         if (g_t30 && p < 33.333) p = 33.333;
         if (c->pacer) {
             if (pace_held && g_pace_try) {
@@ -768,11 +773,27 @@ int main(int argc, char **argv) {
          .fifo = 1, .secs = 120, .lines = 1080, .min_lines = 360, .paced = 1.3, .fill = 0.77, .gpu_read = 1.14, .noise = 0.06,
          .jitter = 5, .miss_every = 150, .start_paced = 1, .pacer = 1, .heavy_at = 60, .heavy = 1.12, .stall_at = 56,
          .stall_until = 60, .stall_ms = 400, .wmenu_at = 57, .wmenu_until = 64, .wmenu = 4.5, .span_from = 60, .span_to = 80},
-        // ... the same load with the menu closed: the slide after a load alone
+        // ... the same load with the menu closed: the frames there were on time a moment before the load, so the drop goes by
+        // that measure (two quick steps within a second); the multi-step drop without a measure waits out the load's first
+        // second (its tail: case 90) and doesn't come in
         {.name = "Android RP5 + pacer: a load into a heavier area", .a = 8.8, .b = 5.0, .w = 3.6, .wf = 0.6,
          .fifo = 1, .secs = 120, .lines = 1080, .min_lines = 360, .paced = 1.3, .fill = 0.77, .gpu_read = 1.14, .noise = 0.06,
          .jitter = 5, .miss_every = 150, .start_paced = 1, .pacer = 1, .heavy_at = 60, .heavy = 1.12, .stall_at = 56,
          .stall_until = 60, .stall_ms = 400, .span_from = 60, .span_to = 80},
+        // The iPhone of the failed-raise case (the clock drops while the pacer holds 30) with the menu open 100-110 s: the
+        // pacer holds 30 behind the menu and the clock eases down, so the menu's try at 60 comes late for a moment while the
+        // clock comes back up. That moment is the clock's, not the factor's: it must stay put (a 3-step drop to 0.65 and a
+        // 60 s ceiling over a factor that fits came of reading it as the factor's own load - the PR #1140 Fable review)
+        {.name = "iPhone 15 Pro, the pacer holds 30 behind the menu, the clock drops held", .a = 2.5, .b = 14, .w = 4, .w1 = 2,
+         .fifo = 1, .secs = 200, .lines = 1179, .start_paced = 1, .sag = 2.0, .pacer = 1, .pace_fit_ms = 10, .hold_clock = 1.9,
+         .start = 0.80, .wmenu_at = 100, .wmenu_until = 110, .wmenu = 8},
+        // The RP5's load (frames 400 ms apart 56-60 s) into an area no heavier, with a second of CPU-side frames 20 ms over
+        // after it (shaders, stream-in: the pacer's grace leaves them out, so they don't count as the CPU's): the GPU's load
+        // is what it was, so at most the one step a moment of late frames gives - not a drop to where the tail would fit
+        {.name = "Android RP5 + pacer: a load with a CPU-side tail, the area no heavier", .a = 8.8, .b = 5.0, .w = 3.6, .wf = 0.6,
+         .fifo = 1, .secs = 120, .lines = 1080, .min_lines = 360, .paced = 1.3, .fill = 0.77, .gpu_read = 1.14, .noise = 0.06,
+         .jitter = 5, .miss_every = 150, .start_paced = 1, .pacer = 1, .stall_at = 56, .stall_until = 60, .stall_ms = 400,
+         .tail_at = 60, .tail_until = 61, .tail_ms = 20, .span_from = 60, .span_to = 80},
     };
     int n = sizeof cases / sizeof *cases;
     if (argc < 2) { printf("%d\n", n); return 0; }
@@ -913,8 +934,10 @@ int main(int argc, char **argv) {
     case 87: check(r.span_mo <= 1 && r.down_t >= 0 && r.down_t <= 7 && r.downs_to_low == 1 && r.f_end >= 0.55 && r.fps_end > 58,
                    "a load with the menu open: the pacer holds behind the menu, then down to the fit at once"); break;
     // (before: 0.75 -> 0.70 -> 0.65 -> 0.60 a step a second)
-    case 88: check(r.span_mo <= 1 && r.down_t >= 0 && r.down_t <= 1.5 && r.downs_to_low == 1 && r.f_end >= 0.55 && r.fps_end > 58,
-                   "a load into a heavier area: down to the fit in one go, no slide"); break;
+    case 88: check(r.span_mo <= 1 && r.down_t >= 0 && r.down_t <= 1.5 && r.downs_to_low <= 2 && r.f_end >= 0.55 && r.fps_end > 58,
+                   "a load into a heavier area: down to the fit within a second and a half, no slide"); break;
+    case 89: check(r.f_min >= 0.75 && r.f_end >= 0.75, "the menu's try at 60 late while the clock comes back up: no drop for it"); break;
+    case 90: check(r.f_min >= 0.70 && r.f_end >= 0.70, "a load's CPU-side tail: no drop to where the tail would fit"); break;
     case 31: check(near(r.hold_end, 30) && r.f_max_last60 <= 0.45 && r.hold_changes <= 2 && r.fps_end > 26,
                    "target 30, slow GPU: at the floor, held at 30 - never 20 and climbing"); break;
     }
