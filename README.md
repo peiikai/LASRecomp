@@ -303,7 +303,7 @@ without touching the installed game, your game files or your saves.
 - **[@bgevko](https://github.com/bgevko)** - an option to keep the area's music during Guardian Acorns and Pieces of Power (#642)
 - **[@kryptalivian](https://github.com/kryptalivian)** - local achievements, with a history log and in-game popups (#864)
 - **[@OtokySan](https://github.com/OtokySan)** - less graphics memory on Mac and iOS: Metal reuses finished uniform buffers instead of making new ones (#975)
-- **[@mamcjr](https://github.com/mamcjr)** - the right colours in Mabe Village's phone booth on Mali phones whose driver allows only 16 vertex bindings (#1075), Android on Vulkan 1.1 and 1.2 drivers that have the extensions for 1.3 (#1078), and Android drivers without synchronization2 (#1088)
+- **[@mamcjr](https://github.com/mamcjr)** - the right colours in Mabe Village's phone booth on Mali phones whose driver allows only 16 vertex bindings (#1075), Android on Vulkan 1.1 and 1.2 drivers that have the extensions for 1.3 (#1078), Android drivers without synchronization2 (#1088), and Android drivers without extended dynamic state (#1130)
 - **[@7akeem0](https://github.com/7akeem0)** - sharp text and menu panels at 1620p and above, drawn from the game's own fonts (#1098), Arabic letter shaping and right-to-left text for language mods (#1095), and gen.py output that matches the native generator (#1092)
 - **[@victoria4dx](https://github.com/victoria4dx)** - faster memory loops, with AVX-512 versions for newer CPUs (#1124, and the same in ReTri, peiikai/ReTri#310)
 
