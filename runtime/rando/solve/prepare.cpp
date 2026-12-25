@@ -2,7 +2,6 @@
 // shuffle aside (prepare.h).
 #include "prepare.h"
 
-#include <dirent.h>
 #include <math.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -12,6 +11,7 @@
 #include <iterator>
 #include <mutex>
 
+#include "../../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include "prepare_lib.h"
 #include "prepare_pyset.h"
 
