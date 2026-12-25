@@ -342,6 +342,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_GPU` | index | Use this GPU (the index from the `[vk] gpu N:` log lines) instead of the first discrete one. |
 | `LARECOMP_VK_API` | `1.1`, `1.2` | Android: use a newer driver as that Vulkan version, with extensions for the rest (tests the path of older drivers). |
 | `LARECOMP_VK_DEMOTE` | 0 | Android, a driver used as Vulkan 1.1 or 1.2: leave a shader's `discard` as it is there (the pixel ends) instead of a demote (#1022). |
+| `LARECOMP_VK_DYN_RENDER` | 0 | Android: Vulkan 1.0's render passes and framebuffers instead of dynamic rendering, as on drivers without it. |
 | `LARECOMP_VK_SYNC2` | 0 | Android: Vulkan 1.0's barriers and submissions instead of synchronization2, as on drivers without it. |
 | `LARECOMP_VK_EDS` | 0 | Android: depth, stencil and rasterizer state in each pipeline instead of set per draw, as on drivers without extended dynamic state. |
 | `LARECOMP_VK_PIPELINE_CACHE` | 0 | Start with an empty Vulkan pipeline cache (the saved one is written over as usual). The Android emulator hangs loading a large one. |

@@ -1,6 +1,7 @@
 // Drivers below Vulkan 1.3 (Android): what the backend uses of 1.2 and 1.3, as extensions. A 1.1 or 1.2 driver with all
 // of them runs the same code as a 1.3 one: their functions take the core names' place (device.c compat_aliases) and
 // their structures are the same. Not asked for:
+// - dynamic rendering: used when the driver has it, else Vulkan 1.0's render passes and framebuffers (vk_render_pass.h)
 // - synchronization2: used when the driver has it, else Vulkan 1.0's barriers and submissions (vk_sync1.h)
 // - extended dynamic state: used when the driver has 1 and 2, else each pipeline has those states (vk_fixed_state.h)
 // - demote: used when the driver has it (vk_compat_demote)
@@ -18,9 +19,6 @@
 #define VK_COMPAT_API_MIN VK_API_VERSION_1_1
 
 static const struct { const char *name; uint32_t core; } VK_COMPAT_EXT[] = {  // core: the version that includes it
-    {VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, VK_API_VERSION_1_3},
-    {VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME, VK_API_VERSION_1_2},  // (dynamic rendering needs this one and the next)
-    {VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME, VK_API_VERSION_1_2},
     {VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME, VK_API_VERSION_1_2},
     {VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME, VK_API_VERSION_1_2},
 };
