@@ -274,10 +274,13 @@ void texpatch_note_draw(int id) {
     int r = g_refs[id].role;
     if (r == R_TITLE_LOGO || r == R_FILE_FRAME) g_screen_seen[r == R_FILE_FRAME] = plat_now_ns();
 }
+void texpatch_note_file_select(void) { g_screen_seen[1] = plat_now_ns(); }
 int texpatch_title_screen(void) {
+    extern bool movie_title_open(void);  // runtime/hle/movie.c
     uint64_t now = plat_now_ns(), recent = 300000000ull;  // (the render thread is a frame or two behind)
     if (now - g_screen_seen[1] < recent) return 2;
-    if (now - g_screen_seen[0] < recent) return 1;
+    // (a mod's or a language pack's own logo isn't a known texture: the title's movie says it's up too, #1146)
+    if (now - g_screen_seen[0] < recent || movie_title_open()) return 1;
     return 0;
 }
 
