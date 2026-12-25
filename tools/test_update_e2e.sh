@@ -101,6 +101,13 @@ check "a second copy: no rollback under the first" 'V=$NEW held "$T/app" boot > 
 check "a second copy: no commit either" 'V=$NEW held "$T/app" commit > /dev/null 2>&1; [ -e "$T/app1/.lasrecomp-update" ]'
 check "a second copy while the first is before its start screen: Update off, says it's finishing" '! V=$NEW held "$T/app" available > "$T/out" 2>&1; grep -q "^available 0 another copy of the game is finishing an update" "$T/out" && [ -e "$T/app1/.lasrecomp-update" ]'
 check "the first copy still commits" 'V=$NEW app commit && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+# a copy of the old version, started before the update, reaches its start screen after the new one's first start:
+# it doesn't keep the new version for it
+fresh
+app start nightly $PLAT 202611151000
+V=$NEW app boot
+check "an old-version copy's start screen: no commit" 'app commit; [ -e "$T/app1/.lasrecomp-update" ] && grep -q "^state started" "$T/app1/.lasrecomp-update/state"'
+check "the new version's start screen still keeps it" 'V=$NEW app commit && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
 # the updating copy holds the lock itself through the swap (until it restarts, or lets go to restart another way)
 fresh
 cat > "$T/probe" <<EOP
@@ -109,6 +116,35 @@ exec python3 -c 'import fcntl,sys; fcntl.flock(open(sys.argv[1],"a"),fcntl.LOCK_
 EOP
 chmod 755 "$T/probe"
 check "the updating copy holds the lock; update_release_lock frees it" 'TEST_LOCK_PROBE="$T/probe" app start nightly $PLAT 202611151000 && grep -q "lock after the update: held" "$T/out" && grep -q "lock after update_release_lock: free" "$T/out"'
+# an old-version copy whose start screen doesn't keep the update lets go of the lock: the new version can still keep
+# it, and nothing is put back later
+fresh
+app start nightly $PLAT 202611151000
+V=$NEW app boot
+check "an old-version start screen that doesn't keep it lets go of the lock" 'TEST_LOCK_PROBE="$T/probe" app commit && grep -q "lock after the start screen: free" "$T/out" && grep -q "^state started" "$T/app1/.lasrecomp-update/state"'
+check "the new version keeps it while that old copy still runs" 'rm -f "$T/out2"; TEST_BETWEEN="env -u TEST_BETWEEN -u TEST_LOCK_PROBE TEST_VERSION=$NEW \"$T/app\" commit > \"$T/out2\" 2>&1" app commit && grep -q "committed again" "$T/out" && grep -q "^committed" "$T/out2" && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+fresh
+app start nightly $PLAT 202611151000
+check "an old-version start screen before the new version's first start lets go of the lock" 'TEST_LOCK_PROBE="$T/probe" app commit && grep -q "lock after the start screen: free" "$T/out" && grep -q "^state installed" "$T/app1/.lasrecomp-update/state"'
+check "a start screen that keeps it holds on to the lock" 'V=$NEW app boot && V=$NEW TEST_LOCK_PROBE="$T/probe" app commit && grep -q "lock after the start screen: held" "$T/out" && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+# the new version started while another copy held the lock (its first start left the journal alone): its start screen
+# keeps it all the same
+fresh
+app start nightly $PLAT 202611151000
+check "new version started under another copy's lock: its start screen keeps it" 'V=$NEW held "$T/app" boot > /dev/null 2>&1 && grep -q "^state installed" "$T/app1/.lasrecomp-update/state" && V=$NEW app commit && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+# the lock held elsewhere at the first start screen: the next one (the game booting) tries again
+fresh
+app start nightly $PLAT 202611151000
+V=$NEW app boot
+python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f,fcntl.LOCK_EX); open(sys.argv[2],"w").close(); time.sleep(1)' "$T/app1/.lasrecomp-update.lock" "$T/holding" &
+HOLDER=$!
+for _ in $(seq 50); do [ -e "$T/holding" ] && break; sleep 0.05; done
+check "lock held at the first start screen: kept at the next one" 'V=$NEW TEST_BETWEEN="[ -e \"$T/app1/.lasrecomp-update\" ] && sleep 1.5" app commit && grep -q "committed again" "$T/out" && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+wait "$HOLDER"
+rm -f "$T/holding"
+# this copy's own update: a start screen after it (a "Title screen" reboot) leaves the update thread's lock alone
+fresh
+check "own update: a later start screen keeps the update thread's lock" 'TEST_START_SCREEN=1 TEST_LOCK_PROBE="$T/probe" app start nightly $PLAT 202611151000 && grep -q "lock after the update: held" "$T/out" && grep -q "^state installed" "$T/app1/.lasrecomp-update/state"'
 # an update started while another copy has the lock (it may be mid-swap) leaves its work folder alone
 fresh
 mkdir -p "$T/app1/.lasrecomp-update" && echo theirs > "$T/app1/.lasrecomp-update/state"
