@@ -45,6 +45,13 @@ const char *touch_control_name(int i) {
     return i >= 0 && i < TOUCH_NCTL ? names[i] : "";
 }
 
+static const char *const k_stereo_keys[STEREO_COUNT] = {"off", "sbs", "ou", "leiasr"};  // (else: off)
+const char *stereo_mode_key(int mode) { return k_stereo_keys[mode > STEREO_OFF && mode < STEREO_COUNT ? mode : STEREO_OFF]; }
+int stereo_mode_of(const char *key) {
+    for (int i = 0; i < STEREO_COUNT; i++) if (!strcmp(key, k_stereo_keys[i])) return i;
+    return STEREO_OFF;
+}
+
 Settings g_settings = {
     .crash_reports = -1,
     .aspect = ASPECT_UNLOCKED,
@@ -53,6 +60,7 @@ Settings g_settings = {
     .fullscreen = false,
     .volume = 1.0f,
     .reverb = true,
+    .stereo_depth = 3.0f, .stereo_auto_converge = true, .stereo_converge_scale = 100, .stereo_convergence = 22.0f,  // (3D: off)
     .movie_audio = true,
     .powerup_music = true,
     .menu_sounds = true,
@@ -272,6 +280,18 @@ static bool settings_apply(const char *key, const char *val) {
     }
     else if (!strcmp(key, "frame_interp")) g_settings.frame_interp = atoi(val) != 0;
     else if (!strcmp(key, "achievement_popups")) g_settings.achievement_popups = atoi(val) != 0;
+    else if (!strcmp(key, "stereo_mode")) g_settings.stereo_mode = stereo_mode_of(val);
+    else if (!strcmp(key, "stereo_depth")) { float v = (float)atof(val); g_settings.stereo_depth = v >= 0 && v <= STEREO_DEPTH_MAX ? v : 3.0f; }
+    else if (!strcmp(key, "stereo_auto_convergence")) g_settings.stereo_auto_converge = atoi(val) != 0;
+    else if (!strcmp(key, "stereo_converge_scale")) {
+        int v = atoi(val);
+        g_settings.stereo_converge_scale = v < 50 ? 50 : v > 200 ? 200 : v;
+    }
+    else if (!strcmp(key, "stereo_convergence")) {
+        float v = (float)atof(val);
+        g_settings.stereo_convergence = v >= 1 && v <= 200 ? v : 22.0f;
+    }
+    else if (!strcmp(key, "stereo_swap_eyes")) g_settings.stereo_swap_eyes = atoi(val) != 0;
     else if (!strcmp(key, "metal_hud")) g_settings.metal_hud = atoi(val) != 0;
     else if (!strcmp(key, "resolution")) {  // (auto: never chosen, the GPU's default)
         int n = atoi(val);
@@ -619,6 +639,12 @@ static void write_settings(FILE *f) {
     fprintf(f, "notify_devices = %d\n", g_settings.notify_devices);
     fprintf(f, "discord_presence = %d\n", g_settings.discord_presence);
     fprintf(f, "frame_interp = %d\n", g_settings.frame_interp);
+    fprintf(f, "stereo_mode = %s\n", stereo_mode_key(g_settings.stereo_mode));
+    fprintf(f, "stereo_depth = %.2f\n", g_settings.stereo_depth);
+    fprintf(f, "stereo_auto_convergence = %d\n", g_settings.stereo_auto_converge);
+    fprintf(f, "stereo_converge_scale = %d\n", g_settings.stereo_converge_scale);
+    fprintf(f, "stereo_convergence = %.1f\n", g_settings.stereo_convergence);
+    fprintf(f, "stereo_swap_eyes = %d\n", g_settings.stereo_swap_eyes);
 #ifdef __APPLE__
     fprintf(f, "metal_hud = %d\n", g_settings.metal_hud);
     fprintf(f, "achievement_popups = %d\n", g_settings.achievement_popups);

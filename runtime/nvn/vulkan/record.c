@@ -129,8 +129,20 @@ static void wait_room(uint64_t need) {
 
 // T: a packet for fn with `args` bytes of arguments (+ `extra` bytes of arrays after them, each caller aligns its
 // own); returns the arguments' place. Committed with commit() once filled.
+// With the recorder off, a command that goes onto the tape (below) is made in memory of its own, and commit runs it.
+static PktHdr *pkt_last;
+static bool tape_on, tape_paused;
+static void tape_take(const PktHdr *h);
 static void *push(PktFn fn, size_t args, size_t extra) {
     uint64_t need = (sizeof(PktHdr) + ((args + PKT_ALIGN - 1) & ~(size_t)(PKT_ALIGN - 1)) + extra + PKT_ALIGN - 1) & ~(uint64_t)(PKT_ALIGN - 1);
+    if (on <= 0) {
+        static PktHdr *mem;
+        static uint64_t cap;
+        if (need > cap && !(mem = realloc(mem, cap = need * 2))) FATAL("out of memory\n");
+        mem->fn = fn;
+        mem->size = (uint32_t)need;
+        return (pkt_last = mem) + 1;
+    }
     if (need > ring_cap / 4) FATAL("[vk] recorder: a packet of %llu bytes does not fit the ring\n", (unsigned long long)need);
     uint64_t at = wpos & (ring_cap - 1);
     if (at + need > ring_cap) {  // no room before the end: a skip packet, the real one at the start
@@ -146,14 +158,23 @@ static void *push(PktFn fn, size_t args, size_t extra) {
     PktHdr *h = (PktHdr *)(ring + at);
     h->fn = fn;
     h->size = (uint32_t)need;
+    pkt_last = h;
     wpos += need;
     st_t.packets++;
     st_t.bytes += need;
     return h + 1;
 }
 static void commit(void) {
-    if (wpos - published >= PUBLISH_EVERY) publish();
+    if (on > 0 && wpos - published >= PUBLISH_EVERY) publish();
 }
+// (a command: onto the tape before the recorder gets it, which replaces the stand-in sets in place)
+static void commit_cmd(void) {
+    if (tape_on && !tape_paused) tape_take(pkt_last);
+    if (on <= 0) pkt_last->fn(pkt_last + 1);
+    else commit();
+}
+// Whether a command is made at once: the recorder is off, and nothing tapes it
+static inline bool at_once(void) { return on <= 0 && !(tape_on && !tape_paused); }
 // (the arrays of a packet: after its arguments, 16-aligned)
 #define AL16(n) (((n) + 15) & ~(size_t)15)
 static inline void *after(const void *args, size_t args_size) { return (uint8_t *)args + AL16(args_size); }
@@ -514,7 +535,9 @@ static void update_sets_run(const void *p) {
     }
     vkUpdateDescriptorSets(g_vk.dev, a->n, w, 0, NULL);
 }
+static void tape_note_sets(uint32_t n, const VkWriteDescriptorSet *w);
 void rec_UpdateDescriptorSets(uint32_t n, const VkWriteDescriptorSet *w) {
+    if (tape_on && !tape_paused) tape_note_sets(n, w);
     if (on <= 0) { vkUpdateDescriptorSets(g_vk.dev, n, w, 0, NULL); return; }
     ENQ_T0();
     UpdateArgs *a = push(update_sets_run, sizeof *a, AL16(n * sizeof *w) + n * sizeof(WriteInfo));
@@ -662,8 +685,8 @@ bool rec_present_recreate(void) { return atomic_exchange_explicit(&present_recre
 // Scalar arguments: a struct of the command buffer and the values, made by a macro from the parameter list.
 #define CMD_ARGS(name, ...) typedef struct { VkCommandBuffer cb; __VA_ARGS__ } name##Args;
 #define CMD_QUEUE(name, ...) \
-    do { if (on <= 0) { vk##name(__VA_ARGS__); return; } ENQ_T0(); name##Args *a_ = push(name##_run, sizeof *a_, 0); \
-         *a_ = (name##Args){__VA_ARGS__}; commit(); ENQ_END(); } while (0)
+    do { if (at_once()) { vk##name(__VA_ARGS__); return; } ENQ_T0(); name##Args *a_ = push(name##_run, sizeof *a_, 0); \
+         *a_ = (name##Args){__VA_ARGS__}; commit_cmd(); ENQ_END(); } while (0)
 
 CMD_ARGS(CmdDispatch, uint32_t x, y, z;)
 static void CmdDispatch_run(const void *p) { const CmdDispatchArgs *a = p; vkCmdDispatch(a->cb, a->x, a->y, a->z); }
@@ -676,10 +699,10 @@ void rec_CmdBindIndexBuffer(VkCommandBuffer cb, VkBuffer buf, VkDeviceSize off, 
 CMD_ARGS(CmdEndRendering, char pad_;)
 static void CmdEndRendering_run(const void *p) { vkCmdEndRendering(((const CmdEndRenderingArgs *)p)->cb); }
 void rec_CmdEndRendering(VkCommandBuffer cb) {
-    if (on <= 0) { vkCmdEndRendering(cb); return; }
+    if (at_once()) { vkCmdEndRendering(cb); return; }
     ENQ_T0();
     ((CmdEndRenderingArgs *)push(CmdEndRendering_run, sizeof(CmdEndRenderingArgs), 0))->cb = cb;
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 
@@ -736,12 +759,12 @@ void rec_CmdWriteTimestamp2(VkCommandBuffer cb, VkPipelineStageFlags2 stage, VkQ
 CMD_ARGS(CmdSetBlendConstants, float c[4];)
 static void CmdSetBlendConstants_run(const void *p) { const CmdSetBlendConstantsArgs *a = p; vkCmdSetBlendConstants(a->cb, a->c); }
 void rec_CmdSetBlendConstants(VkCommandBuffer cb, const float c[4]) {
-    if (on <= 0) { vkCmdSetBlendConstants(cb, c); return; }
+    if (at_once()) { vkCmdSetBlendConstants(cb, c); return; }
     ENQ_T0();
     CmdSetBlendConstantsArgs *a = push(CmdSetBlendConstants_run, sizeof *a, 0);
     a->cb = cb;
     memcpy(a->c, c, sizeof a->c);
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 
@@ -768,18 +791,18 @@ static void CmdBindPipeline_run(const void *p) {
 }
 void rec_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeline p) {
     CmdBindPipelineArgs a = {cb, bp, p, NULL};
-    if (on <= 0) { CmdBindPipeline_run(&a); return; }
+    if (at_once()) { CmdBindPipeline_run(&a); return; }
     ENQ_T0();
     *(CmdBindPipelineArgs *)push(CmdBindPipeline_run, sizeof a, 0) = a;
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 void rec_CmdBindPipelineObj(VkCommandBuffer cb, VkPipelineBindPoint bp, void *obj) {
     CmdBindPipelineArgs a = {cb, bp, VK_NULL_HANDLE, obj};
-    if (on <= 0) { CmdBindPipeline_run(&a); return; }
+    if (at_once()) { CmdBindPipeline_run(&a); return; }
     ENQ_T0();
     *(CmdBindPipelineArgs *)push(CmdBindPipeline_run, sizeof a, 0) = a;
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 static bool draw_dropped(void) {
@@ -795,10 +818,10 @@ static void CmdDraw_run(const void *p) {
 }
 void rec_CmdDraw(VkCommandBuffer cb, uint32_t count, uint32_t inst, uint32_t first, uint32_t first_inst) {
     CmdDrawArgs a = {cb, count, inst, first, first_inst};
-    if (on <= 0) { CmdDraw_run(&a); return; }
+    if (at_once()) { CmdDraw_run(&a); return; }
     ENQ_T0();
     *(CmdDrawArgs *)push(CmdDraw_run, sizeof a, 0) = a;
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 CMD_ARGS(CmdDrawIndexed, uint32_t count, inst, first; int32_t base; uint32_t first_inst;)
@@ -808,10 +831,10 @@ static void CmdDrawIndexed_run(const void *p) {
 }
 void rec_CmdDrawIndexed(VkCommandBuffer cb, uint32_t count, uint32_t inst, uint32_t first, int32_t base, uint32_t first_inst) {
     CmdDrawIndexedArgs a = {cb, count, inst, first, base, first_inst};
-    if (on <= 0) { CmdDrawIndexed_run(&a); return; }
+    if (at_once()) { CmdDrawIndexed_run(&a); return; }
     ENQ_T0();
     *(CmdDrawIndexedArgs *)push(CmdDrawIndexed_run, sizeof a, 0) = a;
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 
@@ -824,14 +847,14 @@ static void CmdBindVertexBuffers_run(const void *p) {
     vkCmdBindVertexBuffers(a->cb, a->first, a->n, b, o);
 }
 void rec_CmdBindVertexBuffers(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer *bufs, const VkDeviceSize *offs) {
-    if (on <= 0) { vkCmdBindVertexBuffers(cb, first, n, bufs, offs); return; }
+    if (at_once()) { vkCmdBindVertexBuffers(cb, first, n, bufs, offs); return; }
     ENQ_T0();
     CmdBindVertexBuffersArgs *a = push(CmdBindVertexBuffers_run, sizeof *a, AL16(n * sizeof *bufs) + n * sizeof *offs);
     *a = (CmdBindVertexBuffersArgs){cb, first, n};
     VkBuffer *b = after(a, sizeof *a);
     memcpy(b, bufs, n * sizeof *bufs);
     memcpy(after(b, n * sizeof *b), offs, n * sizeof *offs);
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 
@@ -845,14 +868,14 @@ static void CmdBindDescriptorSets_run(const void *p) {
 }
 void rec_CmdBindDescriptorSets(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout layout, uint32_t first, uint32_t n,
                                const VkDescriptorSet *sets, uint32_t ndyn, const uint32_t *dyn) {
-    if (on <= 0) { vkCmdBindDescriptorSets(cb, bp, layout, first, n, sets, ndyn, dyn); return; }
+    if (at_once()) { vkCmdBindDescriptorSets(cb, bp, layout, first, n, sets, ndyn, dyn); return; }
     ENQ_T0();
     CmdBindDescriptorSetsArgs *a = push(CmdBindDescriptorSets_run, sizeof *a, AL16(n * sizeof *sets) + ndyn * sizeof *dyn);
     *a = (CmdBindDescriptorSetsArgs){cb, bp, layout, first, n, ndyn};
     VkDescriptorSet *s = after(a, sizeof *a);
     memcpy(s, sets, n * sizeof *sets);
     if (ndyn) memcpy(after(s, n * sizeof *s), dyn, ndyn * sizeof *dyn);
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 
@@ -862,12 +885,12 @@ static void CmdPushConstants_run(const void *p) {
     vkCmdPushConstants(a->cb, a->layout, a->stages, a->off, a->size, after(a, sizeof *a));
 }
 void rec_CmdPushConstants(VkCommandBuffer cb, VkPipelineLayout layout, VkShaderStageFlags stages, uint32_t off, uint32_t size, const void *data) {
-    if (on <= 0) { vkCmdPushConstants(cb, layout, stages, off, size, data); return; }
+    if (at_once()) { vkCmdPushConstants(cb, layout, stages, off, size, data); return; }
     ENQ_T0();
     CmdPushConstantsArgs *a = push(CmdPushConstants_run, sizeof *a, size);
     *a = (CmdPushConstantsArgs){cb, layout, stages, off, size};
     memcpy(after(a, sizeof *a), data, size);
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 
@@ -879,35 +902,49 @@ static void CmdExecuteCommands_run(const void *p) {
     vkCmdExecuteCommands(a->cb, a->n, after(a, sizeof *a));
 }
 void rec_CmdExecuteCommands(VkCommandBuffer cb, uint32_t n, const VkCommandBuffer *cbs) {
-    if (on <= 0) { vkCmdExecuteCommands(cb, n, cbs); return; }
+    if (at_once()) { vkCmdExecuteCommands(cb, n, cbs); return; }
     ENQ_T0();
     CmdExecuteCommandsArgs *a = push(CmdExecuteCommands_run, sizeof *a, n * sizeof *cbs);
     *a = (CmdExecuteCommandsArgs){cb, n};
     memcpy(after(a, sizeof *a), cbs, n * sizeof *cbs);
-    commit();
+    commit_cmd();
+    ENQ_END();
+}
+
+// (leiasr_linux.c: a library that records commands of its own, and may use the queue: it does so on the recorder's
+// thread, in its place among the commands)
+CMD_ARGS(CmdCall, void (*fn)(VkCommandBuffer, const void *);)  // then its data
+static void CmdCall_run(const void *p) { const CmdCallArgs *a = p; a->fn(a->cb, after(a, sizeof *a)); }
+void rec_CmdCall(VkCommandBuffer cb, void (*fn)(VkCommandBuffer cb, const void *data), const void *data, uint32_t size) {
+    if (at_once()) { fn(cb, data); return; }
+    ENQ_T0();
+    CmdCallArgs *a = push(CmdCall_run, sizeof *a, size);
+    *a = (CmdCallArgs){cb, fn};
+    memcpy(after(a, sizeof *a), data, size);
+    commit_cmd();
     ENQ_END();
 }
 
 CMD_ARGS(CmdSetViewport, uint32_t first, n;)  // then VkViewport[n]
 static void CmdSetViewport_run(const void *p) { const CmdSetViewportArgs *a = p; vkCmdSetViewport(a->cb, a->first, a->n, after(a, sizeof *a)); }
 void rec_CmdSetViewport(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkViewport *v) {
-    if (on <= 0) { vkCmdSetViewport(cb, first, n, v); return; }
+    if (at_once()) { vkCmdSetViewport(cb, first, n, v); return; }
     ENQ_T0();
     CmdSetViewportArgs *a = push(CmdSetViewport_run, sizeof *a, n * sizeof *v);
     *a = (CmdSetViewportArgs){cb, first, n};
     memcpy(after(a, sizeof *a), v, n * sizeof *v);
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 CMD_ARGS(CmdSetScissor, uint32_t first, n;)  // then VkRect2D[n]
 static void CmdSetScissor_run(const void *p) { const CmdSetScissorArgs *a = p; vkCmdSetScissor(a->cb, a->first, a->n, after(a, sizeof *a)); }
 void rec_CmdSetScissor(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkRect2D *r) {
-    if (on <= 0) { vkCmdSetScissor(cb, first, n, r); return; }
+    if (at_once()) { vkCmdSetScissor(cb, first, n, r); return; }
     ENQ_T0();
     CmdSetScissorArgs *a = push(CmdSetScissor_run, sizeof *a, n * sizeof *r);
     *a = (CmdSetScissorArgs){cb, first, n};
     memcpy(after(a, sizeof *a), r, n * sizeof *r);
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 
@@ -921,14 +958,14 @@ static void CmdSetVertexInputEXT_run(const void *p) {
 }
 void rec_CmdSetVertexInputEXT(VkCommandBuffer cb, uint32_t nb, const VkVertexInputBindingDescription2EXT *b, uint32_t na,
                               const VkVertexInputAttributeDescription2EXT *v) {
-    if (on <= 0) { g_vk.set_vertex_input(cb, nb, b, na, v); return; }
+    if (at_once()) { g_vk.set_vertex_input(cb, nb, b, na, v); return; }
     ENQ_T0();
     CmdSetVertexInputEXTArgs *a = push(CmdSetVertexInputEXT_run, sizeof *a, AL16(nb * sizeof *b) + na * sizeof *v);
     *a = (CmdSetVertexInputEXTArgs){cb, nb, na};
     VkVertexInputBindingDescription2EXT *bd = after(a, sizeof *a);
     memcpy(bd, b, nb * sizeof *b);
     memcpy(after(bd, nb * sizeof *bd), v, na * sizeof *v);
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 
@@ -939,14 +976,14 @@ static void CmdClearAttachments_run(const void *p) {
     vkCmdClearAttachments(a->cb, a->na, at, a->nr, after(at, a->na * sizeof *at));
 }
 void rec_CmdClearAttachments(VkCommandBuffer cb, uint32_t na, const VkClearAttachment *at, uint32_t nr, const VkClearRect *r) {
-    if (on <= 0) { vkCmdClearAttachments(cb, na, at, nr, r); return; }
+    if (at_once()) { vkCmdClearAttachments(cb, na, at, nr, r); return; }
     ENQ_T0();
     CmdClearAttachmentsArgs *a = push(CmdClearAttachments_run, sizeof *a, AL16(na * sizeof *at) + nr * sizeof *r);
     *a = (CmdClearAttachmentsArgs){cb, na, nr};
     VkClearAttachment *pa = after(a, sizeof *a);
     memcpy(pa, at, na * sizeof *at);
     memcpy(after(pa, na * sizeof *pa), r, nr * sizeof *r);
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 
@@ -996,47 +1033,47 @@ static void xfer(PktFn fn, const XferArgs *x, const void *regions, size_t size) 
     XferArgs *a = push(fn, sizeof *a, x->n * size);
     *a = *x;
     memcpy(XFER_REGIONS(a), regions, x->n * size);
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 void rec_CmdCopyBuffer(VkCommandBuffer cb, VkBuffer src, VkBuffer dst, uint32_t n, const VkBufferCopy *r) {
-    if (on <= 0) { vkCmdCopyBuffer(cb, src, dst, n, r); return; }
+    if (at_once()) { vkCmdCopyBuffer(cb, src, dst, n, r); return; }
     XferArgs x = {.cb = cb, .h1 = (uint64_t)src, .h2 = (uint64_t)dst, .n = n};
     xfer(copy_buffer_run, &x, r, sizeof *r);
 }
 void rec_CmdCopyImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst, VkImageLayout dl, uint32_t n, const VkImageCopy *r) {
-    if (on <= 0) { vkCmdCopyImage(cb, src, sl, dst, dl, n, r); return; }
+    if (at_once()) { vkCmdCopyImage(cb, src, sl, dst, dl, n, r); return; }
     XferArgs x = {.cb = cb, .h1 = (uint64_t)src, .h2 = (uint64_t)dst, .l1 = sl, .l2 = dl, .n = n};
     xfer(copy_image_run, &x, r, sizeof *r);
 }
 void rec_CmdBlitImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst, VkImageLayout dl, uint32_t n, const VkImageBlit *r, VkFilter f) {
-    if (on <= 0) { vkCmdBlitImage(cb, src, sl, dst, dl, n, r, f); return; }
+    if (at_once()) { vkCmdBlitImage(cb, src, sl, dst, dl, n, r, f); return; }
     XferArgs x = {.cb = cb, .h1 = (uint64_t)src, .h2 = (uint64_t)dst, .l1 = sl, .l2 = dl, .n = n, .filter = f};
     xfer(blit_image_run, &x, r, sizeof *r);
 }
 void rec_CmdResolveImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst, VkImageLayout dl, uint32_t n, const VkImageResolve *r) {
-    if (on <= 0) { vkCmdResolveImage(cb, src, sl, dst, dl, n, r); return; }
+    if (at_once()) { vkCmdResolveImage(cb, src, sl, dst, dl, n, r); return; }
     XferArgs x = {.cb = cb, .h1 = (uint64_t)src, .h2 = (uint64_t)dst, .l1 = sl, .l2 = dl, .n = n};
     xfer(resolve_image_run, &x, r, sizeof *r);
 }
 void rec_CmdCopyBufferToImage(VkCommandBuffer cb, VkBuffer src, VkImage dst, VkImageLayout dl, uint32_t n, const VkBufferImageCopy *r) {
-    if (on <= 0) { vkCmdCopyBufferToImage(cb, src, dst, dl, n, r); return; }
+    if (at_once()) { vkCmdCopyBufferToImage(cb, src, dst, dl, n, r); return; }
     XferArgs x = {.cb = cb, .h1 = (uint64_t)src, .h2 = (uint64_t)dst, .l2 = dl, .n = n};
     xfer(buffer_to_image_run, &x, r, sizeof *r);
 }
 void rec_CmdCopyImageToBuffer(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkBuffer dst, uint32_t n, const VkBufferImageCopy *r) {
-    if (on <= 0) { vkCmdCopyImageToBuffer(cb, src, sl, dst, n, r); return; }
+    if (at_once()) { vkCmdCopyImageToBuffer(cb, src, sl, dst, n, r); return; }
     XferArgs x = {.cb = cb, .h1 = (uint64_t)src, .h2 = (uint64_t)dst, .l1 = sl, .n = n};
     xfer(image_to_buffer_run, &x, r, sizeof *r);
 }
 void rec_CmdClearColorImage(VkCommandBuffer cb, VkImage img, VkImageLayout l, const VkClearColorValue *c, uint32_t n, const VkImageSubresourceRange *rg) {
-    if (on <= 0) { vkCmdClearColorImage(cb, img, l, c, n, rg); return; }
+    if (at_once()) { vkCmdClearColorImage(cb, img, l, c, n, rg); return; }
     XferArgs x = {.cb = cb, .h1 = (uint64_t)img, .l1 = l, .n = n, .clear.color = *c};
     xfer(clear_color_run, &x, rg, sizeof *rg);
 }
 void rec_CmdClearDepthStencilImage(VkCommandBuffer cb, VkImage img, VkImageLayout l, const VkClearDepthStencilValue *c, uint32_t n,
                                    const VkImageSubresourceRange *rg) {
-    if (on <= 0) { vkCmdClearDepthStencilImage(cb, img, l, c, n, rg); return; }
+    if (at_once()) { vkCmdClearDepthStencilImage(cb, img, l, c, n, rg); return; }
     XferArgs x = {.cb = cb, .h1 = (uint64_t)img, .l1 = l, .n = n, .clear.ds = *c};
     xfer(clear_ds_run, &x, rg, sizeof *rg);
 }
@@ -1055,7 +1092,7 @@ static void CmdPipelineBarrier2_run(const void *p) {
     vkCmdPipelineBarrier2(a->cb, &di);
 }
 void rec_CmdPipelineBarrier2(VkCommandBuffer cb, const VkDependencyInfo *di) {
-    if (on <= 0) { vkCmdPipelineBarrier2(cb, di); return; }
+    if (at_once()) { vkCmdPipelineBarrier2(cb, di); return; }
     if (di->pNext) FATAL("[vk] recorder: a chained dependency\n");
     for (uint32_t i = 0; i < di->memoryBarrierCount; i++) if (di->pMemoryBarriers[i].pNext) FATAL("[vk] recorder: a chained barrier\n");
     for (uint32_t i = 0; i < di->bufferMemoryBarrierCount; i++) if (di->pBufferMemoryBarriers[i].pNext) FATAL("[vk] recorder: a chained barrier\n");
@@ -1072,7 +1109,7 @@ void rec_CmdPipelineBarrier2(VkCommandBuffer cb, const VkDependencyInfo *di) {
     uint8_t *b = after(m, sm);
     if (sb) memcpy(b, di->pBufferMemoryBarriers, sb);
     if (si) memcpy(after(b, sb), di->pImageMemoryBarriers, si);
-    commit();
+    commit_cmd();
     ENQ_END();
 }
 
@@ -1087,7 +1124,7 @@ static void CmdBeginRendering_run(const void *p) {
     vkCmdBeginRendering(a->cb, &ri);
 }
 void rec_CmdBeginRendering(VkCommandBuffer cb, const VkRenderingInfo *ri) {
-    if (on <= 0) { vkCmdBeginRendering(cb, ri); return; }
+    if (at_once()) { vkCmdBeginRendering(cb, ri); return; }
     if (ri->pNext) FATAL("[vk] recorder: a chained rendering info\n");
     for (uint32_t i = 0; i < ri->colorAttachmentCount; i++) if (ri->pColorAttachments[i].pNext) FATAL("[vk] recorder: a chained attachment\n");
     if ((ri->pDepthAttachment && ri->pDepthAttachment->pNext) || (ri->pStencilAttachment && ri->pStencilAttachment->pNext))
@@ -1103,6 +1140,449 @@ void rec_CmdBeginRendering(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     if (a->has_depth) a->depth = *ri->pDepthAttachment;
     if (a->has_stencil) a->stencil = *ri->pStencilAttachment;
     if (sc) memcpy(after(a, sizeof *a), ri->pColorAttachments, sc);
-    commit();
+    commit_cmd();
     ENQ_END();
+}
+
+// ================================================================== the tape (stereoscopic 3D: ../stereo.c)
+// For 3D the frame's commands run twice, once per eye. Nothing is translated twice: while the frame is recorded for the
+// left eye, a copy of every command packet goes onto a tape (T's memory), with the right eye's descriptor sets, dynamic
+// offsets and push constants in place of the left's where the draw reads a camera (rec_tape_eye_*). At the present the
+// tape is played into the ring again: the same passes, into the same images - the left eye's picture has been kept
+// aside by then (device.c).
+//
+// Most of what a frame draws besides the picture itself is the same for both eyes: shadow maps, environment maps,
+// uploads. So the tape is planned first (rec_tape_plan). It is cut into units - a render pass, a dispatch, a copy - and
+// a unit is played again only if
+//   - one of its draws reads a camera, or it samples / loads an image that such a unit wrote ("eye": the right eye's
+//     contents differ), or
+//   - it has to be, for the ones above to find what they read: an image written several times in a frame holds the last
+//     contents by now, not what was there when it was read.
+// A dispatch that writes no image is never played again: its results (the lights sorted into the picture's
+// tiles, say) are in the game's memory, and both eyes use the same ones, made with the game's own camera. Nor is a copy from buffer to buffer: made again at the
+// present, it would read what the frame's later dispatches (or the game's next frame) have written there since.
+//
+// T only, all of it; the packets it plays go through the ring as any other.
+enum { U_PASS, U_DISPATCH, U_COPY, U_CLEAR, U_FROM_BUFFER, U_TO_BUFFER };
+typedef struct {
+    uint32_t from, to;        // its packets on the tape: [from, to)
+    uint32_t ref, nref;       // tape_refs[]: the images it reads and writes
+    uint32_t draws;
+    uint16_t w, h;
+    uint8_t kind;
+    bool camera, eye, play;   // its draws read a camera; its results differ by eye; it is played again
+} Unit;
+typedef struct { uint64_t key; uint32_t gen, reads, writes; bool eye; } TapeImg;  // (reads / writes: the last unit that noted it, + 1)
+typedef struct { uint64_t key; uint32_t gen, first; } TapeSet;                    // first: tape_simg[], + 1
+typedef struct { uint32_t next, img; bool storage; } SetImg;                       // (next: + 1, 0 ends)
+typedef struct { uint64_t view, img; } ViewImg;
+#define TAPE_IMGS 1024
+#define TAPE_IMG_TAB 4096
+#define TAPE_SET_TAB 32768
+#define PK_EYE 1u  // (PktHdr.pad, on the tape) the right eye's version differs from the left's
+
+static bool tape_planned;  // (tape_on, tape_paused: above, with push)
+static VkCommandBuffer tape_cb;           // the command buffer whose commands are taped
+static uint8_t *tape;
+static size_t tape_len, tape_cap, tape_last;  // (tape_last: the latest packet, for rec_tape_eye_*)
+static bool tape_last_ok;
+static Unit *units;
+static uint32_t nunits, units_cap;
+static uint32_t *tape_refs, nrefs, refs_cap;
+static TapeImg tape_imgs[TAPE_IMGS];
+static uint32_t ntimgs;
+static struct { uint32_t gen, i; } tape_img_tab[TAPE_IMG_TAB];
+static TapeSet *tape_sets;
+static SetImg *tape_simg;
+static uint32_t nsimg, simg_cap;
+static uint32_t tape_gen;                 // (the tables' entries of this frame)
+static ViewImg *view_img;                 // every image view's image (rec_note_view): open addressing, never emptied
+static uint32_t view_cap, nviews;
+static int cur_unit = -1;                 // the open pass
+static struct { uint64_t set; bool eye; uint32_t noted; } bound_set[2][4];  // [graphics, compute][set index]
+static bool push_eye[2];
+
+static inline uint32_t mix64(uint64_t h) { h ^= h >> 31; h *= 0x9E3779B97F4A7C15ull; return (uint32_t)(h >> 32); }
+
+void rec_note_view(VkImageView v, VkImage img) {
+    if (nviews * 2 >= view_cap) {
+        uint32_t cap = view_cap ? view_cap * 2 : 16384;
+        ViewImg *n = calloc(cap, sizeof *n);
+        if (!n) return;
+        for (uint32_t i = 0; i < view_cap; i++) {
+            if (!view_img[i].view) continue;
+            uint32_t j = mix64(view_img[i].view) & (cap - 1);
+            while (n[j].view) j = (j + 1) & (cap - 1);
+            n[j] = view_img[i];
+        }
+        free(view_img);
+        view_img = n, view_cap = cap;
+    }
+    uint64_t k = (uint64_t)v;
+    uint32_t j = mix64(k) & (view_cap - 1);
+    while (view_img[j].view && view_img[j].view != k) j = (j + 1) & (view_cap - 1);
+    if (!view_img[j].view) nviews++;
+    view_img[j] = (ViewImg){k, (uint64_t)img};
+}
+static uint64_t image_of(VkImageView v) {  // 0: not one of the game's (a stand-in: never written)
+    if (!view_cap || !v) return 0;
+    uint64_t k = (uint64_t)v;
+    for (uint32_t j = mix64(k) & (view_cap - 1); view_img[j].view; j = (j + 1) & (view_cap - 1))
+        if (view_img[j].view == k) return view_img[j].img;
+    return 0;
+}
+
+static void tape_drop(const char *why) {
+    if (!tape_on) return;
+    tape_on = false;
+    static int n;
+    if (n++ < 20) LOG("[stereo] this frame is flat: %s\n", why);
+}
+void rec_tape_drop(const char *why) { tape_drop(why); }
+bool rec_tape_on(void) { return tape_on; }
+void rec_tape_pause(bool paused) { tape_paused = paused; }
+void rec_tape_cb(VkCommandBuffer main) { tape_cb = main; }
+
+void rec_tape_begin(void) {
+    if (!tape_sets) tape_sets = calloc(TAPE_SET_TAB, sizeof *tape_sets);
+    tape_on = tape_sets != NULL;
+    tape_paused = tape_planned = false;
+    tape_len = 0;
+    tape_last_ok = false;
+    nunits = nrefs = nsimg = ntimgs = 0;
+    cur_unit = -1;
+    memset(bound_set, 0, sizeof bound_set);
+    push_eye[0] = push_eye[1] = false;
+    if (!++tape_gen) tape_gen = 1;
+}
+void rec_tape_end(void) { tape_on = false; }
+
+static uint32_t tape_img(uint64_t key) {  // the image's entry (+ 1); 0: none
+    if (!key) return 0;
+    for (uint32_t j = mix64(key) & (TAPE_IMG_TAB - 1);; j = (j + 1) & (TAPE_IMG_TAB - 1)) {
+        if (tape_img_tab[j].gen != tape_gen) {
+            if (ntimgs == TAPE_IMGS) { tape_drop("too many images"); return 0; }
+            tape_img_tab[j].gen = tape_gen, tape_img_tab[j].i = ntimgs;
+            tape_imgs[ntimgs] = (TapeImg){.key = key};
+            return ++ntimgs;
+        }
+        if (tape_imgs[tape_img_tab[j].i].key == key) return tape_img_tab[j].i + 1;
+    }
+}
+static TapeSet *tape_set(uint64_t key, bool add) {
+    uint32_t j = mix64(key) & (TAPE_SET_TAB - 1);
+    for (uint32_t n = 0; n < 256; n++, j = (j + 1) & (TAPE_SET_TAB - 1)) {
+        if (tape_sets[j].gen != tape_gen) {
+            if (!add) return NULL;
+            tape_sets[j] = (TapeSet){key, tape_gen, 0};
+            return &tape_sets[j];
+        }
+        if (tape_sets[j].key == key) return &tape_sets[j];
+    }
+    if (add) tape_drop("too many descriptor sets");
+    return NULL;
+}
+static void tape_note_sets(uint32_t n, const VkWriteDescriptorSet *w) {  // (rec_UpdateDescriptorSets) the images a set names
+    for (uint32_t i = 0; i < n && tape_on; i++) {
+        if (w[i].descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && w[i].descriptorType != VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE &&
+            w[i].descriptorType != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) continue;
+        uint32_t img = tape_img(image_of(w[i].pImageInfo->imageView));
+        if (!img) continue;
+        TapeSet *s = tape_set((uint64_t)w[i].dstSet, true);
+        if (!s) return;
+        if (nsimg == simg_cap) {
+            simg_cap = simg_cap ? simg_cap * 2 : 8192;
+            tape_simg = realloc(tape_simg, simg_cap * sizeof *tape_simg);
+            if (!tape_simg) FATAL("out of memory\n");
+        }
+        tape_simg[nsimg] = (SetImg){s->first, img - 1, w[i].descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+        s->first = ++nsimg;
+    }
+}
+
+// ---- cutting the tape into units, as it is recorded
+static uint32_t unit_open(uint8_t kind, uint32_t w, uint32_t h) {
+    if (nunits == units_cap) {
+        units_cap = units_cap ? units_cap * 2 : 512;
+        units = realloc(units, units_cap * sizeof *units);
+        if (!units) FATAL("out of memory\n");
+    }
+    units[nunits] = (Unit){.from = (uint32_t)tape_last, .to = (uint32_t)tape_len, .ref = nrefs, .kind = kind, .w = (uint16_t)w, .h = (uint16_t)h};
+    return nunits++;
+}
+// (a unit's references are one run of tape_refs: the images read, with the written ones marked by the top bit)
+#define REF_WRITE 0x80000000u
+static void unit_ref(uint32_t img, bool write) {
+    if (!img) return;
+    Unit *u = &units[nunits - 1];
+    TapeImg *t = &tape_imgs[img - 1];
+    uint32_t *stamp = write ? &t->writes : &t->reads;
+    if (*stamp == nunits) return;  // (already noted for this unit)
+    *stamp = nunits;
+    if (nrefs == refs_cap) {
+        refs_cap = refs_cap ? refs_cap * 2 : 8192;
+        tape_refs = realloc(tape_refs, refs_cap * sizeof *tape_refs);
+        if (!tape_refs) FATAL("out of memory\n");
+    }
+    tape_refs[nrefs++] = (img - 1) | (write ? REF_WRITE : 0);
+    u->nref++;
+}
+static void unit_sets(int bp) {  // a draw's or dispatch's sets
+    Unit *u = &units[nunits - 1];
+    for (int i = 0; i < 4; i++) {
+        if (!bound_set[bp][i].set) continue;
+        u->camera |= bound_set[bp][i].eye;
+        if (bound_set[bp][i].noted == nunits) continue;
+        bound_set[bp][i].noted = nunits;
+        const TapeSet *s = tape_set(bound_set[bp][i].set, false);
+        for (uint32_t k = s ? s->first : 0; k; k = tape_simg[k - 1].next) {
+            unit_ref(tape_simg[k - 1].img + 1, false);
+            if (tape_simg[k - 1].storage) unit_ref(tape_simg[k - 1].img + 1, true);
+        }
+    }
+    u->camera |= push_eye[bp];
+}
+static void unit_attachment(const VkRenderingAttachmentInfo *a) {
+    uint32_t img = tape_img(image_of(a->imageView));
+    if (a->loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) unit_ref(img, false);
+    unit_ref(img, true);
+    if (a->resolveImageView) unit_ref(tape_img(image_of(a->resolveImageView)), true);
+}
+
+// (after what they compare with: every packet function above)
+static void tape_take(const PktHdr *h) {
+    const void *args = h + 1;
+    if (*(const VkCommandBuffer *)args != tape_cb) return;  // (uploads: done by the time the tape is played)
+    PktFn fn = h->fn;
+    if (fn == CmdWriteTimestamp2_run || fn == CmdResetQueryPool_run || fn == CmdExecuteCommands_run ||
+        fn == CmdCall_run || fn == copy_buffer_run) return;
+    if (tape_len + h->size > tape_cap) {
+        tape_cap = tape_cap ? tape_cap * 2 : 4u << 20;
+        while (tape_cap < tape_len + h->size) tape_cap *= 2;
+        if (tape_cap > 256u << 20) { tape_drop("too many commands"); return; }
+        tape = realloc(tape, tape_cap);
+        if (!tape) FATAL("out of memory\n");
+    }
+    memcpy(tape + tape_len, h, h->size);
+    ((PktHdr *)(tape + tape_len))->pad = 0;
+    tape_last = tape_len;
+    tape_last_ok = true;
+    tape_len += h->size;
+    if (fn == CmdBindDescriptorSets_run) {
+        const CmdBindDescriptorSetsArgs *a = args;
+        const VkDescriptorSet *s = after(a, sizeof *a);
+        int bp = a->bp == VK_PIPELINE_BIND_POINT_COMPUTE;
+        for (uint32_t i = 0; i < a->n && a->first + i < 4; i++) {
+            bound_set[bp][a->first + i].set = (uint64_t)s[i];
+            bound_set[bp][a->first + i].eye = false;
+            bound_set[bp][a->first + i].noted = 0;
+        }
+    } else if (fn == CmdPushConstants_run) {
+        push_eye[(((const CmdPushConstantsArgs *)args)->stages & VK_SHADER_STAGE_COMPUTE_BIT) != 0] = false;
+    } else if (fn == CmdBindPipeline_run) {
+        push_eye[((const CmdBindPipelineArgs *)args)->bp == VK_PIPELINE_BIND_POINT_COMPUTE] = false;
+    } else if (fn == CmdDraw_run || fn == CmdDrawIndexed_run) {
+        if (cur_unit >= 0) unit_sets(0), units[cur_unit].draws++;
+    } else if (fn == CmdBeginRendering_run) {
+        const CmdBeginRenderingArgs *a = args;
+        cur_unit = (int)unit_open(U_PASS, a->ri.renderArea.extent.width, a->ri.renderArea.extent.height);
+        const VkRenderingAttachmentInfo *c = after(a, sizeof *a);
+        for (uint32_t i = 0; i < a->ri.colorAttachmentCount; i++) if (c[i].imageView) unit_attachment(&c[i]);
+        if (a->has_depth && a->depth.imageView) unit_attachment(&a->depth);
+        if (a->has_stencil && a->stencil.imageView) unit_attachment(&a->stencil);
+    } else if (fn == CmdEndRendering_run) {
+        if (cur_unit >= 0) units[cur_unit].to = (uint32_t)tape_len;
+        cur_unit = -1;
+    } else if (fn == CmdDispatch_run) {
+        const CmdDispatchArgs *a = args;
+        unit_open(U_DISPATCH, a->x, a->y);
+        unit_sets(1);
+    } else if (fn == copy_image_run || fn == blit_image_run || fn == resolve_image_run) {
+        const XferArgs *a = args;
+        unit_open(U_COPY, 0, 0);
+        unit_ref(tape_img(a->h1), false);
+        unit_ref(tape_img(a->h2), true);
+    } else if (fn == clear_color_run || fn == clear_ds_run) {
+        unit_open(U_CLEAR, 0, 0);
+        unit_ref(tape_img(((const XferArgs *)args)->h1), true);
+    } else if (fn == buffer_to_image_run) {  // (a buffer an image was copied into: as an image)
+        unit_open(U_FROM_BUFFER, 0, 0);
+        unit_ref(tape_img(((const XferArgs *)args)->h1), false);
+        unit_ref(tape_img(((const XferArgs *)args)->h2), true);
+    } else if (fn == image_to_buffer_run) {
+        unit_open(U_TO_BUFFER, 0, 0);
+        unit_ref(tape_img(((const XferArgs *)args)->h1), false);
+        unit_ref(tape_img(((const XferArgs *)args)->h2), true);
+    }
+}
+
+void rec_tape_eye_sets(uint32_t n, const VkDescriptorSet *sets, uint32_t ndyn, const uint32_t *dyn) {
+    if (!tape_on || tape_paused || !tape_last_ok) return;
+    PktHdr *h = (PktHdr *)(tape + tape_last);
+    if (h->fn != CmdBindDescriptorSets_run) return;
+    CmdBindDescriptorSetsArgs *a = (CmdBindDescriptorSetsArgs *)(h + 1);
+    if (a->n != n || a->ndyn != ndyn) FATAL("[stereo] the right eye's sets don't match the left's\n");
+    VkDescriptorSet *s = after(a, sizeof *a);
+    memcpy(s, sets, n * sizeof *s);
+    if (ndyn) memcpy(after(s, n * sizeof *s), dyn, ndyn * sizeof *dyn);
+    h->pad |= PK_EYE;
+    int bp = a->bp == VK_PIPELINE_BIND_POINT_COMPUTE;
+    for (uint32_t i = 0; i < n && a->first + i < 4; i++) bound_set[bp][a->first + i].eye = true;
+}
+void rec_tape_eye_push(uint32_t size, const void *data) {
+    if (!tape_on || tape_paused || !tape_last_ok) return;
+    PktHdr *h = (PktHdr *)(tape + tape_last);
+    if (h->fn != CmdPushConstants_run) return;
+    CmdPushConstantsArgs *a = (CmdPushConstantsArgs *)(h + 1);
+    if (a->size != size) return;
+    memcpy(after(a, sizeof *a), data, size);
+    h->pad |= PK_EYE;
+    push_eye[(a->stages & VK_SHADER_STAGE_COMPUTE_BIT) != 0] = true;
+}
+
+// ---- the plan: which units the right eye needs
+#define REF_IMG(r) ((r) & ~REF_WRITE)
+static bool plays_images(const Unit *u) {  // its results are an image (a dispatch's others are shared)
+    if (u->kind != U_DISPATCH) return true;
+    for (uint32_t i = 0; i < u->nref; i++) if (tape_refs[u->ref + i] & REF_WRITE) return true;
+    return false;
+}
+bool rec_tape_plan(uint64_t frame) {
+    if (!tape_on) return false;
+    if (cur_unit >= 0) { tape_drop("a pass is still open"); return false; }
+    bool any = false;
+    for (uint32_t i = 0; i < ntimgs; i++) tape_imgs[i].eye = false;
+    for (uint32_t n = 0; n < nunits; n++) {
+        Unit *u = &units[n];
+        u->eye = u->camera;
+        for (uint32_t i = 0; i < u->nref && !u->eye; i++)
+            if (!(tape_refs[u->ref + i] & REF_WRITE)) u->eye = tape_imgs[tape_refs[u->ref + i]].eye;
+        u->play = u->eye && plays_images(u);
+        if (!u->play) continue;
+        any = true;
+        for (uint32_t i = 0; i < u->nref; i++)
+            if (tape_refs[u->ref + i] & REF_WRITE) tape_imgs[REF_IMG(tape_refs[u->ref + i])].eye = true;
+    }
+    if (!any) return false;
+    // What the played units read has to be there again: until nothing changes,
+    //   an image a played unit reads, and that is written again from that unit on: its writers before it are played too
+    //   an image a played unit writes: its writers after that are played too
+    // (per whole image: the levels and layers of one are not told apart)
+    static uint32_t last_write[TAPE_IMGS], redo_before[TAPE_IMGS], redo_after[TAPE_IMGS];
+    for (uint32_t i = 0; i < ntimgs; i++) last_write[i] = 0;
+    for (uint32_t n = 0; n < nunits; n++)
+        for (uint32_t i = 0; i < units[n].nref; i++)
+            if (tape_refs[units[n].ref + i] & REF_WRITE) last_write[REF_IMG(tape_refs[units[n].ref + i])] = n + 1;
+    for (bool more = true; more;) {
+        more = false;
+        for (uint32_t i = 0; i < ntimgs; i++) redo_before[i] = 0, redo_after[i] = nunits;
+        for (uint32_t n = 0; n < nunits; n++) {
+            if (!units[n].play) continue;
+            for (uint32_t i = 0; i < units[n].nref; i++) {
+                uint32_t r = tape_refs[units[n].ref + i], img = REF_IMG(r);
+                if (r & REF_WRITE) { if (n < redo_after[img]) redo_after[img] = n; }
+                else if (last_write[img] > n) redo_before[img] = n;  // (written by this unit or a later one)
+            }
+        }
+        for (uint32_t n = 0; n < nunits; n++) {
+            if (units[n].play || !plays_images(&units[n])) continue;
+            for (uint32_t i = 0; i < units[n].nref; i++) {
+                uint32_t r = tape_refs[units[n].ref + i], img = REF_IMG(r);
+                if ((r & REF_WRITE) && (n < redo_before[img] || n > redo_after[img])) { units[n].play = more = true; break; }
+            }
+        }
+    }
+    // a copy into a buffer matters only where the buffer becomes an image again (the rest are readbacks)
+    for (uint32_t n = 0; n < nunits; n++) {
+        if (units[n].kind != U_TO_BUFFER || !units[n].play) continue;
+        uint32_t buf = ~0u;
+        for (uint32_t i = 0; i < units[n].nref; i++) if (tape_refs[units[n].ref + i] & REF_WRITE) buf = REF_IMG(tape_refs[units[n].ref + i]);
+        bool used = false;
+        for (uint32_t m = n + 1; m < nunits && !used; m++)
+            for (uint32_t i = 0; i < units[m].nref && units[m].kind == U_FROM_BUFFER; i++) used |= tape_refs[units[m].ref + i] == buf;
+        units[n].play = used;
+    }
+    tape_planned = true;
+    static long log_frame = -1;  // LARECOMP_LOG_TAPE=<frame> (or the first frame in 3D after it)
+    if (log_frame < 0) { const char *e = getenv("LARECOMP_LOG_TAPE"); log_frame = e ? atol(e) : 0; }
+    if (log_frame > 0 && frame >= (uint64_t)log_frame) {
+        log_frame = 0;
+        static const char *const kind[] = {"pass", "dispatch", "copy", "clear", "from buffer", "to buffer"};
+        LOG("[tape] frame %llu: %u units, %u images, %zu KB\n", (unsigned long long)frame, nunits, ntimgs, tape_len >> 10);
+        for (uint32_t n = 0; n < nunits; n++) {
+            const Unit *u = &units[n];
+            char s[1024];
+            int o = snprintf(s, sizeof s, "[tape] %3u %-8s %4ux%-4u %3u draws %s%s%s", n, kind[u->kind], u->w, u->h, u->draws, u->play ? "PLAY" : "    ",
+                             u->camera ? " camera" : "", u->eye ? " eye" : "");
+            for (int w = 0; w < 2; w++) {
+                o += snprintf(s + o, sizeof s - (size_t)o, w ? " ->" : " <-");
+                for (uint32_t i = 0; i < u->nref && o < 960; i++) {
+                    uint32_t r = tape_refs[u->ref + i];
+                    if (!!(r & REF_WRITE) != w) continue;
+                    // (*: contents from before the frame, that a played unit then replaces: the other eye's by the next frame)
+                    bool before = false, later = false;
+                    for (uint32_t m = 0; m < nunits && !w; m++)
+                        for (uint32_t k = 0; k < units[m].nref; k++)
+                            if (tape_refs[units[m].ref + k] == (r | REF_WRITE)) { if (m < n) before = true; else if (units[m].play) later = true; }
+                    o += snprintf(s + o, sizeof s - (size_t)o, " %u%s", REF_IMG(r), !w && !before && later && u->play ? "*" : "");
+                }
+            }
+            LOG("%s\n", s);
+        }
+    }
+    return true;
+}
+void rec_tape_stats(RecTapeStats *o) {
+    memset(o, 0, sizeof *o);
+    for (uint32_t n = 0; n < nunits; n++) {
+        bool p = units[n].play && tape_planned;
+        if (units[n].kind == U_PASS) o->passes++, o->draws += units[n].draws, o->passes_played += p, o->draws_played += p ? units[n].draws : 0;
+        else if (units[n].kind == U_DISPATCH) o->dispatches++, o->dispatches_played += p;
+        else o->copies++, o->copies_played += p;
+    }
+}
+
+// ---- playing it
+static void tape_put(const PktHdr *h, VkCommandBuffer cb) {  // one packet of the tape, into the ring
+    PktHdr *p = (PktHdr *)push(h->fn, h->size - sizeof(PktHdr), 0) - 1;
+    memcpy(p + 1, h + 1, h->size - sizeof(PktHdr));
+    *(VkCommandBuffer *)(p + 1) = cb;
+    if (on <= 0) p->fn(p + 1);
+    else commit();
+}
+bool rec_tape_play(VkCommandBuffer cb, RecTapePos *at, int passes) {
+    if (!tape_planned) return false;
+    bool was = tape_paused;
+    tape_paused = true;
+    ENQ_T0();
+    if (at->at) {  // (a new command buffer: the compute state a later dispatch may rely on)
+        for (int i = 0; i < 6; i++) if (at->compute[i]) tape_put((const PktHdr *)(tape + at->compute[i] - 1), cb);
+    }
+    bool more = false;
+    while (at->at < tape_len) {
+        while (at->unit < nunits && units[at->unit].to <= at->at) at->unit++;
+        const Unit *u = at->unit < nunits && units[at->unit].from <= at->at ? &units[at->unit] : NULL;
+        const PktHdr *h = (const PktHdr *)(tape + at->at);
+        if (u && !u->play) { at->at = u->to; continue; }
+        if (!u && passes > 0 && at->passes >= passes) { at->passes = 0; more = true; break; }  // (between units: a submission may end)
+        size_t here = at->at;
+        at->at += h->size;
+        if (h->fn == CmdBeginRendering_run) at->passes++;
+        if (h->fn == CmdPipelineBarrier2_run) {
+            const CmdPipelineBarrier2Args *a = (const CmdPipelineBarrier2Args *)(h + 1);
+            if (a->di.imageMemoryBarrierCount) continue;  // (a new image's first layout: it has it, and its contents)
+            const PktHdr *b = at->barrier ? (const PktHdr *)(tape + at->barrier - 1) : NULL;
+            if (b && b->size == h->size && !memcmp(b + 1, h + 1, h->size - sizeof *h)) continue;  // (nothing played since the same one)
+            at->barrier = here + 1;
+        } else if (u) at->barrier = 0;
+        if (h->fn == CmdBindPipeline_run && ((const CmdBindPipelineArgs *)(h + 1))->bp == VK_PIPELINE_BIND_POINT_COMPUTE) at->compute[0] = here + 1;
+        else if (h->fn == CmdBindDescriptorSets_run && ((const CmdBindDescriptorSetsArgs *)(h + 1))->bp == VK_PIPELINE_BIND_POINT_COMPUTE) {
+            uint32_t f = ((const CmdBindDescriptorSetsArgs *)(h + 1))->first;
+            at->compute[1 + (f < 4 ? f : 3)] = here + 1;
+        } else if (h->fn == CmdPushConstants_run && (((const CmdPushConstantsArgs *)(h + 1))->stages & VK_SHADER_STAGE_COMPUTE_BIT)) at->compute[5] = here + 1;
+        tape_put(h, cb);
+    }
+    ENQ_END();
+    tape_paused = was;
+    return more;
 }

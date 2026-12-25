@@ -13,6 +13,8 @@
 #include "../../settings.h"
 #include "../../ui/menu.h"
 #include "../rqueue.h"
+#include "../stereo.h"
+#include "leiasr.h"
 #include "vk.h"
 #include "spirv_cache.h"
 #include "../../platform.h"
@@ -235,6 +237,16 @@ static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name) {
     for (uint32_t i = 0; i < n; i++) if (!strcmp(e[i].extensionName, name)) return true;
     return false;
 }
+
+bool g_vk_ext_mem_win32;  // (VK_KHR_external_memory_win32) a Direct3D 11 texture as a Vulkan image: leiasr.c
+void *vk_window_hwnd(void) {
+#ifdef _WIN32
+    return window ? SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL) : NULL;
+#else
+    return NULL;
+#endif
+}
+void *vk_window_sdl(void) { return window; }  // (leiasr_linux.c)
 
 #ifdef __ANDROID__
 static char compat_missing[512];  // (the extensions the last refused GPU lacks, for the fatal message)
@@ -823,6 +835,10 @@ static void create_device(void) {
         g_vk.format_list = has_ext(ep, ne, VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME);
         if (g_vk.format_list) ext[n_ext++] = VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME;
     }
+#endif
+#ifdef _WIN32
+    g_vk_ext_mem_win32 = has_ext(ep, ne, "VK_KHR_external_memory_win32");
+    if (g_vk_ext_mem_win32) ext[n_ext++] = "VK_KHR_external_memory_win32";
 #endif
     g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
     if (g_vk.custom_border) ext[n_ext++] = VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
@@ -1633,19 +1649,21 @@ void *vk_frame_cmd(void) {
 // The recorder off, LARECOMP_VK_OVERLAY_DIRECT=1, or a second overlay in one frame: ImGui records into the window
 // image's command buffer itself, after rec_drain (a no-op with the recorder off), as before.
 static VkCommandPool ov_pool[FRAMES];
-static VkCommandBuffer ov_cb[FRAMES];
-static uint64_t ov_seq[FRAMES], ov_frame[FRAMES];  // the submission that executed the slot's buffer; the frame it was for
+static VkCommandBuffer ov_cb[FRAMES][2];           // the window's, and the one for a 3D display's eyes (vk_overlay_eyes_begin)
+static uint64_t ov_seq[FRAMES], ov_reset[FRAMES], ov_frame[FRAMES];  // the submission that executed the slot's buffers; the frames they were reset / recorded for
 static VkCommandBuffer ov_open;                    // (handed out by vk_overlay_begin, until vk_overlay_end)
 static int ov_direct = -1;
 
-static bool ov_slot_ready(void) {  // (the slot's pool and buffer exist, and the buffer is free to record)
+static bool ov_slot_ready(void) {  // (the slot's pool and buffers exist, and the buffers are free to record)
+    if (ov_pool[slot] && ov_reset[slot] == cur_frame.id) return true;
+    ov_reset[slot] = cur_frame.id;
     if (!ov_pool[slot]) {
         VkCommandPoolCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
                                       .queueFamilyIndex = g_vk.qfam};
         if (vkCreateCommandPool(g_vk.dev, &pi, NULL, &ov_pool[slot]) != VK_SUCCESS) { ov_pool[slot] = VK_NULL_HANDLE; return false; }
         VkCommandBufferAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = ov_pool[slot],
-                                          .level = VK_COMMAND_BUFFER_LEVEL_SECONDARY, .commandBufferCount = 1};
-        if (vkAllocateCommandBuffers(g_vk.dev, &ai, &ov_cb[slot]) != VK_SUCCESS) {
+                                          .level = VK_COMMAND_BUFFER_LEVEL_SECONDARY, .commandBufferCount = 2};
+        if (vkAllocateCommandBuffers(g_vk.dev, &ai, ov_cb[slot]) != VK_SUCCESS) {
             vkDestroyCommandPool(g_vk.dev, ov_pool[slot], NULL);
             ov_pool[slot] = VK_NULL_HANDLE;
             return false;
@@ -1657,22 +1675,15 @@ static bool ov_slot_ready(void) {  // (the slot's pool and buffer exist, and the
     return true;
 }
 
-// The command buffer for ImGui to record the overlay into (window_cmd: the window image's, inside its rendering), then
-// vk_overlay_end with both
-void *vk_overlay_begin(void *window_cmd) {
+static bool ov_is_direct(void) {
     if (ov_direct < 0) {
         const char *e = getenv("LARECOMP_VK_OVERLAY_DIRECT");
         ov_direct = !rec_on() || (e && atoi(e) != 0);
         LOG("[vk] overlay: %s\n", ov_direct ? "recorded into the window image's command buffer" : "a secondary command buffer the recorder executes");
     }
-    if (ov_direct || !cur_frame.ok || ov_open || ov_frame[slot] == cur_frame.id || !ov_slot_ready()) {
-        if (cur_frame.ok && cur_frame.secondary) {  // (a second overlay this frame: inline draws again, in a rendering of their own)
-            vk_frame_suspend();
-            vk_frame_resume();
-        }
-        rec_drain();  // (ImGui records into window_cmd itself: the recorder caught up and idle first)
-        return window_cmd;
-    }
+    return ov_direct;
+}
+static VkCommandBuffer ov_record(int which) {
     VkCommandBufferInheritanceRenderingInfo ir = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO,
                                                   .colorAttachmentCount = 1, .pColorAttachmentFormats = &g_vk.sc_format,
                                                   .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
@@ -1680,9 +1691,51 @@ void *vk_overlay_begin(void *window_cmd) {
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT,
                                    .pInheritanceInfo = &ii};
-    VK_CHECK(vkBeginCommandBuffer(ov_cb[slot], &bi));
+    VK_CHECK(vkBeginCommandBuffer(ov_cb[slot][which], &bi));
+    return ov_cb[slot][which];
+}
+// its buffer sec, ended, executed as a rendering of its own over what is in the image
+static void ov_execute(VkCommandBuffer cb, VkCommandBuffer sec, VkImageView into, VkImageLayout layout, VkExtent2D size) {
+    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = into, .imageLayout = layout,
+                                    .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT,
+                          .renderArea = {{0, 0}, size}, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &ca};
+    rec_CmdBeginRendering(cb, &ri);
+    rec_CmdExecuteCommands(cb, 1, &sec);
+    ov_seq[slot] = vk_pending_seq();  // (the submission cb goes in)
+}
+
+// (stereoscopic 3D on a LeiaSR display, Windows) The window with the woven picture covers this one, so the overlay is
+// drawn into both eyes' pictures as well: the buffer for that, before vk_overlay_begin, then vk_overlay_eyes_end. NULL:
+// not needed, or not possible (ImGui's pipelines are made for the window's format)
+void *vk_overlay_eyes_begin(void) {
+    if (!vk_leiasr_overlay() || ov_is_direct() || g_vk.sc_format != LEIASR_FORMAT) return NULL;
+    if (!cur_frame.ok || ov_open || ov_frame[slot] == cur_frame.id || !ov_slot_ready()) return NULL;
+    return (void *)ov_record(1);
+}
+void vk_overlay_eyes_end(void *cmd) {
+    VkCommandBuffer sec = (VkCommandBuffer)cmd, cb = vk_cmd();
+    VK_CHECK(vkEndCommandBuffer(sec));
+    vk_frame_suspend();
+    ov_execute(cb, sec, vk_leiasr_overlay(), VK_IMAGE_LAYOUT_GENERAL, (VkExtent2D){2 * g_vk.sc_extent.width, g_vk.sc_extent.height});
+    rec_CmdEndRendering(cb);
+    vk_full_barrier(cb);
+    vk_frame_resume();
+}
+
+// The command buffer for ImGui to record the overlay into (window_cmd: the window image's, inside its rendering), then
+// vk_overlay_end with both
+void *vk_overlay_begin(void *window_cmd) {
+    if (ov_is_direct() || !cur_frame.ok || ov_open || ov_frame[slot] == cur_frame.id || !ov_slot_ready()) {
+        if (cur_frame.ok && cur_frame.secondary) {  // (a second overlay this frame: inline draws again, in a rendering of their own)
+            vk_frame_suspend();
+            vk_frame_resume();
+        }
+        rec_drain();  // (ImGui records into window_cmd itself: the recorder caught up and idle first)
+        return window_cmd;
+    }
     ov_frame[slot] = cur_frame.id;
-    ov_open = ov_cb[slot];
+    ov_open = ov_record(0);
     return (void *)ov_open;
 }
 
@@ -1692,15 +1745,8 @@ void vk_overlay_end(void *window_cmd, void *cmd) {
     ov_open = VK_NULL_HANDLE;
     VK_CHECK(vkEndCommandBuffer(sec));
     rec_CmdEndRendering(cb);
-    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = g_vk.sc_views[cur_frame.image],
-                                    .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                    .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT,
-                          .renderArea = {{0, 0}, g_vk.sc_phys}, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &ca};
-    rec_CmdBeginRendering(cb, &ri);
-    rec_CmdExecuteCommands(cb, 1, &sec);
+    ov_execute(cb, sec, g_vk.sc_views[cur_frame.image], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, g_vk.sc_phys);
     cur_frame.secondary = true;
-    ov_seq[slot] = vk_pending_seq();  // (the submission window_cmd goes in)
 }
 
 static void save_window_image(VkCommandBuffer cb, VkSpan *out) {
@@ -1760,6 +1806,9 @@ void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h) 
 // ================================================================== game presentation (metal.m backend_present)
 // Draws the game's image into the window with the widescreen crop, then the overlay menu.
 extern void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, float vw, float vh, const float pv[8]);
+extern void vk_present_draw_eyes(VkCommandBuffer cb, TexBackend *b, bool eyes, float vx, float vy, float vw, float vh, const float pv[8]);
+extern bool vk_stereo_second_eye(TexBackend *b, uint64_t frame, bool repeat);  // (exec.c, stereoscopic 3D)
+extern void vk_stereo_frame_begin(uint64_t frame);
 extern bool g_debug_frame;  // (exec.c; set in present_hooks, read in the render thread's present)
 void renderer_submit(void);
 void renderer_set_scale(float sx, float sy);
@@ -2021,6 +2070,8 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
     TexBackend *b = vk_tex(t, true);
     b->presented = true;
     vk_end_pass();
+    // (stereoscopic 3D: the frame's second drawing, for the right eye)
+    bool stereo = stereo_on(), eyes = vk_stereo_second_eye(b, frame, rq_on() ? rq_present_is_repeat() : direct_repeat);
     // the frame's work goes to the GPU now, in a submission of its own: it starts while we wait for the window's image.
     // Its GPU time is counted, and the window image's submission's from after its wait (exec.c gpu_timer_add)
     renderer_submit();
@@ -2036,6 +2087,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
                 ip_presents = ip_gaps = ip_overslept = 0, ip_gap_max = 0;
                 memset(ip_not_made, 0, sizeof ip_not_made);
             }
+            g_interp_present_frame = frame;
             bool blend = interp_frame_end(want != INTERP_OFF);
             if (want == INTERP_ON) {
                 if (blend) interp_note_images(ip_mids(b, frame));
@@ -2117,7 +2169,8 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         memcpy(g_shot_crop, crop, sizeof crop);
         ip_place.ok = true, ip_place.vx = (float)vx, ip_place.vy = (float)vy, ip_place.vw = (float)vw, ip_place.vh = (float)vh;
         memcpy(ip_place.pv, pv, sizeof ip_place.pv);
-        vk_present_draw(cb, b, (float)vx, (float)vy, (float)vw, (float)vh, pv);
+        if (stereo) vk_present_draw_eyes(cb, b, eyes, (float)vx, (float)vy, (float)vw, (float)vh, pv);
+        else vk_present_draw(cb, b, (float)vx, (float)vy, (float)vw, (float)vh, pv);
         pp_mark(PP_BLIT);
         static long menu_at = -1;
         if (menu_at < 0) menu_at = getenv("LARECOMP_MENU_AT") ? atol(getenv("LARECOMP_MENU_AT")) : 0;
@@ -2143,6 +2196,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
     } else {
         renderer_submit();
     }
+    vk_leiasr_after_present();
     pp_mark(PP_END);
     pp_frames++;
     extern void vk_prof_frame(uint64_t frame, uint64_t present_ns);
@@ -2221,6 +2275,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
     }
     static double mem_at = 60.0;  // (memory in steady state: a minute in, then every 10 minutes)
     if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + 600.0; }
+    if (!(rq_on() ? rq_present_is_repeat() : direct_repeat)) vk_stereo_frame_begin(frame + 1);
 }
 
 // The game thread's side of a present: the frame counters and the per-frame hooks (input, pacing, test hooks).

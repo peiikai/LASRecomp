@@ -320,6 +320,26 @@ These work on both Metal and Vulkan unless noted.
 | `LARECOMP_NO_PAUSE_FILL` | 1 | Keep the pause screen's backdrop in the 16:9 box on other window shapes (the game shows around it). |
 | `LARECOMP_WIDE_TEST` | ratio | Pretend the window has this shape, relative to 16:9 (e.g. `1.3125` for 21:9). |
 
+## Stereoscopic 3D
+
+How it works: [stereo-3d.md](stereo-3d.md).
+
+| Variable | Values | What it does |
+|---|---|---|
+| `LARECOMP_STEREO` | `off`, `sbs`, `ou`, `leiasr` | Override the 3D display setting. |
+| `LARECOMP_STEREO_EYE` | game units | Each eye's offset, instead of the 3D depth setting's. `0`: two equal pictures; any difference between them is a mistake in the second drawing. Compare the left one with a 2D picture of the same frame too: what is missing from both eyes doesn't show otherwise. |
+| `LARECOMP_STEREO_PLANE` | game units | The screen plane's distance, instead of the automatic or the set one. |
+| `LARECOMP_LOG_STEREO` | 1 / 2 | Log the cameras found, the screen plane and what is drawn twice (every 300 frames), and blocks with a perspective matrix no known camera explains. 2: also what the automatic convergence sees and does. |
+| `LARECOMP_LOG_TAPE` | frame | Log that frame's passes, dispatches and copies, and which of them are drawn again for the right eye. |
+| `LARECOMP_LOG_LEIASR` | 1 | Log the LeiaSR weaver's steps, counts every two seconds and the tracked eyes. |
+| `LARECOMP_LEIASR_DIR` | folder | Windows: the LeiaSR runtime's `bin` folder, if it isn't in one of the usual places. |
+| `LARECOMP_LEIASR_LINEAR` | 0 | Windows: weave the encoded pictures as they are, not in linear light (more ghosting). |
+| `LARECOMP_LEIASR_LATE_LATCH` | 0 | Windows: no late latching. |
+| `LARECOMP_LEIASR_ACT` | `mode[,static[,dynamic]]` | Windows: the weaver's anti-crosstalk mode (0 off, 1 static, 2 dynamic) and factors, instead of the runtime's own. |
+| `LARECOMP_LEIASR_LATENCY` | frames | Windows: the latency the weaver predicts the eyes' movement over. |
+| `LARECOMP_LEIASR_SHARE` | `nt`, `kmt`, `keyed` | Windows: how the picture is shared between Vulkan and Direct3D. |
+| `LARECOMP_LEIASR_DUMP` | n, `n:viewer` | Windows: from the nth picture on (`viewer`: counted while the tracker sees someone; without a viewer the woven picture is the left eye's), save three pictures of both eyes and three woven ones (`leiasr-*.bmp`). |
+
 ## Metal
 
 | Variable | Values | What it does |

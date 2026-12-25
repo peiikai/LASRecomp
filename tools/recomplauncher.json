@@ -143,6 +143,40 @@
       }
     },
     {
+      "id": "stereo",
+      "label": "3D display",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "stereo_mode": "off"
+          }
+        },
+        {
+          "label": "Side by side",
+          "set": {
+            "stereo_mode": "sbs"
+          }
+        },
+        {
+          "label": "Over-under",
+          "set": {
+            "stereo_mode": "ou"
+          }
+        },
+        {
+          "label": "LeiaSR (SpatialLabs, Odyssey 3D)",
+          "set": {
+            "stereo_mode": "leiasr"
+          }
+        }
+      ],
+      "defaults": {
+        "stereo_mode": "off"
+      }
+    },
+    {
       "id": "resolution",
       "label": "Resolution",
       "group": "Video",
