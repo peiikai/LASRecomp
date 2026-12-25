@@ -6304,7 +6304,13 @@ static void prep_job_run(void *a) {
     free(j);
     prep_pending--;
 }
+// At most PREP_IN_FLIGHT jobs queued or running (as Metal's g_prep_slots): enough to keep every worker busy, while
+// the translating thread waits for room. Unbounded, the whole list was queued within the first minutes (a record is up
+// to two jobs), so the start screen's bar (records done - jobs pending) sat at 0% until the queue nearly drained, and a
+// Skip left thousands of builds in the worker queue ahead of the game's own: a black screen at boot (issue #1145).
+enum { PREP_IN_FLIGHT = 32 };
 static void prep_job(void (*fn)(void *), void *arg) {
+    while (atomic_load(&prep_pending) >= PREP_IN_FLIGHT) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
     PrepJob *j = malloc(sizeof *j);
     j->fn = fn, j->arg = arg;
     prep_pending++;
