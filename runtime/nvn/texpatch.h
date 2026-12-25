@@ -38,8 +38,11 @@ uint8_t *texpatch_hint_icon_rgba(const float tint[8], int *w, int *h);
 bool texpatch_is_item_cursor(int id);
 // A draw sampled known texture `id` (the renderer, each draw's textures)
 void texpatch_note_draw(int id);
-// What the game shows: 1 the title screen, 2 the file select (drawn in the last few frames), else 0
+// What the game shows: 1 the title screen, 2 the file select (drawn in the last few frames), else 0. Also with a mod
+// that changes their textures: the title's movie and the file select's own cursor code count too.
 int texpatch_title_screen(void);
+// (game thread) the file select's list ran this frame (runtime/ui/inventory_overlay.mm)
+void texpatch_note_file_select(void);
 // Changes whenever the wanted look of the known textures changes (prompt style, controller, Hero icon setting):
 // backends re-upload identified textures when it differs from the value they uploaded with.
 uint32_t texpatch_generation(void);

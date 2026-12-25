@@ -170,6 +170,7 @@ typedef struct {
     AVPacket *pkt;
     bool have_pkt, eof;
     bool skippable;  // the launch opening (forced on the first launch, no save yet): A / B / + ends it
+    bool title;      // the title screen's movie
 } Extractor;
 
 static bool g_skip_held;           // ex_fill: A / B held at the last look
@@ -220,10 +221,11 @@ static void ex_set_data_source(Cpu *c) {
     if (e->fmt) avformat_close_input(&e->fmt);
     e->selected = 0;
     e->ntracks = 0;
-    e->have_pkt = e->eof = e->skippable = false;
+    e->have_pkt = e->eof = e->skippable = e->title = false;
     if (!path || !*path) { c->x[0] = 1; return; }
     // "rom:/region_common/movie/title.webm" -> extracted/romfs/region_common/movie/title.webm
     const char *rel = path && strstr(path, ":/") ? strstr(path, ":/") + 2 : path;
+    e->title = rel && strstr(rel, "movie/title.webm");  // (set even when the file, a mod's say, can't be opened)
     char host[1500];  // (a mod's file: its romfs folder and the path in it, up to 1400 bytes: runtime/mods.c)
     if (!rel || !mods_romfs_file(rel, host, sizeof host))  // (a mod's movie: runtime/mods.h)
         snprintf(host, sizeof host, "%s/%s", g_romfs_dir, rel ? rel : "");
@@ -365,6 +367,19 @@ bool movie_opening_playing(void) {
     for (int i = 0; i < MAX_MOVIE_OBJS && !r; i++) {
         const Extractor *e = g_movie_objs[0][i];
         if (e && e->skippable && !e->eof) r = true;
+    }
+    pthread_mutex_unlock(&g_movie_lock);
+    return r;
+}
+
+// the title screen's movie is open: from just before the logo fades in until the title goes (to the file select, or to
+// the opening's replay). True with any mod: it goes by the path the game asked for (texpatch_title_screen)
+bool movie_title_open(void) {
+    bool r = false;
+    pthread_mutex_lock(&g_movie_lock);
+    for (int i = 0; i < MAX_MOVIE_OBJS && !r; i++) {
+        const Extractor *e = g_movie_objs[0][i];
+        if (e && e->title) r = true;
     }
     pthread_mutex_unlock(&g_movie_lock);
     return r;
