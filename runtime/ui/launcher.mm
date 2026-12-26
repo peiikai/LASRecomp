@@ -1277,7 +1277,9 @@ static void update_dialog(float s) {
     ImGui::Spacing();
     bool updater = update_button_shown(tag), sparkle = updater && sparkle_available();
     const char *why = NULL;
-    bool can = updater && (sparkle || update_available(&why)) && !data_move_active();
+    // (asked only while no update runs here: it reads the journal the update thread is writing)
+    bool idle = st == UPDATE_IDLE || st == UPDATE_FAILED;
+    bool can = updater && (sparkle || (idle && update_available(&why))) && !data_move_active();
     if (updater && !can && st == UPDATE_IDLE) {
         static std::string logged;
         if (logged != tag) logged = tag, fprintf(stderr, "[launcher] Update off here: %s\n", why ? why : "?");

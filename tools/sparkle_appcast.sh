@@ -15,7 +15,7 @@ OUT=build/dist/appcast-macOS.xml
 rm -f "$OUT"
 if [ -z "${UPDATE_SIGNING_KEY:-}" ]; then
     case "$REL" in
-    test-*) ;;
+    test-*|ci-test-*) ;;
     *) if [ "${GITHUB_REPOSITORY:-peiikai/LASRecomp}" = peiikai/LASRecomp ]; then
            echo "::error::UPDATE_SIGNING_KEY is not set: no Sparkle feed for macOS, so Update would fail for every player"
            exit 1

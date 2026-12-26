@@ -11,7 +11,7 @@ out=build/dist/update-$2.txt
 rm -f "$out"
 if [ -z "${UPDATE_SIGNING_KEY:-}" ]; then
     case "$1" in
-    test-*) ;;
+    test-*|ci-test-*) ;;
     *) if [ "${GITHUB_REPOSITORY:-peiikai/LASRecomp}" = peiikai/LASRecomp ]; then
            echo "::error::UPDATE_SIGNING_KEY is not set: no update manifest for $2, so Update would fail for every player"
            exit 1

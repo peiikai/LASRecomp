@@ -105,9 +105,16 @@ check "the first copy still commits" 'V=$NEW app commit && is_v2 && [ ! -e "$T/a
 # it doesn't keep the new version for it
 fresh
 app start nightly $PLAT 202611151000
+check "just installed (restarting into it): Update off, says it's finishing" '! app available; grep -q "^available 0 another copy of the game is finishing an update" "$T/out"'
 V=$NEW app boot
 check "an old-version copy's start screen: no commit" 'app commit; [ -e "$T/app1/.lasrecomp-update" ] && grep -q "^state started" "$T/app1/.lasrecomp-update/state"'
 check "the new version's start screen still keeps it" 'V=$NEW app commit && is_v2 && [ ! -e "$T/app1/.lasrecomp-update" ]'
+# a swap in the journal: finishing while the copy that swaps still runs, waiting to be undone once it's gone
+fresh
+app start nightly $PLAT 202611151000
+sed 's/^state installed/state swapping/' "$T/app1/.lasrecomp-update/state" > "$T/swapping" && cp "$T/swapping" "$T/app1/.lasrecomp-update/state"
+check "another copy is swapping: Update off, says it's finishing" '! held "$T/app" available > "$T/out" 2>&1; grep -q "^available 0 another copy of the game is finishing an update" "$T/out"'
+check "a swap that was cut off: Update off, says the next start undoes it" '! app available; grep -q "^available 0 an update didn.t finish" "$T/out"'
 # the updating copy holds the lock itself through the swap (until it restarts, or lets go to restart another way)
 fresh
 cat > "$T/probe" <<EOP
