@@ -1,46 +1,20 @@
-// Drivers below Vulkan 1.3 (Android): what the backend uses of 1.2 and 1.3, as extensions. A 1.1 or 1.2 driver with all
-// of them runs the same code as a 1.3 one: their functions take the core names' place (device.c compat_aliases) and
-// their structures are the same. Not asked for:
-// - dynamic rendering: used when the driver has it, else Vulkan 1.0's render passes and framebuffers (vk_render_pass.h)
-// - synchronization2: used when the driver has it, else Vulkan 1.0's barriers and submissions (vk_sync1.h)
-// - extended dynamic state: used when the driver has 1 and 2, else each pipeline has those states (vk_fixed_state.h)
-// - demote: used when the driver has it (vk_compat_demote)
+// Drivers below Vulkan 1.3 (Android): the backend runs on any from 1.1 on. What it uses of 1.2 and 1.3 comes from
+// extensions where the driver has them: their functions take the core names' place (device.c compat_aliases) and their
+// structures are the same. None of them is needed:
+// - dynamic rendering: without it, Vulkan 1.0's render passes and framebuffers (vk_render_pass.h)
+// - synchronization2: without it, Vulkan 1.0's barriers and submissions (vk_sync1.h)
+// - timeline semaphores: without them, a fence for each submission (vk_timeline.h)
+// - extended dynamic state 1 and 2: without both, each pipeline has those states (vk_fixed_state.h)
+// - mirror clamp to edge: without it, mirrored repeat (textures.c vk_sampler)
+// - demote: without it, a discard ends the pixel (vk_compat_demote)
 // - maintenance4: only the 1.3 shaders use it (SPIR-V 1.6: LocalSizeId; older SPIR-V has LocalSize)
 // - 8 / 16-bit storage and scalar layout: no shader declares them
 // From mamcjr's LASRecompAndroid (MIT), after LASRecomp-Android-Plus by Nycolazs (MIT).
 #pragma once
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define VK_COMPAT_API_MIN VK_API_VERSION_1_1
-
-static const struct { const char *name; uint32_t core; } VK_COMPAT_EXT[] = {  // core: the version that includes it
-    {VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME, VK_API_VERSION_1_2},
-    {VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME, VK_API_VERSION_1_2},
-};
-#define VK_COMPAT_EXT_N (sizeof VK_COMPAT_EXT / sizeof *VK_COMPAT_EXT)
-
-// Whether a device of version api with these extensions can run the backend. If not, missing gets the names of the
-// extensions it lacks ("" when its version alone is too old).
-static inline bool vk_compat_ok(uint32_t api, const VkExtensionProperties *e, uint32_t n, char *missing, size_t size) {
-    if (size) missing[0] = 0;
-    if (api < VK_COMPAT_API_MIN) return false;
-    bool ok = true;
-    for (size_t i = 0; i < VK_COMPAT_EXT_N; i++) {
-        if (api >= VK_COMPAT_EXT[i].core) continue;
-        bool have = false;
-        for (uint32_t j = 0; j < n && !have; j++) have = !strcmp(e[j].extensionName, VK_COMPAT_EXT[i].name);
-        if (have) continue;
-        ok = false;
-        size_t at = size ? strlen(missing) : 0;
-        if (size) snprintf(missing + at, size - at, "%s%s", at ? ", " : "", VK_COMPAT_EXT[i].name);
-    }
-    return ok;
-}
 
 // GLSL's discard is a demote in the 1.3 shaders (SPIR-V 1.6): the pixel stays as a helper, and its neighbours' derivatives
 // and quad swaps stay defined. In older SPIR-V it is OpKill, and they don't (the dark line around decals, #1022). This is

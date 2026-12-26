@@ -345,6 +345,8 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_VK_DEMOTE` | 0 | Android, a driver used as Vulkan 1.1 or 1.2: leave a shader's `discard` as it is there (the pixel ends) instead of a demote (#1022). |
 | `LARECOMP_VK_DYN_RENDER` | 0 | Android: Vulkan 1.0's render passes and framebuffers instead of dynamic rendering, as on drivers without it. |
 | `LARECOMP_VK_SYNC2` | 0 | Android: Vulkan 1.0's barriers and submissions instead of synchronization2, as on drivers without it. |
+| `LARECOMP_VK_TIMELINE` | 0 | Android: a fence for each submission instead of a timeline semaphore, as on drivers without them. |
+| `LARECOMP_VK_MIRROR_CLAMP` | 0 | Android: samplers that mirror once and clamp use mirrored repeat, as on drivers without mirror clamp to edge. |
 | `LARECOMP_VK_EDS` | 0 | Android: depth, stencil and rasterizer state in each pipeline instead of set per draw, as on drivers without extended dynamic state. |
 | `LARECOMP_VK_PIPELINE_CACHE` | 0 | Start with an empty Vulkan pipeline cache (the saved one is written over as usual). The Android emulator hangs loading a large one. |
 | `LARECOMP_VK_VALIDATION` | 1 | Turn the Khronos validation layer on (it must be installed) and log its warnings and errors (first 500). |

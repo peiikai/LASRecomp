@@ -50,6 +50,8 @@ typedef struct {
     VkDriverId driver_id;  // (device.c; 0 when the driver doesn't say)
     bool dyn_render;  // dynamic rendering in use; off on Android drivers without it (vk_render_pass.h) or with LARECOMP_VK_DYN_RENDER=0
     bool sync2;  // synchronization2 in use; off on Android drivers without it (vk_sync1.h) or with LARECOMP_VK_SYNC2=0
+    bool timelines;  // timeline semaphores in use; off likewise, or with LARECOMP_VK_TIMELINE=0 (vk_timeline.h)
+    bool mirror_clamp;  // samplers can mirror once and clamp; off likewise, or with LARECOMP_VK_MIRROR_CLAMP=0 (textures.c)
     bool eds;    // extended dynamic state 1 and 2 in use; off likewise, or with LARECOMP_VK_EDS=0 (vk_fixed_state.h)
     bool pipe_feedback, format_list;  // VkPipelineCreationFeedbackCreateInfo (1.3) / VkImageFormatListCreateInfo (1.2) can be chained
     bool demote;    // below 1.3: GLSL's discard is compiled to a demote, as the 1.3 shaders' is (vk_compat.h vk_compat_demote)

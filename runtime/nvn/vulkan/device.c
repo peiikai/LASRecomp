@@ -30,6 +30,7 @@
 #include "vk_fixed_state.h"
 #include "vk_render_pass.h"
 #include "vk_sync1.h"
+#include "vk_timeline.h"
 #endif
 
 VkG g_vk;
@@ -237,24 +238,15 @@ static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name) {
 }
 
 #ifdef __ANDROID__
-static char compat_missing[512];  // (the extensions the last refused GPU lacks, for the fatal message)
-// The version to use a device as: 1.3, or 1.1 / 1.2 when it has the extensions for the rest (vk_compat.h). 0: can't be used.
+// The version to use a device as: 1.3, or 1.1 / 1.2 with what extensions it has for the rest (vk_compat.h). 0: can't be used.
 // LARECOMP_VK_API=1.1 / 1.2 (test): a newer driver used as that version, through its extensions.
-static uint32_t device_api(VkPhysicalDevice pd, const VkPhysicalDeviceProperties *p) {
+static uint32_t device_api(const VkPhysicalDeviceProperties *p) {
     const char *e = getenv("LARECOMP_VK_API");
     uint32_t cap = e && !strcmp(e, "1.1") ? VK_API_VERSION_1_1 : e && !strcmp(e, "1.2") ? VK_API_VERSION_1_2 : VK_API_VERSION_1_3;
     uint32_t api = VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(p->apiVersion), VK_API_VERSION_MINOR(p->apiVersion), 0);
     if (api > cap) api = cap;
-    if (api >= VK_API_VERSION_1_3) return api;
-    uint32_t n = 0;
-    vkEnumerateDeviceExtensionProperties(pd, NULL, &n, NULL);
-    VkExtensionProperties *ep = calloc(n ? n : 1, sizeof *ep);
-    vkEnumerateDeviceExtensionProperties(pd, NULL, &n, ep);
-    bool ok = vk_compat_ok(api, ep, n, compat_missing, sizeof compat_missing);
-    free(ep);
-    if (ok) return api;
-    LOG("[vk] %s: Vulkan 1.%u, can't be used%s%s\n", p->deviceName, VK_API_VERSION_MINOR(api),
-        compat_missing[0] ? ", missing: " : "", compat_missing);
+    if (api >= VK_COMPAT_API_MIN) return api;
+    LOG("[vk] %s: Vulkan 1.%u, can't be used\n", p->deviceName, VK_API_VERSION_MINOR(api));
     return 0;
 }
 
@@ -265,7 +257,7 @@ static void compat_aliases(void) {
         vkCmdBeginRendering = vkCmdBeginRenderingKHR;
         vkCmdEndRendering = vkCmdEndRenderingKHR;
     }
-    if (g_vk.api < VK_API_VERSION_1_2) {
+    if (g_vk.timelines && g_vk.api < VK_API_VERSION_1_2) {
         vkWaitSemaphores = vkWaitSemaphoresKHR;
         vkGetSemaphoreCounterValue = vkGetSemaphoreCounterValueKHR;
     }
@@ -298,6 +290,7 @@ static void compat_aliases(void) {
         vkQueueSubmit2 = vkQueueSubmit2KHR;
         vkCmdWriteTimestamp2 = vkCmdWriteTimestamp2KHR;
     }
+    if (!g_vk.timelines) tl1_install(g_vk.dev);  // (last: it submits through vkQueueSubmit2 as it is now)
 }
 
 // The window image's render pass for ImGui's pipeline (imgui_glue.cpp); none with dynamic rendering
@@ -321,7 +314,7 @@ static void pick_device(void) {
         LOG("[vk] gpu %u: %s (api %u.%u.%u)\n", i, p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion),
             VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion));
 #ifdef __ANDROID__
-        if (!device_api(pd[i], &p)) continue;
+        if (!device_api(&p)) continue;
 #else
         if (p.apiVersion < VK_API_VERSION_1_3) continue;
 #endif
@@ -330,7 +323,7 @@ static void pick_device(void) {
         if (score > best_score) { best_score = score; best = (int)i; }
     }
 #ifdef __ANDROID__
-    if (best < 0 && compat_missing[0]) FATAL("no Vulkan 1.3 device, or 1.1 / 1.2 with the extensions (missing: %s)\n", compat_missing);
+    if (best < 0) FATAL("no Vulkan 1.1 device\n");
 #endif
     if (best < 0) FATAL("no Vulkan 1.3 device\n");
     g_vk.phys = pd[best];
@@ -338,8 +331,8 @@ static void pick_device(void) {
     vkGetPhysicalDeviceProperties(g_vk.phys, &g_vk.props);
     g_vk.api = VK_API_VERSION_1_3;
 #ifdef __ANDROID__
-    g_vk.api = device_api(g_vk.phys, &g_vk.props);
-    if (g_vk.api < VK_API_VERSION_1_3) LOG("[vk] used as Vulkan 1.%u, with extensions for the rest\n", VK_API_VERSION_MINOR(g_vk.api));
+    g_vk.api = device_api(&g_vk.props);
+    if (g_vk.api < VK_API_VERSION_1_3) LOG("[vk] used as Vulkan 1.%u, with its extensions for the rest\n", VK_API_VERSION_MINOR(g_vk.api));
 #endif
     uint32_t nq = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nq, NULL);
@@ -775,10 +768,8 @@ static void create_device(void) {
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     bool driver_props = true;  // (VkPhysicalDeviceDriverProperties can be queried)
-    g_vk.dyn_render = g_vk.sync2 = g_vk.eds = g_vk.pipe_feedback = g_vk.format_list = true;
+    g_vk.dyn_render = g_vk.sync2 = g_vk.timelines = g_vk.mirror_clamp = g_vk.eds = g_vk.pipe_feedback = g_vk.format_list = true;
 #ifdef __ANDROID__
-    for (size_t i = 0; i < VK_COMPAT_EXT_N; i++)  // (there: device_api)
-        if (g_vk.api < VK_COMPAT_EXT[i].core) ext[n_ext++] = VK_COMPAT_EXT[i].name;
     driver_props = g_vk.api >= VK_API_VERSION_1_2 || has_ext(ep, ne, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
     const char *dr = getenv("LARECOMP_VK_DYN_RENDER");  // (=0, test: without it on any driver)
     if (dr && !strcmp(dr, "0")) g_vk.dyn_render = false;
@@ -800,6 +791,19 @@ static void create_device(void) {
         if (g_vk.sync2) ext[n_ext++] = VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME;
     }
     if (!g_vk.sync2) LOG("[vk] no synchronization2: Vulkan 1.0 barriers and submissions\n");
+    const char *te = getenv("LARECOMP_VK_TIMELINE");  // (=0, test: without them on any driver)
+    if (te && !strcmp(te, "0")) g_vk.timelines = false;
+    else if (g_vk.api < VK_API_VERSION_1_2) {
+        g_vk.timelines = has_ext(ep, ne, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
+        if (g_vk.timelines) ext[n_ext++] = VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME;
+    }
+    if (!g_vk.timelines) LOG("[vk] no timeline semaphores: a fence for each submission\n");
+    const char *mc = getenv("LARECOMP_VK_MIRROR_CLAMP");  // (=0, test: without it on any driver)
+    if (mc && !strcmp(mc, "0")) g_vk.mirror_clamp = false;
+    else if (g_vk.api < VK_API_VERSION_1_2) {
+        g_vk.mirror_clamp = has_ext(ep, ne, VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME);
+        if (g_vk.mirror_clamp) ext[n_ext++] = VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME;
+    }
     const char *ed = getenv("LARECOMP_VK_EDS");  // (=0, test: without it on any driver)
     if (ed && !strcmp(ed, "0")) g_vk.eds = false;
     else if (g_vk.api < VK_API_VERSION_1_3) {  // (both or neither)
@@ -909,6 +913,10 @@ static void create_device(void) {
     if (pbin_ext) have_pbin.pNext = &have_m5, have_m5.pNext = have.pNext, have.pNext = &have_pbin;
 #endif
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
+#ifdef __ANDROID__
+    if (g_vk.api >= VK_API_VERSION_1_2 && !have12.samplerMirrorClampToEdge) g_vk.mirror_clamp = false;  // (optional there)
+    if (!g_vk.mirror_clamp) LOG("[vk] no mirror clamp to edge: mirrored repeat\n");
+#endif
     {   // what the driver offers for building pipelines (one line, for #92 reports)
         VkPhysicalDeviceDriverProperties drv = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
         VkPhysicalDeviceProperties2 pr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = driver_props ? &drv : NULL};
@@ -1083,7 +1091,7 @@ static void create_device(void) {
     VkPhysicalDeviceVulkan12Features f12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
                                             // (as supported: Turnip on an Adreno 643 has no 8-bit storage, and asking for a
                                             // missing feature fails the whole device; the translated shaders don't use it)
-                                            .timelineSemaphore = VK_TRUE, .shaderInt8 = have12.shaderInt8,
+                                            .timelineSemaphore = g_vk.timelines, .shaderInt8 = have12.shaderInt8,
                                             .samplerMirrorClampToEdge = have12.samplerMirrorClampToEdge,
                                             .uniformAndStorageBuffer8BitAccess = have12.uniformAndStorageBuffer8BitAccess,
                                             .storageBuffer8BitAccess = have12.storageBuffer8BitAccess,
@@ -1117,7 +1125,7 @@ static void create_device(void) {
     if (g_vk.api < VK_API_VERSION_1_3) {
         f12.pNext = c_base;
         f11.storageBuffer16BitAccess = VK_FALSE;  // (not every driver has it, and no shader declares it)
-        void *head = g_vk.api < VK_API_VERSION_1_2 ? (void *)&c_tl : (void *)&f11;
+        void *head = g_vk.api < VK_API_VERSION_1_2 ? g_vk.timelines ? (void *)&c_tl : c_base : (void *)&f11;
         ff.pNext = head;
         f.pNext = fault ? (void *)&ff : head;
     }
