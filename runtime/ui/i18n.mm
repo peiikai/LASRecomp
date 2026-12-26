@@ -349,6 +349,7 @@ namespace {
 std::vector<bool> g_base[N_LANGUAGES];
 std::vector<bool> g_extra(0x10000);
 int g_extra_gen;  // bumped when g_extra gains a glyph: i18n_fonts_stale then says rebuild
+int g_fonts_gen;  // bumped each time i18n_fonts_stale says rebuild (text measured before then is stale)
 // ranges built before: an atlas keeps a pointer to its ranges until it's cleared (ImFontConfig::GlyphRanges)
 std::vector<std::vector<ImWchar>> g_retired;
 
@@ -503,5 +504,8 @@ bool i18n_fonts_stale(ImFontAtlas *atlas) {
     auto it = built.find(atlas);
     if (it != built.end() && it->second == now) return false;
     built[atlas] = now;
+    g_fonts_gen++;
     return true;
 }
+
+int i18n_fonts_gen() { return g_fonts_gen; }

@@ -102,6 +102,9 @@ const std::vector<VisualLine> &i18n_visual_lines(const char *s, float size, floa
     static std::unordered_map<std::string, std::vector<VisualLine>> done;
     static const std::vector<VisualLine> none;
     if (!s || !*s) return none;
+    // (wraps measured before the fonts were rebuilt used "?" widths for glyphs that weren't loaded yet: drop them)
+    static int gen = -1;
+    if (gen != i18n_fonts_gen()) done.clear(), gen = i18n_fonts_gen();
     std::string key = std::string(s) + '\x01' + std::to_string((int)(size * 4)) + '\x01' + std::to_string((int)wrap_w);
     auto it = done.find(key);
     if (it != done.end()) return it->second;

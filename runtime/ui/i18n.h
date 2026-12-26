@@ -47,3 +47,5 @@ std::string i18n_rtl_glyphs(const char *s);
 // the atlas's fonts were built for another language than the menus' (or never), or before new i18n_glyph_text: clear and add them again before the
 // next frame. Marks them built for the current one.
 bool i18n_fonts_stale(ImFontAtlas *atlas);
+// counts the rebuilds i18n_fonts_stale has asked for: widths measured under an older count are stale
+int i18n_fonts_gen();

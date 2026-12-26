@@ -318,6 +318,8 @@ static int row(const char *label, const std::string &value_en, bool changed, con
                  cards ? fminf(h * 0.5f, fs * 0.9f) : h * 0.5f, col, dep, sel || button ? 1.0f : 0.6f, g_scale, sel && !off);
     float lpad = cards ? card_pad : h * 0.66f;  // (the label clear of the pill's rounded end)
     std::string t = i18n_visual((upper && !cards ? i18n_upper(label_shown) : std::string(label_shown)).c_str());
+    const bool t_rtl = i18n_has_rtl(label_shown) && !i18n_visual_lines(label_shown, 0, 0).empty() &&
+                       i18n_visual_lines(label_shown, 0, 0)[0].rtl;  // (Arabic first: its end is on the left)
     float ty = p.y + (h - fs) * 0.5f - 1 * g_scale;
     if (value_below) ty = p.y + h - fs * 1.4f - 12 * g_scale;  // (the value's own line, at the card's foot)
     bool light = !off && (sel || button);
@@ -365,12 +367,18 @@ static int row(const char *label, const std::string &value_en, bool changed, con
         if (lw * lfs / fs <= room || room <= 0) {
             dl->AddText(ImGui::GetFont(), lfs, ImVec2(p.x + lpad, lty), label_col, t.c_str());
         } else {
-            const char *end = t.c_str() + t.size();
+            const char *begin = t.c_str(), *end = t.c_str() + t.size();
             float ew = ImGui::GetFont()->CalcTextSizeA(lfs, FLT_MAX, 0, "...").x;
-            while (end > t.c_str() && ImGui::GetFont()->CalcTextSizeA(lfs, FLT_MAX, 0, t.c_str(), end).x + ew > room) {
-                do end--; while (end > t.c_str() && (*end & 0xC0) == 0x80);  // (a whole UTF-8 character)
+            if (t_rtl) {  // (right to left: the text's end is drawn on the left, so it's cut there, "..." before it)
+                while (begin < end && ImGui::GetFont()->CalcTextSizeA(lfs, FLT_MAX, 0, begin, end).x + ew > room) {
+                    do begin++; while (begin < end && (*begin & 0xC0) == 0x80);  // (a whole UTF-8 character)
+                }
+            } else {
+                while (end > begin && ImGui::GetFont()->CalcTextSizeA(lfs, FLT_MAX, 0, begin, end).x + ew > room) {
+                    do end--; while (end > begin && (*end & 0xC0) == 0x80);  // (a whole UTF-8 character)
+                }
             }
-            std::string cut = std::string(t.c_str(), end) + "...";
+            std::string cut = t_rtl ? "..." + std::string(begin, end) : std::string(begin, end) + "...";
             static std::unordered_map<std::string, bool> cut_logged;  // (test: names too long for their row, once each)
             bool &logged = cut_logged[t];
             if (!logged && getenv("LARECOMP_I18N_MISSING")) logged = true, fprintf(stderr, "[i18n] cut: \"%s\"\n", t.c_str());
