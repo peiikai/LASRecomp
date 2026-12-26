@@ -389,6 +389,11 @@ void interface_draw(float scale) {
         settings_save();
     if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false, other_hov |= ImGui::IsItemHovered();
     other_rows = true;
+    // (off: no check at launch, as LARECOMP_NO_UPDATE_CHECK - launcher.mm)
+    if (opt_toggle("Check for ReAwakening Updates", &g_settings.check_updates, true,
+                   "Checks GitHub releases for a new ReAwakening version on startup."))
+        settings_save();
+    if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false, other_hov |= ImGui::IsItemHovered();
 #if !defined(__ANDROID__) && !PLAT_IOS
     // Discord Rich Presence (runtime/discord.c; user 2026-12-06, like Dusklight's): off clears it at once
     if (opt_toggle("Enable Discord Rich Presence", &g_settings.discord_presence, true,

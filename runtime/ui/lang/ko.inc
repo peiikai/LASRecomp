@@ -2267,6 +2267,8 @@
 {"Interface", "인터페이스"},
 {"Notifications", "알림"},
 {"Choose which notifications are shown.", "표시할 알림을 선택합니다."},
+{"Check for ReAwakening Updates", "ReAwakening 업데이트 확인"},
+{"Checks GitHub releases for a new ReAwakening version on startup.", "시작할 때 GitHub 릴리스에서 ReAwakening의 새 버전을 확인합니다."},
 {"Enable Discord Rich Presence", "Discord Rich Presence 사용"},
 {"Shows on Discord that you're playing ReAwakening.", "ReAwakening을 플레이 중임을 Discord에 표시합니다."},
 {"Some", "일부"},

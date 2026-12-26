@@ -67,6 +67,7 @@ typedef struct {
     bool skip_menu;      // Interface > Skip ReAwakening Menu: launching goes straight into the game (ui/launcher.mm)
     bool skip_tarin_intro; // Randomizer > Global: Tarin hands over only his own item, no Escape Bottle / Hint Sheet scenes
     bool notify_devices; // Interface > Notifications: a pop-up when a controller connects / disconnects (ui/notice.mm)
+    bool check_updates;  // Interface > Check for ReAwakening Updates: the start screen's update check (ui/launcher.mm)
     bool discord_presence; // Interface: Discord Rich Presence, "Playing ReAwakening" on Discord (runtime/discord.c)
     bool fps_advanced;   // Show advanced information: the frame rate counter as a developer overlay (menu.mm perf_overlay)
     int dpad_mode;       // DPAD_*: what the d-pad (and arrow keys) do in play: nothing, items (runtime/hle/dpad_items.c), move Link

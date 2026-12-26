@@ -62,6 +62,7 @@ Settings g_settings = {
     .show_fps = FPS_OFF,
     .fps = FPS_TARGET_AUTO,
     .notify_devices = true,
+    .check_updates = true,
     .discord_presence = true,
     .fps_corner = FPS_TOP_LEFT,
     .touch_opacity = 0.6f,
@@ -263,6 +264,7 @@ static bool settings_apply(const char *key, const char *val) {
     else if (!strcmp(key, "skip_menu")) g_settings.skip_menu = atoi(val) != 0;
     else if (!strcmp(key, "skip_tarin_intro")) g_settings.skip_tarin_intro = atoi(val) != 0;
     else if (!strcmp(key, "notify_devices")) g_settings.notify_devices = atoi(val) != 0;
+    else if (!strcmp(key, "check_updates")) g_settings.check_updates = atoi(val) != 0;
     else if (!strcmp(key, "discord_presence")) g_settings.discord_presence = atoi(val) != 0;
     else if (!strcmp(key, "fps_advanced")) g_settings.fps_advanced = atoi(val) != 0;
     else if (!strcmp(key, "fps_corner")) {
@@ -617,6 +619,7 @@ static void write_settings(FILE *f) {
     fprintf(f, "skip_menu = %d\n", g_settings.skip_menu);
     fprintf(f, "skip_tarin_intro = %d\n", g_settings.skip_tarin_intro);
     fprintf(f, "notify_devices = %d\n", g_settings.notify_devices);
+    fprintf(f, "check_updates = %d\n", g_settings.check_updates);
     fprintf(f, "discord_presence = %d\n", g_settings.discord_presence);
     fprintf(f, "frame_interp = %d\n", g_settings.frame_interp);
 #ifdef __APPLE__
