@@ -11,7 +11,6 @@
 #if defined(__clang__)
 #pragma clang fp contract(off)  // (float sums as Python rounds them: no fused multiply-add)
 #endif
-#include <dirent.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +18,7 @@
 
 #include <algorithm>
 
+#include "../../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include "../fmt/fixed_hash.h"
 #include "../fmt/gsheet.h"
 #include "../fmt/leb.h"

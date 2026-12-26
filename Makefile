@@ -513,19 +513,23 @@ dist:
 	@echo "build/dist/$(DIST_NAME)-$(VERSION)-$(WINZIP).zip"
 
 # The randomizer's command-line tool (tools/lasrando.c): the game's own seed code (runtime/rando/) on the command line,
-# for converting older seed folders to seed.json, checks and tests. Plain C, no game files.
+# for converting older seed folders to seed.json, checks and tests. Plain C, no game files. On Windows it takes the
+# app's manifest: UTF-8 paths, which dirent_compat.h's listings expect.
 LASRANDO_C   := runtime/rando/seed.c runtime/rando/json.c runtime/rando/sha512.c
 LASRANDO_CXX := tools/lasrando.cpp $(wildcard runtime/rando/fmt/*.cpp runtime/rando/apply/*.cpp runtime/rando/solve/*.cpp)
 LASRANDO := build/lasrando$(if $(filter windows,$(PLATFORM)),.exe)
+LASRANDO_RES := $(if $(filter windows,$(PLATFORM)),build/lasrando.o/manifest.o)
 lasrando: $(LASRANDO)
-$(LASRANDO): $(LASRANDO_C) $(LASRANDO_CXX) $(wildcard runtime/rando/*.h runtime/rando/fmt/*.h runtime/rando/apply/*.h runtime/rando/solve/*.h)
+$(LASRANDO): $(LASRANDO_C) $(LASRANDO_CXX) $(wildcard runtime/rando/*.h runtime/rando/fmt/*.h runtime/rando/apply/*.h runtime/rando/solve/*.h) \
+             runtime/platform/dirent_compat.h runtime/platform/windows.manifest
 	@mkdir -p build/lasrando.o
 	$(CC) -std=gnu11 -O2 -c runtime/rando/seed.c -o build/lasrando.o/seed.o
 	$(CC) -std=gnu11 -O2 -c runtime/rando/json.c -o build/lasrando.o/json.o
 	$(CC) -std=gnu11 -O2 -c runtime/rando/sha512.c -o build/lasrando.o/sha512.o
 	$(CC) -std=gnu11 -O2 -c runtime/nvn/tegra.c -o build/lasrando.o/tegra.o
 	$(CC) -std=gnu11 -O2 -c runtime/avx512.c -o build/lasrando.o/avx512.o
-	$(CXX) -std=c++17 -O2 -pthread $(LASRANDO_CXX) build/lasrando.o/seed.o build/lasrando.o/json.o build/lasrando.o/sha512.o build/lasrando.o/tegra.o build/lasrando.o/avx512.o -o $@
+	$(if $(LASRANDO_RES),echo '1 24 "windows.manifest"' > build/lasrando.o/manifest.rc && $(WINDRES) -I runtime/platform build/lasrando.o/manifest.rc -O coff -o $(LASRANDO_RES))
+	$(CXX) -std=c++17 -O2 -pthread $(LASRANDO_CXX) build/lasrando.o/seed.o build/lasrando.o/json.o build/lasrando.o/sha512.o build/lasrando.o/tegra.o build/lasrando.o/avx512.o $(LASRANDO_RES) -o $@
 
 # The game code generator on the command line (runtime/gen/cli.cpp; the app runs the same code in-process): `make gen`,
 # tools/test_gen_cpp.py
