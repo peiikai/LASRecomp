@@ -33,7 +33,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <dirent.h>
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -57,6 +56,7 @@
 #include <malloc/malloc.h>
 #endif
 
+#include "../runtime/platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include "../runtime/rando/fmt/bfevfl.h"
 #include "../runtime/rando/fmt/gsheet.h"
 #include "../runtime/rando/fmt/leb.h"
