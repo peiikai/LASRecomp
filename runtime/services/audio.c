@@ -90,7 +90,8 @@ typedef struct {
     uint8_t sink_used, sink_inputs, sink_input[6];
     Effect *fx;
     SDL_AudioStream *stream;
-    int out_ch;  // channels sent to the stream: 2, or 6 with Audio > Output 5.1
+    int out_ch;  // channels sent to the stream: 2, or 6 with Audio > Output 5.1 on a device with 6 or more
+    int out_sel;  // what Audio > Output asked for when the stream was opened: 2 or 6
     FILE *wav;
     uint32_t wav_bytes;
     int wav_ch;
@@ -638,6 +639,23 @@ static void wav_header(FILE *f, uint32_t bytes, int ch) {
 
 static void renderer_open_stream(Renderer *r);
 
+// 5.1 on a device with fewer channels (a stereo device under WASAPI or iOS: the system mixer's count) got SDL's own
+// 5.1 -> stereo matrix, which scales the fronts by 0.29 and the centre by 0.21 so nothing can clip: about 10 dB under
+// Stereo. Such a device gets our stereo downmix instead, the same as Output = Stereo. Checked when the stream opens
+// and again every second (the default device can change under the stream). True when out_ch changed.
+static bool fit_out_to_device(Renderer *r) {
+    if (!r->stream || r->out_sel != 6) return false;
+    SDL_AudioSpec dev;
+    if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(r->stream), &dev, NULL) || dev.channels <= 0) return false;
+    int ch = dev.channels >= 6 ? 6 : 2;
+    if (ch == r->out_ch) return false;
+    SDL_AudioSpec spec = {SDL_AUDIO_F32, ch, (int)r->sample_rate};
+    if (!SDL_SetAudioStreamFormat(r->stream, &spec, NULL)) return false;
+    LOG("[audren] Output 5.1, device %d ch: sending %s\n", dev.channels, ch == 6 ? "5.1" : "our stereo downmix");
+    r->out_ch = ch;
+    return true;
+}
+
 // Queued audio to keep ahead of the device, in bytes: >= 2 device periods.
 static int queue_target(Renderer *r, uint32_t N) {
     int fb = (int)(N * r->out_ch * sizeof(float)), target = 4 * fb;
@@ -660,13 +678,16 @@ static void *renderer_tick(void *arg) {
     uint64_t next = 0;
     struct timespec now;
     int target = queue_target(r, N);
+    unsigned checks = 0;
     while (!r->quit) {
         // Audio > Output changed: reopen the stream with the new channel count (what is queued is dropped)
-        if (r->out_ch != (g_settings.audio_out == AUDIO_OUT_51 ? 6 : 2)) {
+        if (r->out_sel != (g_settings.audio_out == AUDIO_OUT_51 ? 6 : 2)) {
             audio_track_lock(true);  // (audio_set_background walks the streams)
             if (r->stream) SDL_DestroyAudioStream(r->stream), r->stream = NULL;
             renderer_open_stream(r);
             audio_track_lock(false);
+            target = queue_target(r, N);
+        } else if (++checks % 200 == 0 && fit_out_to_device(r)) {  // (about a second)
             target = queue_target(r, N);
         }
         int frame_bytes = (int)(N * r->out_ch * sizeof(float));
@@ -958,18 +979,27 @@ static void request_update(Renderer *r, IpcReq *req, IpcResp *resp) {
     (void)resp;
 }
 
-// 5.1: the stream takes the sink's six channels and SDL fits them to the device (a stereo device gets SDL's own
-// downmix). Stereo: our downmix above, as before. The device takes the channel count of the first stream opened on
-// it, so the menu sounds' stream (runtime/menu_sfx.c) asks for the same count and is closed here when it doesn't.
+// 5.1: the stream takes the sink's six channels and SDL fits them to the device; a device with fewer than six gets
+// our stereo downmix (fit_out_to_device). Stereo: our downmix above, as before. The device takes the channel count of
+// the first stream opened on it, so the menu sounds' stream (runtime/menu_sfx.c) asks for the same count and is closed
+// here when it doesn't.
 static void renderer_open_stream(Renderer *r) {
-    r->out_ch = g_settings.audio_out == AUDIO_OUT_51 ? 6 : 2;
+    r->out_ch = r->out_sel = g_settings.audio_out == AUDIO_OUT_51 ? 6 : 2;
     if (getenv("LARECOMP_NO_AUDIO") && strcmp(getenv("LARECOMP_NO_AUDIO"), "0")) return;
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) { LOG("[audren] SDL audio init failed: %s\n", SDL_GetError()); return; }
     menu_sfx_match_output();  // (its stream would keep the device at the other channel count)
+    // LARECOMP_AUDIO_DEVICE_CH=n (test): a stream of n channels holds the device first, so it runs at n channels as a
+    // device that has only n would (the 5.1 -> stereo path on a Mac, whose CoreAudio takes any count it is asked for)
+    static SDL_AudioStream *hold;
+    if (!hold && getenv("LARECOMP_AUDIO_DEVICE_CH") && atoi(getenv("LARECOMP_AUDIO_DEVICE_CH")) > 0) {
+        SDL_AudioSpec hs = {SDL_AUDIO_F32, atoi(getenv("LARECOMP_AUDIO_DEVICE_CH")), (int)r->sample_rate};
+        hold = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &hs, NULL, NULL);
+    }
     SDL_AudioSpec spec = {SDL_AUDIO_F32, r->out_ch, (int)r->sample_rate};
     r->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     if (!r->stream) { LOG("[audren] SDL audio open failed: %s\n", SDL_GetError()); return; }
     if (getenv("LARECOMP_AUDIO_GAIN")) SDL_SetAudioStreamGain(r->stream, (float)atof(getenv("LARECOMP_AUDIO_GAIN")));
+    fit_out_to_device(r);
     if (!audio_paused()) SDL_ResumeAudioStreamDevice(r->stream);  // (opened paused: in the background it stays so)
 }
 
