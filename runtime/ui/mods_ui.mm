@@ -21,6 +21,7 @@
 #include "imgui_internal.h"  // (SetFocusID)
 
 static int g_sel = -1;         // the mod whose rows are open (-1: the list)
+static int g_shown = -1;       // (g_sel as last drawn: the cursor moves when the list and a mod's rows swap)
 static bool g_refocus;         // the page's first row takes the controller's cursor again (after Remove's question)
 static bool g_confirm_remove;  // its Remove asked: the question is up (mods_page_popups)
 static std::string g_note;     // the last add's result
@@ -28,7 +29,7 @@ static bool g_note_bad;
 
 void mods_page_open(void) {
     mods_language_init();  // (language mods checked: their font, right-to-left)
-    g_sel = -1, g_confirm_remove = false, g_note.clear();
+    g_sel = g_shown = -1, g_confirm_remove = false, g_note.clear();
     if (!mods_page_busy()) mods_clean_adding();  // (left by an import the window was closed during)
     mods_scan();
 }
@@ -201,7 +202,7 @@ void mods_page_popups(float s, ImFont *title_font, ImFont *body_font) {
     ImGui::SameLine(0, gap);
     if (ImGui::Button(L("Yes, remove it"), ImVec2(bw, 54 * s))) {
         mods_remove(g_sel);
-        g_sel = -1, g_confirm_remove = false, g_refocus = true;
+        g_sel = g_shown = -1, g_confirm_remove = false, g_refocus = true;
         ImGui::CloseCurrentPopup();
     }
     if (body_font) ImGui::PopFont();
@@ -260,6 +261,11 @@ bool mods_page_rows(SDL_Window *win) {
     bool reveal = false;
     bool adding = zip_step();
     if (g_sel >= mods_count()) g_sel = -1;
+    // a mod's rows opened: the controller's cursor on their first one; back on the list: on that mod's row. (It stayed
+    // on the row that went away otherwise, and the first A / Enter did nothing.)
+    if (g_sel >= 0 && g_shown < 0) opt_focus_row(0);
+    else if (g_sel < 0 && g_shown >= 0) opt_focus_row(g_shown);
+    g_shown = g_sel;
     if (g_sel >= 0) {
         const Mod *m = mods_at(g_sel);
         std::string d = mod_desc(m);
