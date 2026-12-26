@@ -128,7 +128,11 @@ int kernel_data_regions(uint64_t *addr, uint64_t *size, int max) {
 
 static void region_add(uint64_t addr, uint64_t size, uint32_t type, uint32_t perm) {
     if (nregions == 1024) FATAL("too many regions\n");
-    plat_commit(addr, size);  // back it before the OS writes there (Windows: file reads into the heap)
+    // Backed before the OS writes there (Windows: commit). Not the heap: 3.2 GB the game may never fill, committed
+    // as it is touched instead (peiikai/ReTri#244, runtime/platform/windows.c). LARECOMP_COMMIT_HEAP=1: all of it (as before).
+    static int commit_heap = -1;
+    if (commit_heap < 0) commit_heap = getenv("LARECOMP_COMMIT_HEAP") && atoi(getenv("LARECOMP_COMMIT_HEAP"));
+    if (type != 5 || commit_heap) plat_commit(addr, size);
     int i = nregions++;
     while (i > 0 && regions[i - 1].addr > addr) { regions[i] = regions[i - 1]; i--; }
     regions[i] = (Region){addr, size, type, perm};
@@ -653,6 +657,12 @@ static void svc_entry(Cpu *c, uint32_t imm, uint64_t pc) {
         c->x[1], c->x[2], pc);
 }
 
+// The game unmapped [addr, addr+size): its commit goes back to Windows (plat_decommit; the pages read zero if touched
+// again, as freshly mapped memory does). Never the heap's range: imported heap pages are pinned by the GPU driver.
+static void unmapped(uint64_t addr, uint64_t size) {
+    if (addr + size <= HEAP_BASE || addr >= HEAP_BASE + HEAP_MAX) plat_decommit(addr, size);
+}
+
 static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
     uint64_t *x = c->x;
     switch (imm) {
@@ -675,6 +685,7 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
     case 0x05:  // UnmapMemory(dst, src, size): copy back
         memcpy((void *)x[1], (void *)x[0], x[2]);
         region_remove(x[0]);
+        unmapped(x[0], x[2]);
         x[0] = R_OK;
         break;
     case 0x06:  // QueryMemory(out_info, _, addr)
@@ -858,6 +869,7 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         break;
     case 0x2D:  // UnmapPhysicalMemory
         region_remove(x[0]);
+        unmapped(x[0], x[1]);
         x[0] = R_OK;
         break;
     case 0x34: x[0] = svc_wait_for_address(x[0], (uint32_t)x[1], (int32_t)x[2], (int64_t)x[3]); break;
