@@ -172,6 +172,10 @@ jobs:
         run: python3 tools/test_room_ledges.py
       - name: Vulkan synchronization failure regression
         run: python3 tools/test_vulkan_sync_errors.py
+      - name: Submissions counted with fences (Turnip on Android)
+        run: |
+          clang -std=gnu11 -O1 -pthread tools/test_vk_fence_seq.c -o build/test-vk-fence-seq
+          build/test-vk-fence-seq
       - name: Shader translator instruction semantics
         run: tools/test_translate_ops.sh
       - name: Shader translator control flow (MSL, GLSL, structured GLSL)
