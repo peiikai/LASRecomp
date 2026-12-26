@@ -2595,8 +2595,9 @@ extern "C" void launcher_run(const char *root) {
     plat_touch_shortcuts_sync();  // (seeds added or deleted outside the app since the last run)
 #endif
     static bool update_checked;  // (once per launch, not again after a "Title screen" reboot)
-    if (!update_checked && !getenv("LARECOMP_NO_UPDATE_CHECK")) {
-        update_checked = true;
+    bool update_check = !update_checked && g_settings.check_updates && !getenv("LARECOMP_NO_UPDATE_CHECK");
+    update_checked = true;  // (turned on later: from the next launch)
+    if (update_check) {
         pthread_t t;
         if (pthread_create(&t, NULL, update_thread, NULL) == 0) pthread_detach(t);
     }
@@ -2844,7 +2845,7 @@ extern "C" void launcher_run(const char *root) {
         // (not while the start screen is skipped: its window would come up over the game. Return to Launcher starts it)
         static bool sparkle_once;
         if (!sparkle_once && !g_prep_only && (update_channel_on() || getenv("LARECOMP_SPARKLE_FEED")) &&
-            !getenv("LARECOMP_NO_UPDATE_CHECK"))
+            g_settings.check_updates && !getenv("LARECOMP_NO_UPDATE_CHECK"))
             sparkle_start(true);
         if (!g_prep_only) sparkle_once = true;
     }

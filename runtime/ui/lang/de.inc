@@ -2267,6 +2267,8 @@
 {"Interface", "Oberfläche"},
 {"Notifications", "Benachrichtigungen"},
 {"Choose which notifications are shown.", "Wähle, welche Benachrichtigungen angezeigt werden."},
+{"Check for ReAwakening Updates", "Nach ReAwakening-Updates suchen"},
+{"Checks GitHub releases for a new ReAwakening version on startup.", "Sucht beim Start in den GitHub-Releases nach einer neuen ReAwakening-Version."},
 {"Enable Discord Rich Presence", "Discord Rich Presence aktivieren"},
 {"Shows on Discord that you're playing ReAwakening.", "Zeigt auf Discord, dass du ReAwakening spielst."},
 {"Some", "Einige"},

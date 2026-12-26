@@ -2267,6 +2267,8 @@
 {"Interface", "介面"},
 {"Notifications", "通知"},
 {"Choose which notifications are shown.", "選擇要顯示的通知。"},
+{"Check for ReAwakening Updates", "檢查 ReAwakening 更新"},
+{"Checks GitHub releases for a new ReAwakening version on startup.", "啟動時在 GitHub 發佈頁檢查 ReAwakening 是否有新版本。"},
 {"Enable Discord Rich Presence", "啟用 Discord Rich Presence"},
 {"Shows on Discord that you're playing ReAwakening.", "在 Discord 上顯示你正在玩 ReAwakening。"},
 {"Some", "部分"},

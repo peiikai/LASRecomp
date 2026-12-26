@@ -2267,6 +2267,8 @@
 {"Interface", "インターフェース"},
 {"Notifications", "通知"},
 {"Choose which notifications are shown.", "表示する通知を選びます。"},
+{"Check for ReAwakening Updates", "ReAwakeningのアップデートを確認"},
+{"Checks GitHub releases for a new ReAwakening version on startup.", "起動時にGitHubのリリースでReAwakeningの新しいバージョンを確認します。"},
 {"Enable Discord Rich Presence", "Discord Rich Presenceを有効にする"},
 {"Shows on Discord that you're playing ReAwakening.", "ReAwakeningをプレイ中であることをDiscordに表示します。"},
 {"Some", "一部"},
