@@ -262,6 +262,7 @@ All of these write to the log (`lasrecomp.log` in the data folder, or the run's 
 | `LARECOMP_ACH_KILL` | `frame:key,...` (key in hex) | Remove those placed actors through the game's own kill at that frame (tests the event challenges). |
 | `LARECOMP_LOG_INTERVAL` | 1 | Log each change of the game's present interval (its 60 / 30 fps mode). |
 | `LARECOMP_LOG_DYNRES` | 1 | Log every dynamic resolution decision, not only the steps. |
+| `LARECOMP_DYN_FULL` | factor | Dynamic resolution's full size is this times the display's (1.5: a phone that holds 60 at native works as a slower one does). For Dynamic's tests on a fast device. |
 | `LARECOMP_LOG_SHARP_UI` | 1 | Log every frame's sharp UI step (the scene upscaled before the HUD) and the sizes it goes by. |
 | `LARECOMP_LOG_WEATHER` | 1 | Log the weather cycle's clock stopping and going on. |
 | `LARECOMP_LOG_TRACKER` | 1 | Log the Tracker's state for each check, and what the ones out of reach still need, once after each update. |

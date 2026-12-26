@@ -579,7 +579,7 @@ void pace_frame(void) {
             "quarters: not holding (yet)\n", nover, nbusy, quarters);
     }
     // Resolution first (see above): Dynamic above its floor takes the GPU's frames; the CPU's hold here at any factor
-    extern int output_scale_dynamic_state(void);  // output_scale.c: 0 off, 1 at its floor, 2 above it (tools/test_pace.c: the case's)
+    extern int output_scale_dynamic_state(void);  // output_scale.c: 0 off, 1 at its floor, 2 above it, 3 held by the menu (tools/test_pace.c: the case's)
     int dyn = output_scale_dynamic_state();
     bool dyn_first = dyn == 2 && ncpu < 12;
     if (!pace_slow && nover >= 12 && med >= 13.0f && quarters == 4 && dyn_first && !dyn_said) {
@@ -603,7 +603,7 @@ void pace_frame(void) {
         trying = false;
         LOG("[pace] frames don't fit 60 fps (%d of the last 60 over 16.2 ms busy or shown late, %d by busy time, %d by CPU time, "
             "median %.1f%s): holding the game's 30 fps mode%s%s\n", nover, nbusy, ncpu, med, g,
-            ncpu >= 12 ? " - the CPU's" : dyn == 1 ? " - dynamic resolution at its floor" : "", backoff > 1 ? " (backing off)" : "");
+            ncpu >= 12 ? " - the CPU's" : dyn == 1 ? " - dynamic resolution at its floor" : dyn == 3 ? " - dynamic resolution held by the menu" : "", backoff > 1 ? " (backing off)" : "");
     } else if (pace_slow) {
         float peak = 0;
         for (int i = 0; i < 60; i++) peak = recent[i] > peak ? recent[i] : peak;

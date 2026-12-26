@@ -19,7 +19,8 @@ void output_scale_estimate(double dw, double dh, bool reshape_allowed, double *s
 double output_scale_dynamic_factor(void);
 // Dynamic resolution for the frame pacer (pace.c "Resolution first"): 0 off (a fixed resolution, or pinned for a test),
 // 1 on with nothing lower to try (at its floor, the Minimum resolution; or holding a frame rate itself: 60 out of reach),
-// 2 on and above it (a step down is still possible)
+// 2 on and above it (a step down is still possible), 3 on but held by the menu (open, or its second after: Dynamic decides
+// nothing then, so the pacer's hold is as with Dynamic off)
 int output_scale_dynamic_state(void);
 // The size the game's frames are drawn at now (pixels: the render scale x 1920x1080); the FPS counter shows it with Dynamic
 void output_scale_render_size(int *w, int *h);
