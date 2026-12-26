@@ -143,7 +143,7 @@ void opt_begin(const char *id, float scale, bool split) {
 
 void opt_section(const char *title) {
     if (g_collect) return;
-    std::string t = i18n_upper(L(title));
+    std::string t = i18n_visual(i18n_upper(L(title)).c_str());
     if (ImGui::GetCursorPosY() > ImGui::GetStyle().WindowPadding.y + 1) ImGui::Dummy(ImVec2(0, 10 * g_scale));
     ImGui::TextColored(plastic_col(plastic_theme().section), "%s", t.c_str());
 }
@@ -159,7 +159,7 @@ static float g_value_x, g_value_cy;
 void opt_last_value_pos(float *x, float *cy) { *x = g_value_x, *cy = g_value_cy; }
 static int row(const char *label, const std::string &value_en, bool changed, const char *desc_en, bool upper = true,
                bool arrows = false, bool chevron = false) {
-    const std::string &value = g_value_shown ? value_en : L_line(value_en);
+    const std::string value = i18n_visual((g_value_shown ? value_en : L_line(value_en)).c_str());  // (Arabic: as drawn)
     const char *desc = L(desc_en);
     std::string needs;  // (greyed out by a row above: "Needs <parent>." first)
     if (!g_next_needs.empty() && g_next_disabled) {
@@ -196,6 +196,7 @@ static int row(const char *label, const std::string &value_en, bool changed, con
     // wider than half the card goes on a line of its own under the description, and the description takes the width
     const float dscale = 0.8f, cfs = ImGui::GetFontSize();
     float card_pad = 24 * g_scale, desc_w = 0, desc_h = 0;
+    std::string desc_card;
     bool value_below = false;
     if (cards) {
         float vw = value.empty() ? 0 : ImGui::CalcTextSize(value.c_str()).x;
@@ -204,7 +205,10 @@ static int row(const char *label, const std::string &value_en, bool changed, con
         float room = w - 2 * card_pad - 16 * g_scale - 14 * g_scale;  // (the value's own right pad)
         value_below = vw > 0 && vw + cfs > room * 0.5f && desc && *desc;
         desc_w = value_below || vw <= 0 ? room : room - vw - cfs;
-        if (desc && *desc) desc_h = ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize() * dscale, FLT_MAX, desc_w, desc).y;
+        if (desc && *desc) {
+            desc_card = i18n_visual(desc, ImGui::GetFontSize() * dscale, desc_w);  // (Arabic: joined, lines in visual order)
+            desc_h = ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize() * dscale, FLT_MAX, desc_w, desc_card.c_str()).y;
+        }
         h = ImGui::GetFontSize() * 1.3f + desc_h + 26 * g_scale + (value_below ? cfs * 1.4f : 0);
     }
     if (g_child_depth) g_rail_end = p.y + h * 0.5f - 1 * g_scale;  // (opt_child_begin's line: down to this row's middle)
@@ -313,7 +317,7 @@ static int row(const char *label, const std::string &value_en, bool changed, con
     plastic_pill(dl, ImVec2(p.x + 3 * g_scale, p.y + 1 * g_scale), ImVec2(p.x + w - 8 * g_scale, p.y + h - 3 * g_scale),
                  cards ? fminf(h * 0.5f, fs * 0.9f) : h * 0.5f, col, dep, sel || button ? 1.0f : 0.6f, g_scale, sel && !off);
     float lpad = cards ? card_pad : h * 0.66f;  // (the label clear of the pill's rounded end)
-    std::string t = upper && !cards ? i18n_upper(label_shown) : std::string(label_shown);
+    std::string t = i18n_visual((upper && !cards ? i18n_upper(label_shown) : std::string(label_shown)).c_str());
     float ty = p.y + (h - fs) * 0.5f - 1 * g_scale;
     if (value_below) ty = p.y + h - fs * 1.4f - 12 * g_scale;  // (the value's own line, at the card's foot)
     bool light = !off && (sel || button);
@@ -322,9 +326,11 @@ static int row(const char *label, const std::string &value_en, bool changed, con
     if (cards) {  // (the label at the card's top, its description under it; a row's label: below, clear of the value)
         float top = p.y + 12 * g_scale;
         dl->AddText(ImVec2(p.x + lpad, top), label_col, t.c_str());
-        if (desc_h > 0)
-            dl->AddText(ImGui::GetFont(), fs * dscale, ImVec2(p.x + lpad, top + fs * 1.2f),
-                        (label_col & 0x00FFFFFFu) | ((off ? 0x90u : 0xB8u) << 24), desc, NULL, desc_w);
+        ImU32 dcol = (label_col & 0x00FFFFFFu) | ((off ? 0x90u : 0xB8u) << 24);
+        if (desc_h > 0 && i18n_has_rtl(desc))  // (Arabic: joined, a right-to-left line against the right)
+            i18n_text_rtl(dl, ImGui::GetFont(), fs * dscale, ImVec2(p.x + lpad, top + fs * 1.2f), dcol, desc, desc_w);
+        else if (desc_h > 0)
+            dl->AddText(ImGui::GetFont(), fs * dscale, ImVec2(p.x + lpad, top + fs * 1.2f), dcol, desc_card.c_str(), NULL, desc_w);
     }
     float right = p.x + w - pad - 14 * g_scale;  // (the value's right edge)
     ImU32 ac = off ? pt.text_dim : light ? on_col : pt.arrow;  // (arrows, chevron)
@@ -676,7 +682,14 @@ void opt_desc_text(void) {
     }
     ImGui::SetWindowFontScale(1.3f);  // (the description reads at a glance)
     ImGui::PushTextWrapPos(0);
-    ImGui::TextUnformatted(g_desc_shown.c_str());
+    if (i18n_has_rtl(g_desc_shown.c_str())) {  // (Arabic: joined, lines in visual order, a right-to-left one on the right)
+        float fs = ImGui::GetFontSize(), w = ImGui::GetContentRegionAvail().x;
+        ImVec2 at = ImGui::GetCursorScreenPos();
+        const char *d = g_desc_shown.c_str();
+        i18n_text_rtl(ImGui::GetWindowDrawList(), ImGui::GetFont(), fs, at, ImGui::GetColorU32(ImGuiCol_Text), d, w);
+        ImGui::Dummy(ImVec2(w, fs * (float)i18n_visual_lines(d, fs, w).size()));
+    } else
+        ImGui::TextUnformatted(g_desc_shown.c_str());
     ImGui::PopTextWrapPos();
     ImGui::SetWindowFontScale(1.0f);
 }

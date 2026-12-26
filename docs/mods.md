@@ -41,7 +41,8 @@ My Mod/
 }
 ```
 
-- `name`: shown in the list. Without it, the folder's name is used.
+- `name`: shown in the list. Without it, the folder's name is used. Names and descriptions can be in any language the menus
+  have a font for, Arabic included (joined and right to left).
 - `game`: the game versions the mod is made for. On any other version the mod is listed as "Not used" and isn't
   loaded. Leave it out if the mod works on every version.
 - `gameplay`: true if the mod changes how the game plays, not only how it looks or sounds.

@@ -311,6 +311,21 @@ const FontPick k_korean[] = {{"/System/Library/Fonts/AppleSDGothicNeo.ttc", 4}, 
                              {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 1},
                              {"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 1}, {}};
 
+// Arabic (a mod's name or description): a font with the joined letters in its character map (U+FB50 to U+FEFC), which
+// the text is drawn with (i18n_rtl.mm); many system Arabic fonts (Geeza Pro, SF Arabic) reach them only through OpenType
+const FontPick k_arabic[] = {{"/System/Library/Fonts/Supplemental/Arial Bold.ttf", 0},
+                             {"/System/Library/Fonts/Supplemental/Arial.ttf", 0},
+                             {"C:/Windows/Fonts/arialbd.ttf", 0}, {"C:/Windows/Fonts/arial.ttf", 0},
+                             {"/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0},
+                             {"/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", 0},
+                             {"/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf", 0}, {"@DejaVuSans.ttf", 0}, {}};
+// a script's letters come from its own font wherever that font is there: Cyrillic from a CJK font is full-width and
+// spaced out, kana from the Korean font spaced too
+bool is_cyrillic(unsigned c) { return c >= 0x0400 && c <= 0x052F; }
+bool is_kana(unsigned c) { return (c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF); }
+bool is_hangul(unsigned c) { return (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F) || (c >= 0xAC00 && c <= 0xD7AF); }
+bool is_arabic(unsigned c) { return (c >= 0x0600 && c <= 0x06FF) || (c >= 0xFB50 && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF); }
+
 bool pick(const FontPick *list, FontFile *out, int *face) {
     for (const FontPick *f = list; f->path; f++) {
         const char *path = f->path;
@@ -372,6 +387,8 @@ void i18n_glyph_text(const char *s) {
     if (!s || !*s) return;
     const std::vector<bool> &set = base_set(i18n_lang());
     bool added = false;
+    std::string joined = i18n_rtl_glyphs(s);  // (Arabic: drawn with its joined forms, not the letters it's typed with)
+    if (!joined.empty()) s = joined.c_str();
     for (const char *p = s; *p;) {
         unsigned c = 0;
         int n = ImTextCharFromUtf8(&c, p, NULL);
@@ -400,10 +417,60 @@ void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel, bool other_scri
     if (own) order[n++] = own;
     for (const FontPick *f : {k_cyrillic, k_japanese, k_hans, k_hant, k_korean})
         if (f != own) order[n++] = f;
+    // Arabic first, for its own glyphs only (no other font here draws the joined forms; Arial's Latin and Cyrillic
+    // stay out of the menus), about the size of the Latin letters next to it
+    {
+        static std::vector<ImWchar> ar;
+        std::vector<ImWchar> r;
+        const ImWchar *all = i18n_glyph_ranges();
+        for (const ImWchar *q = all; q[0]; q += 2)
+            for (unsigned c = q[0]; c <= q[1]; c++) {
+                if (!is_arabic(c)) continue;
+                if (!r.empty() && r.back() == (ImWchar)(c - 1)) r.back() = (ImWchar)c;
+                else r.push_back((ImWchar)c), r.push_back((ImWchar)c);
+            }
+        FontFile ff;
+        int face;
+        if (!r.empty() && pick(k_arabic, &ff, &face)) {
+            r.push_back(0);
+            if (!ar.empty()) g_retired.push_back(std::move(ar));  // (an atlas keeps the pointer until it's cleared)
+            ar = std::move(r);
+            ImFontConfig cfg;
+            cfg.MergeMode = true;
+            cfg.FontDataOwnedByAtlas = false;
+            cfg.FontNo = face;
+            cfg.OversampleH = 1;
+            cfg.PixelSnapH = true;
+            float r2 = (1 - (1 - rel) * 0.4f) * 0.9f;  // (Arial's Arabic stands taller than Baloo 2's Latin)
+            cfg.GlyphOffset.y = 0;
+            atlas->AddFontFromMemoryTTF(ff.data, ff.size, size * r2, &cfg, ar.data());
+        }
+    }
+    bool have[3];  // (a script's own font found: k_cyrillic, k_japanese, k_korean)
+    {
+        FontFile ff;
+        int face;
+        have[0] = pick(k_cyrillic, &ff, &face), have[1] = pick(k_japanese, &ff, &face), have[2] = pick(k_korean, &ff, &face);
+    }
+    static std::vector<ImWchar> own_ranges[5];  // (per merged font: the glyphs left to it)
+    const ImWchar *all = i18n_glyph_ranges();
     for (int i = 0; i < n; i++) {
         FontFile ff;
         int face;
         if (!pick(order[i], &ff, &face)) continue;
+        std::vector<ImWchar> g;
+        for (const ImWchar *q = all; q[0]; q += 2)
+            for (unsigned c = q[0]; c <= q[1]; c++) {
+                if ((is_cyrillic(c) && have[0] && order[i] != k_cyrillic) || (is_kana(c) && have[1] && order[i] != k_japanese) ||
+                    (is_hangul(c) && have[2] && order[i] != k_korean) || is_arabic(c))
+                    continue;
+                if (!g.empty() && g.back() == (ImWchar)(c - 1)) g.back() = (ImWchar)c;
+                else g.push_back((ImWchar)c), g.push_back((ImWchar)c);
+            }
+        if (g.empty()) continue;
+        g.push_back(0);
+        if (!own_ranges[i].empty()) g_retired.push_back(std::move(own_ranges[i]));  // (an atlas keeps the pointer)
+        own_ranges[i] = std::move(g);
         ImFontConfig cfg;
         cfg.MergeMode = true;
         cfg.FontDataOwnedByAtlas = false;  // (mapped: font_file)
@@ -413,6 +480,7 @@ void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel, bool other_scri
         // a script's own font a little smaller than its size: CJK fonts fill their em, Baloo 2 doesn't (Cyrillic's
         // letters are Latin-sized: nearly the same size, on the same baseline)
         float r = order[i] == k_cyrillic ? 1 - (1 - rel) * 0.4f : rel;
+        float r_own = r;  // (before the smaller size for another script: what the glyphs are moved down by)
         // another script than the menus' (a mod's name, a language's name) next to Latin capitals: CJK glyphs fill
         // their em, capitals don't - about the capitals' size (the Korean font draws its glyphs smaller already)
         // (only where the menus are Latin or Cyrillic: in a CJK language one name's glyphs come from its own font and
@@ -422,8 +490,10 @@ void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel, bool other_scri
         // in Korean the hanja come from the Korean font, which draws them smaller: a name's other CJK glyphs to its size
         else if (other_scripts_small && own == k_korean && order[i] != k_korean && order[i] != k_cyrillic)
             r *= K_OTHER_IN_KO;
-        cfg.GlyphOffset.y = order[i] == k_cyrillic ? 0 : size * (1 - r) * 0.35f;
-        atlas->AddFontFromMemoryTTF(ff.data, ff.size, size * r, &cfg, i18n_glyph_ranges());
+        // (down to the Latin letters' line by the size taken off a font that fills its em; not by the smaller size for
+        // another script next to Latin capitals, whose glyphs then centre on the capitals - they sat 2-3 px low)
+        cfg.GlyphOffset.y = order[i] == k_cyrillic ? 0 : size * (1 - r_own) * 0.35f;
+        atlas->AddFontFromMemoryTTF(ff.data, ff.size, size * r, &cfg, own_ranges[i].data());
     }
 }
 
