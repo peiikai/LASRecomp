@@ -2316,7 +2316,6 @@
 {"No romfs folder in this zip.", "此 zip 中没有 romfs 文件夹。"},
 {"A mod with this name is already there.", "已有同名模组。"},
 {"Couldn't add the mod.", "无法添加模组。"},
-{"Adding a zip isn't supported here yet.", "此处暂不支持添加 zip。"},
 // saves manager: one list to tick, saves placed in their own slots
 {"There are no saves of this game in those files.", "这些文件中没有本游戏的存档。"},
 {"Your saves, with the seeds they use, in one file.", "你的存档及其使用的种子，合成一个文件。"},

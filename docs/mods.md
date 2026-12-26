@@ -6,8 +6,8 @@ A mod changes files the game reads: textures, models, music, text. You set mods 
 ## For players
 
 - **Add a mod:** Mods > Add mod... and pick its .zip, or put the mod's folder in the `mods` folder (Mods > Open mods
-  folder). It goes to the top of the list, turned on. Adding a .zip works on macOS, Windows and Linux for now. On
-  Android, iPhone and iPad, put the folder in `mods` in the data folder (see "Where files live" in the README).
+  folder). It goes to the top of the list, turned on. On Android, iPhone and iPad, Add mod... opens the system's
+  file picker; the folder can also go into `mods` in the data folder by hand (see "Where files live" in the README).
 - **Turn it on or off, or change the order:** pick the mod in the list. When two mods change the same file, the one
   higher in the list wins. The mod's description says which mods it overlaps with.
 - **Remove it:** pick the mod, then Remove. This deletes its folder.

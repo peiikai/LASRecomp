@@ -187,7 +187,6 @@ int main(void) {
     unsetenv("LARECOMP_NO_MODS");
 #endif
 
-#if LARECOMP_IOSEXPORT
     char why[256];
     CHECK(mods_add_zip("good.zip", why, sizeof why), "good.zip: %s", why);
     CHECK(find("Cool Mod") == 0 && mods_at(0)->on && exists("mods/Cool Mod/romfs/region_common/w.bin"),
@@ -244,7 +243,6 @@ int main(void) {
     struct dirent *e;
     while (dd && (e = readdir(dd))) CHECK(strncmp(e->d_name, ".adding", 7), "left over: %s", e->d_name);
     if (dd) closedir(dd);
-#endif
 
     // the romfs folder in any case, the shallowest one
     put("mods/f/Some Mod/ROMFS/region_common/f.bin", "f");
