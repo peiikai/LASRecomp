@@ -2316,7 +2316,6 @@
 {"No romfs folder in this zip.", "В этом zip нет папки romfs."},
 {"A mod with this name is already there.", "Мод с таким именем уже есть."},
 {"Couldn't add the mod.", "Не удалось добавить мод."},
-{"Adding a zip isn't supported here yet.", "Здесь пока нельзя добавить zip."},
 // saves manager: one list to tick, saves placed in their own slots
 {"There are no saves of this game in those files.", "В этих файлах нет сохранений этой игры."},
 {"Your saves, with the seeds they use, in one file.", "Ваши сохранения вместе с их сидами в одном файле."},

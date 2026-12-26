@@ -2316,7 +2316,6 @@
 {"No romfs folder in this zip.", "この zip には romfs フォルダがありません。"},
 {"A mod with this name is already there.", "同じ名前の MOD がすでにあります。"},
 {"Couldn't add the mod.", "MOD を追加できませんでした。"},
-{"Adding a zip isn't supported here yet.", "ここではまだ zip を追加できません。"},
 // saves manager: one list to tick, saves placed in their own slots
 {"There are no saves of this game in those files.", "それらのファイルにこのゲームのセーブデータはありません。"},
 {"Your saves, with the seeds they use, in one file.", "セーブデータを、使っているシードと一緒に1つのファイルにまとめます。"},

@@ -39,6 +39,11 @@ bool android_fetch(const char *url, const char *out, const char *user_agent);
 bool android_pick_saves(void (*done)(const char *const *files));
 bool android_export_saves(const char *local, const char *name, void (*done)(int result));
 
+// Mods (runtime/ui/mods_ui.mm, Add mod...): the system's file picker for one mod .zip. copying() on another thread
+// once a file was picked and its copy starts (a big mod takes a while); done(path) on another thread with the local
+// copy in the cache (the caller removes it), "" when cancelled, NULL when it couldn't be copied. false: no picker.
+bool android_pick_mod_zip(void (*copying)(void), void (*done)(const char *path));
+
 #ifdef __cplusplus
 }
 #endif
