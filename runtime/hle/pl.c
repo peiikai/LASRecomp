@@ -17,6 +17,10 @@
 //     font from the same universal-design gothic family as UD Shin Go. (Skipped for Russian like the other Japanese
 //     gothics.) In the Latin-script languages its Latin letters are narrowed to the console font's widths
 //     (narrow_latin, issue #1026).
+//  4b. Chinese / Korean (their types, and Standard in a game played in that language), last: Noto Sans SC / TC / KR
+//     shipped with the app (third_party/fonts/NotoSansCJK, SIL OFL), TrueType subsets of the common characters
+//     (tools/make_cjk_fonts.py). Android's own CJK fonts have CFF outlines, which the game's font engine can't
+//     use, and iOS can't read the system's: without these Korean showed only "?" and Chinese some (issue #1099).
 //  5. Standard only: DejaVu Sans shipped with the app (third_party/fonts/DejaVu, free license), for systems with none
 //     of the above (Bazzite / Fedora Atomic have no DejaVu - issue #37).
 // On those same platforms a substitute (anything but the console's own files) gets the console font's OS/2 Windows
@@ -369,6 +373,17 @@ static int load_one_ex(const char *path, Font *ft, bool check, bool narrow) {
     return 1;
 }
 
+// The bundled Noto Sans subsets (4b above), named "@<file>" in the chains: the app's own copy (rt_resource)
+#define NOTO_SC "@NotoSansSC-Regular-Subset.ttf"
+#define NOTO_TC "@NotoSansTC-Regular-Subset.ttf"
+#define NOTO_KR "@NotoSansKR-Regular-Subset.ttf"
+static int load_chain_font(const char *f, Font *ft, bool check) {
+    if (f[0] != '@') return load_one_checked(f, ft, check);
+    char dev[200], path[1100];
+    snprintf(dev, sizeof dev, "third_party/fonts/NotoSansCJK/%s", f + 1);
+    return rt_resource(f + 1, dev, path, sizeof path) && load_one_checked(path, ft, check);
+}
+
 static int g_fonts_loaded;
 RT_ON_RESET(pl_reset) { g_fonts_loaded = 0; memset(fonts, 0, sizeof fonts); }  // (they were in the HLE heap)
 
@@ -393,7 +408,7 @@ static void load_fonts(void) {
                                         "/System/Library/Fonts/Supplemental/Hiragino Sans GB.ttc",
                                         "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf",
                                         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-                                        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", NULL};
+                                        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", NOTO_SC, NULL};
     static const char *const zh_cn_ext[] = {"fonts/nintendo_udsg-r_ext_zh-cn_003.bfttf",
                                             "fonts/nintendo_udsg-r_ext_zh-cn_003.ttf", NULL};
     static const char *const zh_tw[] = {"fonts/nintendo_udjxh-db_zh-tw_003.bfttf",
@@ -401,11 +416,11 @@ static void load_fonts(void) {
                                         // (PingFang carries both, but a collection copies only face 0 out: Simplified)
                                         "/System/Library/Fonts/PingFang.ttc",
                                         "/System/Library/Fonts/Supplemental/Songti.ttc",
-                                        "/usr/share/fonts/truetype/arphic/uming.ttc", NULL};
+                                        "/usr/share/fonts/truetype/arphic/uming.ttc", NOTO_TC, NULL};
     static const char *const ko[] = {"fonts/nintendo_udsg-r_ko_003.bfttf", "fonts/nintendo_udsg-r_ko_003.ttf",
                                      "/System/Library/Fonts/AppleSDGothicNeo.ttc", "C:/Windows/Fonts/malgun.ttf",
                                      "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
-                                     "/usr/share/fonts/nanum/NanumGothic.ttf", NULL};
+                                     "/usr/share/fonts/nanum/NanumGothic.ttf", NOTO_KR, NULL};
     static const char *const ext[] = {"fonts/nintendo_ext_003.bfttf", "fonts/nintendo_ext_003.ttf", NULL};
     static const char *const *const chains[N_FONT_TYPES] = {std, zh_cn, zh_cn_ext, zh_tw, ko, ext};
     // Standard's substitutes for a game in Chinese / Korean, ahead of the Japanese gothics: that language's own
@@ -418,12 +433,12 @@ static void load_fonts(void) {
                                             "/System/Library/Fonts/Supplemental/Hiragino Sans GB.ttc",
                                             "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf",
                                             "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-                                            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", NULL};
+                                            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", NOTO_SC, NULL};
     static const char *const std_zh_tw[] = {"C:/Windows/Fonts/msjh.ttc", "/usr/share/fonts/truetype/arphic/uming.ttc",
-                                            NULL};
+                                            NOTO_TC, NULL};
     static const char *const std_ko[] = {"/System/Library/Fonts/AppleSDGothicNeo.ttc", "C:/Windows/Fonts/malgun.ttf",
                                          "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
-                                         "/usr/share/fonts/nanum/NanumGothic.ttf", NULL};
+                                         "/usr/share/fonts/nanum/NanumGothic.ttf", NOTO_KR, NULL};
     extern const char *settings_language(void);
     const char *lang = settings_language();
     bool cyrillic = !strcmp(lang, "ru");
@@ -470,7 +485,7 @@ static void load_fonts(void) {
             // Standard in Chinese / Korean, once the console's own files are passed: that language's system font
             if (t == F_STD && std_native && !own && i && strncmp(chains[t][i - 1], "fonts/", 6) == 0) {
                 for (size_t k = 0; !fonts[t].addr && std_native[k]; k++)
-                    load_one_checked(std_native[k], &fonts[t], true);
+                    load_chain_font(std_native[k], &fonts[t], true);
                 if (fonts[t].addr) break;
             }
             // Standard, before the OS's fonts where none is known: the bundled BIZ UDPGothic (a Japanese gothic
@@ -480,7 +495,7 @@ static void load_fonts(void) {
                 load_one_ex(bundled, &fonts[t], true, latin_script))
                 break;
             if (t == F_STD && cyrillic && (strstr(f, "/System/Library/Fonts/ヒラギノ") || strstr(f, "YuGoth"))) continue;
-            load_one_checked(f, &fonts[t], !own);
+            load_chain_font(f, &fonts[t], !own);
         }
     }
     if (!fonts[F_STD].addr && rt_resource("DejaVuSans.ttf", "third_party/fonts/DejaVu/DejaVuSans.ttf", bundled, sizeof bundled))

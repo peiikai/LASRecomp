@@ -87,9 +87,11 @@ static void test_same(void) {
     }
 }
 
-static uint64_t merge_ref(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {  // exec.c rs_merge_bytes
-    uint64_t n = 0;
-    for (uint64_t i = 0; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+static uint64_t merge_ref(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {  // exec.c rs_merge_words
+    uint64_t n = 0, i = 0;
+    for (; i + 4 <= size; i += 4)
+        if (memcmp(c + i, p + i, 4) && !memcmp(o + i, p + i, 4)) { memcpy(o + i, c + i, 4); n += 4; }
+    for (; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
     return n;
 }
 static void test_merge(void) {
@@ -104,7 +106,7 @@ static void test_merge(void) {
             if (!rnd(rate * 2)) o[k] = (uint8_t)rnd64();
         }
         memcpy(want, o, n);
-        uint64_t w = merge_ref(want, c, p, n), got = avx512_merge_bytes(o, c, p, n);
+        uint64_t w = merge_ref(want, c, p, n), got = avx512_merge_words(o, c, p, n);
         CHECK(w == got && !memcmp(want, o, n), "merge of %u bytes: %llu taken, not %llu", n, (unsigned long long)got, (unsigned long long)w);
     }
 }

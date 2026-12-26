@@ -31,6 +31,7 @@
 
 #include "imgui.h"
 #include "../plastic.h"
+#include "../i18n.h"
 #include "../../game_addresses.h"
 
 extern "C" {
@@ -597,8 +598,8 @@ static const char *icon_of(int ctx, int i) {
 }
 
 static const char *hint(int ctx, int i) {
-    if (ctx == X_ITEMS) return i == C_X || i == C_Y ? "Equip" : i == C_B ? "Back" : NULL;
-    if (ctx == X_MAP) return i == C_B ? "Back" : NULL;
+    if (ctx == X_ITEMS) return i == C_X || i == C_Y ? L("Equip") : i == C_B ? L("Back") : NULL;
+    if (ctx == X_MAP) return i == C_B ? L("Back") : NULL;
     return NULL;
 }
 
@@ -858,13 +859,19 @@ extern "C" void touch_draw(ImDrawList *dl, float w, float h, ImFont *font, ImFon
     }
     int ts = ctx == X_TITLE && !g_editing ? title_screen() : 0;
     if (ts == 1 || (ts == 2 && !g_file_picked)) {  // what a tap does (past the file select: the game's own)
-        const char *t = ts == 2 ? "Tap a file to play" : "Tap to start";
+        const char *t = ts == 2 ? L("Tap a file to play") : L("Tap to start");
         // (the title screen: on its "Press L + R")
         float ty = ts == 2 ? h - 40 * tt : h * 0.735f;
         // the menus' own framed panel, solid (over the title's "Press L + R": a tap does that here), the words fading gently
         float fade = 0.72f + 0.28f * (0.5f + 0.5f * sinf((float)ImGui::GetTime() * 6.2831853f / 1.8f));
         const PlasticTheme &pt = plastic_theme();
-        ImVec2 ts_sz = menu_font->CalcTextSizeA(40 * tt, 1e9f, 0, t);
+        float tfs = 40 * tt;  // (the words' size: smaller when a language's words won't fit across the screen)
+        ImVec2 ts_sz = menu_font->CalcTextSizeA(tfs, 1e9f, 0, t);
+        float tmax = w - 2 * (40 + 16) * tt;
+        if (ts_sz.x > tmax && tmax > 0) {
+            tfs *= tmax / ts_sz.x;
+            ts_sz = menu_font->CalcTextSizeA(tfs, 1e9f, 0, t);
+        }
         float bx = fmaxf(ts_sz.x * 0.5f + 40 * tt, ts == 1 ? h * 0.175f : 0.0f), by = fmaxf(ts_sz.y * 0.5f + 16 * tt, ts == 1 ? h * 0.062f : 0.0f);
         if (ty + by > h - 8 * tt) ty = h - 8 * tt - by;
         ImVec2 b0(w * 0.5f - bx, ty - by), b1(w * 0.5f + bx, ty + by);
@@ -874,7 +881,7 @@ extern "C" void touch_draw(ImDrawList *dl, float w, float h, ImFont *font, ImFon
         plastic_add(dl, b0, b1, 26 * k, p1, PK_SLAB, 14 * k, 0.3f, p2, 0, pt.mottle * tt);
         plastic_add(dl, ImVec2(b0.x + in, b0.y + in), ImVec2(b1.x - in, b1.y - in), 20 * k, pt.frame, PK_RING, 7 * k, 1.0f, pt.frame_inner, fw);
         g_title_box = true;
-        label_text(dl, menu_font, 40 * tt, ImVec2(w * 0.5f, ty), t, col(255, 255, 255, fade), true);
+        label_text(dl, menu_font, tfs, ImVec2(w * 0.5f, ty), t, col(255, 255, 255, fade), true);
     }
     if ((want & 1) && (g_editing || !hidden(C_STICK))) {
         const Control &s = g_ctl[C_STICK];
