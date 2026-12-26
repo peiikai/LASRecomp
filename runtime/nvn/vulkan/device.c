@@ -329,6 +329,19 @@ void vk_log_memory(const char *why) {
             (unsigned long long)(mp->memoryHeaps[i].size >> 20), (unsigned long long)(b[i].budget >> 20),
             (unsigned long long)(b[i].usage >> 20), (unsigned long long)(b[i].statistics.allocationBytes >> 20),
             b[i].statistics.allocationCount);
+    // (Windows) commit charge: ours and the system's against its limit (RAM + page file), and the guest window's part
+    // (peiikai/ReTri#244: the limit ran out after hours of play, then the desktop compositor crashed and the GPU timed out)
+    extern uint64_t kernel_heap_size(void);
+    PlatCommitStats c;
+    uint64_t t0 = plat_now_ns();
+    if (plat_commit_stats(&c, HEAP_BASE, HEAP_BASE + HEAP_MAX))
+        LOG("[mem] commit (%s): ours %llu MB (peak %llu), guest memory %llu MB of it (heap range %llu MB; the game's heap "
+            "is %llu MB), system %llu of %llu MB, first-touch commits refused %llu (error %llu) (%.1f ms)\n", why,
+            (unsigned long long)(c.process >> 20), (unsigned long long)(c.process_peak >> 20),
+            (unsigned long long)(c.guest >> 20), (unsigned long long)(c.guest_heap >> 20),
+            (unsigned long long)(kernel_heap_size() >> 20), (unsigned long long)(c.system >> 20),
+            (unsigned long long)(c.system_limit >> 20), (unsigned long long)c.failed, (unsigned long long)c.failed_error,
+            (plat_now_ns() - t0) / 1e6);
 }
 
 // ---- pipeline cache file
@@ -1993,8 +2006,9 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         frames = 0;
         last_fps_time = now;
     }
-    static double mem_at = 60.0;  // (memory in steady state: a minute in, then every 10 minutes)
-    if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + 600.0; }
+    static double mem_at = 60.0, mem_iv = -1;  // (memory in steady state: a minute in, then every 10 minutes)
+    if (mem_iv < 0) mem_iv = getenv("LARECOMP_MEM_LOG_S") && atof(getenv("LARECOMP_MEM_LOG_S")) > 0 ? atof(getenv("LARECOMP_MEM_LOG_S")) : 600.0;
+    if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + mem_iv; }
 }
 
 // The game thread's side of a present: the frame counters and the per-frame hooks (input, pacing, test hooks).

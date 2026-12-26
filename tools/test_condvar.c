@@ -16,6 +16,9 @@ void rt_fatal_trace(void) { abort(); }
 void rt_fatal_msg(const char *fmt, ...) { (void)fmt; abort(); }
 void plat_thread_guest(int prio) { (void)prio; abort(); }
 void plat_commit(uint64_t addr, uint64_t size) { abort(); }
+#ifdef _WIN32
+void plat_decommit(uint64_t addr, uint64_t size) { abort(); }  // (kernel.c's unmap; inline elsewhere)
+#endif
 const char *plat_symbol(uint64_t pc, uint64_t *offset) { abort(); }
 void plat_print_backtrace(void) { abort(); }
 void crash_handler_install(void) { abort(); }

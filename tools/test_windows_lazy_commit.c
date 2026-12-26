@@ -5,6 +5,8 @@
 #undef NDEBUG
 #include <assert.h>
 #include "../runtime/platform/windows.c"
+#include <fcntl.h>
+#include <io.h>
 
 // The rest of the runtime, which the code under test doesn't reach
 void rt_crash_explain(char *out, size_t n, const char *log_path) { (void)out; (void)n; (void)log_path; abort(); }
@@ -56,6 +58,33 @@ int main(void) {
     assert(!lazy_commit(watched));
     // Outside the window: not ours either
     assert(!lazy_commit(lo + size));
+
+    // The OS doesn't fault into the handler: a file read into, and a write from, untouched guest memory commit it first
+    char path[MAX_PATH], dir[MAX_PATH];
+    assert(GetTempPathA(sizeof dir, dir) && GetTempFileNameA(dir, "lzc", 0, path));
+    int fd = _open(path, _O_RDWR | _O_BINARY);
+    assert(fd >= 0);
+    char data[256], back[256];
+    memset(data, 0x5A, sizeof data);
+    assert(pwrite(fd, data, sizeof data, 0) == sizeof data);
+    uint64_t buf = lo + 3 * COMMIT_CHUNK - 100;  // (across two chunks)
+    assert(pread(fd, (void *)(uintptr_t)buf, sizeof data, 0) == sizeof data);
+    assert(!memcmp((void *)(uintptr_t)buf, data, sizeof data));
+    assert(pwrite(fd, (void *)(uintptr_t)(lo + 5 * COMMIT_CHUNK), sizeof back, 0) == sizeof back);
+    assert(pread(fd, back, sizeof back, 0) == sizeof back && !back[0] && !back[255]);
+    _close(fd);
+    DeleteFileA(path);
+    // Backed runs: only what is committed, and looking commits nothing
+    uint64_t run, page = buf & ~0xFFFull;
+    assert(plat_backed_run(lo, lo + 4 * COMMIT_CHUNK, &run) == page && run == page + 0x2000);
+    assert(plat_backed_run(run, lo + 4 * COMMIT_CHUNK, &run) == lo + 4 * COMMIT_CHUNK);
+    // Decommit gives whole pages back; touched again they read zero
+    PlatCommitStats before, after;
+    assert(plat_commit_stats(&before, lo, lo + size));
+    plat_decommit(page, 0x2000);
+    assert(plat_commit_stats(&after, lo, lo + size) && before.guest - after.guest == 0x2000 && !after.failed);
+    assert(*(volatile uint8_t *)(uintptr_t)buf == 0);
+    assert(plat_reset_guest(lo, lo + size));
 
     g_base = lo;
     g_threads = plat_cpu_count() < 2 ? 2 : plat_cpu_count() > MAX_THREADS ? MAX_THREADS : plat_cpu_count();
