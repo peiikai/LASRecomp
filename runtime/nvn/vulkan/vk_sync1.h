@@ -3,6 +3,7 @@
 // vkQueueSubmit2 and vkCmdWriteTimestamp2. tools/test_vk_sync1.c checks them without a GPU.
 // From mamcjr's LASRecompAndroid (MIT).
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 
 // The stage and access bits below 32 are 1.0's own. The ones above split a 1.0 bit up: that bit stands for them.
@@ -74,12 +75,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL sync1_submit(VkQueue queue, uint32_t n, co
         const VkSemaphoreSubmitInfo *w = &si->pWaitSemaphoreInfos[i];
         wait[i] = w->semaphore, wait_value[i] = w->value, wait_stage[i] = sync1_stages(w->stageMask, false);
     }
-    for (uint32_t i = 0; i < si->signalSemaphoreInfoCount; i++)
+    bool timeline = false;  // (a binary semaphore's value is 0; without a timeline one the driver may not know the structure)
+    for (uint32_t i = 0; i < si->signalSemaphoreInfoCount; i++) {
         sig[i] = si->pSignalSemaphoreInfos[i].semaphore, sig_value[i] = si->pSignalSemaphoreInfos[i].value;
+        timeline |= sig_value[i] != 0;
+    }
+    for (uint32_t i = 0; i < si->waitSemaphoreInfoCount; i++) timeline |= wait_value[i] != 0;
     VkTimelineSemaphoreSubmitInfo tl = {.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
                                         .waitSemaphoreValueCount = si->waitSemaphoreInfoCount, .pWaitSemaphoreValues = wait_value,
                                         .signalSemaphoreValueCount = si->signalSemaphoreInfoCount, .pSignalSemaphoreValues = sig_value};
-    VkSubmitInfo s = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &tl, .waitSemaphoreCount = si->waitSemaphoreInfoCount,
+    VkSubmitInfo s = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = timeline ? &tl : NULL, .waitSemaphoreCount = si->waitSemaphoreInfoCount,
                       .pWaitSemaphores = wait, .pWaitDstStageMask = wait_stage, .commandBufferCount = si->commandBufferInfoCount,
                       .pCommandBuffers = cbs, .signalSemaphoreCount = si->signalSemaphoreInfoCount, .pSignalSemaphores = sig};
     return vkQueueSubmit(queue, 1, &s, fence);
