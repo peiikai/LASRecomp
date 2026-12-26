@@ -112,6 +112,8 @@ static bool g_instance_valid(void) { return g_instance != INVALID_HANDLE_VALUE; 
 #else
 static bool g_instance_valid(void) { return g_instance >= 0; }
 #endif
+// Set when this process's own update took the lock (update_thread): the start screen leaves it alone then
+static std::atomic<bool> g_update_took_lock{false};
 static bool another_copy_has_it_locked(const std::string &dir);
 static bool another_copy_has_it(const std::string &dir) {
     pthread_mutex_lock(&g_instance_lock);
@@ -168,7 +170,6 @@ static void instance_release(void) {
 #endif
     pthread_mutex_unlock(&g_instance_lock);
 }
-static bool g_other_copy;
 // A swap that failed and couldn't be put back: its work folder (old/ and the journal) waits for the next start to undo
 // it, and another try would delete that (update_thread starts by clearing the work folder). Update stays off till then;
 // also when the start's own undo couldn't finish (update_boot: the journal is still there).
@@ -181,7 +182,7 @@ void update_boot(void) {
     if (!app_location(&dir, &name, NULL)) return;
     UpdPaths p{dir};
     if (!upd_exists(p.work())) return;
-    if ((g_other_copy = another_copy_has_it(dir))) {
+    if (another_copy_has_it(dir)) {
         fprintf(stderr, "[update] another copy is running from this folder: it looks after the update\n");
         return;
     }
@@ -202,15 +203,34 @@ void update_boot(void) {
 }
 
 void update_reached_start_screen(void) {
-    static bool once;
-    if (once) return;
-    once = true;
+    // (done once it's decided; a copy that found the lock held by another tries again at its next start screen: the
+    //  game booting after the start screen, or a "Title screen" reboot)
+    static bool done;
+    if (done) return;
     std::string dir, name;
-    if (!app_location(&dir, &name, NULL)) return;
+    if (!app_location(&dir, &name, NULL)) { done = true; return; }
     UpdPaths p{dir};
-    if (g_undo_pending) return;  // (the undo update_boot couldn't finish: the work folder stays for the next start)
-    if (!upd_exists(p.work()) || g_other_copy || another_copy_has_it(dir)) return;  // (already ours from update_boot)
-    upd_commit(p);
+    // (the undo update_boot couldn't finish: the work folder stays for the next start)
+    if (g_undo_pending || !upd_exists(p.work())) { done = true; return; }
+    if (g_update_took_lock) { done = true; return; }  // (this copy's own update: the lock is its own, till it restarts)
+    // (ours already from update_boot, or taken now: a copy that held it at this one's start may have ended since,
+    //  before its start screen, and this copy keeps the update for it)
+    if (another_copy_has_it(dir)) return;
+    done = true;
+    UpdJournal j;
+    bool have = upd_read_journal(p, &j);
+    // Only the version the update installed keeps it: a copy of the old version that was started before the update
+    // and reaches its start screen now must not commit a new version that never got there. "installed" for this
+    // version: it started while another copy held the lock (update_boot left the journal alone) and got here
+    bool ours = !have || j.version == larecomp_version();
+    if (ours || (j.state != "started" && j.state != "installed")) {
+        if (ours && have && j.state == "installed") upd_set_state(p, "started");
+        upd_commit(p);
+    }
+    // Not kept (another version's, swapping, or the journal couldn't be marked): the lock goes. Held, the version
+    // that keeps it would find "another copy" at its start and its start screen, and the next start after this copy
+    // ends would put back a version that ran fine
+    if (upd_exists(p.work())) instance_release();
 }
 
 int update_available(const char **why) {
@@ -299,6 +319,7 @@ static void *update_thread(void *arg) {
         set_status(UPDATE_FAILED, "Another copy of the game is running from this folder. Close it, then try again.");
         return NULL;
     }
+    g_update_took_lock = true;
     upd_remove_tree(p.work());  // (an earlier attempt's leftovers)
     if (upd_mkdir(p.work().c_str()) != 0) return fail("Can't write in the app's folder.");
     const char *base = getenv("LARECOMP_UPDATE_URL");
