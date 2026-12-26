@@ -53,6 +53,8 @@ cp third_party/fonts/HyliaSerif/HyliaSerifBeta-Regular.otf "$APPDIR/usr/bin/"  #
 cp third_party/fonts/HyliaSerif/README.md "$APPDIR/usr/bin/HyliaSerif-README.md"
 cp third_party/fonts/BIZUDPGothic/BIZUDPGothic-Regular.ttf "$APPDIR/usr/bin/"  # (game text font on Linux, OFL)
 cp third_party/fonts/BIZUDPGothic/OFL.txt "$APPDIR/usr/bin/BIZUDPGothic-OFL.txt"
+cp third_party/fonts/NotoSansCJK/NotoSans{KR,SC,TC}-Regular-Subset.ttf "$APPDIR/usr/bin/"  # (Korean, Chinese without a system font, OFL)
+cp third_party/fonts/NotoSansCJK/OFL.txt "$APPDIR/usr/bin/NotoSansCJK-OFL.txt"
 cp third_party/fonts/DejaVu/DejaVuSans.ttf third_party/fonts/DejaVu/DejaVuSans-Bold.ttf "$APPDIR/usr/bin/"  # (last-resort fonts, free license)
 cp third_party/fonts/DejaVu/LICENSE "$APPDIR/usr/bin/DejaVu-LICENSE.txt"
 cp README.md LICENSE THIRD-PARTY-NOTICES.txt "$APPDIR/usr/bin/"  # (the bundled components' licence texts: tools/notices.py)

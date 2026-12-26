@@ -70,19 +70,21 @@ AVX512 bool avx512_same(const void *pa, const void *pb, uint64_t n) {
     return !_mm512_mask_cmpneq_epi8_mask(m, _mm512_maskz_loadu_epi8(m, a + i), _mm512_maskz_loadu_epi8(m, b + i));
 }
 
-// ---- rs_merge_bytes: only the bytes taken are stored, as in the plain loop
-AVX512 uint64_t avx512_merge_bytes(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {
-    uint64_t n = 0;
-    for (uint64_t i = 0; i < size; i += 64) {
-        __mmask64 in = size - i >= 64 ? ~0ull : first_bytes(size - i);
-        __m512i vc = _mm512_maskz_loadu_epi8(in, c + i), vp = _mm512_maskz_loadu_epi8(in, p + i);
-        __mmask64 m = _mm512_mask_cmpneq_epi8_mask(in, vc, vp);
+// ---- rs_merge_words: only the words taken are stored, as in the plain loop (the game may be writing the others)
+AVX512 uint64_t avx512_merge_words(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {
+    uint64_t n = 0, i = 0;
+    for (; i + 4 <= size; i += 64) {
+        uint64_t left = (size - i) / 4;
+        __mmask16 in = left >= 16 ? 0xFFFF : (__mmask16)((1u << left) - 1);
+        __m512i vc = _mm512_maskz_loadu_epi32(in, c + i), vp = _mm512_maskz_loadu_epi32(in, p + i);
+        __mmask16 m = _mm512_mask_cmpneq_epi32_mask(in, vc, vp);
         if (!m) continue;
-        m = _mm512_mask_cmpeq_epi8_mask(m, _mm512_maskz_loadu_epi8(in, o + i), vp);
+        m = _mm512_mask_cmpeq_epi32_mask(m, _mm512_maskz_loadu_epi32(in, o + i), vp);
         if (!m) continue;
-        _mm512_mask_storeu_epi8(o + i, m, vc);
-        n += (uint64_t)_mm_popcnt_u64(m);
+        _mm512_mask_storeu_epi32(o + i, m, vc);
+        n += 4 * (uint64_t)_mm_popcnt_u32(m);
     }
+    for (i = size & ~3ull; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
     return n;
 }
 

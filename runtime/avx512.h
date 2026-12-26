@@ -17,7 +17,7 @@ static inline bool avx512_on(void) { return __builtin_expect(g_avx512, 1); }
 
 uint64_t avx512_hash(const uint8_t *p, uint64_t n);                    // nvn/tex_hash.h tex_hash_full
 bool avx512_same(const void *a, const void *b, uint64_t n);            // !memcmp
-uint64_t avx512_merge_bytes(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size);  // vulkan/exec.c rs_merge_bytes
+uint64_t avx512_merge_words(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size);  // vulkan/exec.c rs_merge_words
 uint32_t avx512_max_index(const void *idx, int bytes, uint32_t n, uint32_t restart);         // vulkan/exec.c max_index_of
 // nvn/tegra.c: block-linear to linear, whole rows of a surface
 void avx512_deswizzle(const uint8_t *src, uint8_t *dst, uint32_t wb, uint32_t hb, uint32_t d, uint32_t bpb, uint32_t bh_log2,
@@ -26,7 +26,7 @@ void avx512_deswizzle(const uint8_t *src, uint8_t *dst, uint32_t wb, uint32_t hb
 static inline bool avx512_on(void) { return false; }
 static inline uint64_t avx512_hash(const uint8_t *p, uint64_t n) { (void)p, (void)n; return 0; }
 static inline bool avx512_same(const void *a, const void *b, uint64_t n) { return !memcmp(a, b, n); }
-static inline uint64_t avx512_merge_bytes(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) { (void)o, (void)c, (void)p, (void)size; return 0; }
+static inline uint64_t avx512_merge_words(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) { (void)o, (void)c, (void)p, (void)size; return 0; }
 static inline uint32_t avx512_max_index(const void *idx, int bytes, uint32_t n, uint32_t restart) { (void)idx, (void)bytes, (void)n, (void)restart; return 0; }
 static inline void avx512_deswizzle(const uint8_t *src, uint8_t *dst, uint32_t wb, uint32_t hb, uint32_t d, uint32_t bpb, uint32_t bh_log2,
                                     uint32_t bd_log2) { (void)src, (void)dst, (void)wb, (void)hb, (void)d, (void)bpb, (void)bh_log2, (void)bd_log2; }
