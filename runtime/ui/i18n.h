@@ -8,6 +8,7 @@
 // The option rows (option_rows.h) translate their own labels, descriptions and values: their call sites stay English.
 #pragma once
 #include <string>
+#include <vector>
 
 #include "imgui.h"
 #include "../i18n_mark.h"
@@ -33,6 +34,18 @@ void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel = 1.0f, bool oth
 // text drawn as it is, in no table (a mod's name, author, description): its characters join every language's glyphs.
 // New ones make i18n_fonts_stale say rebuild (the next frame draws them; this one shows "?").
 void i18n_glyph_text(const char *s);
+// Text with Arabic in it as ImGui has to draw it (runtime/ui/i18n_rtl.mm): letters joined, each line in visual order;
+// wrap_w > 0 breaks it into lines that fit at that font size (the current font). Other text comes back unchanged.
+std::string i18n_visual(const char *s, float size = 0, float wrap_w = 0);
+bool i18n_has_rtl(const char *s);
+struct VisualLine { std::string text; bool rtl; };  // (a line of a right-to-left paragraph is drawn right-aligned)
+const std::vector<VisualLine> &i18n_visual_lines(const char *s, float size, float wrap_w);
+// draws s (with Arabic in it) as i18n_visual's lines, a right-to-left one against the right edge of wrap_w
+void i18n_text_rtl(ImDrawList *dl, ImFont *font, float size, ImVec2 pos, ImU32 col, const char *s, float wrap_w);
+// the joined forms text with Arabic gets drawn with ("" for other text): what the atlas needs (i18n_glyph_text)
+std::string i18n_rtl_glyphs(const char *s);
 // the atlas's fonts were built for another language than the menus' (or never), or before new i18n_glyph_text: clear and add them again before the
 // next frame. Marks them built for the current one.
 bool i18n_fonts_stale(ImFontAtlas *atlas);
+// counts the rebuilds i18n_fonts_stale has asked for: widths measured under an older count are stale
+int i18n_fonts_gen();

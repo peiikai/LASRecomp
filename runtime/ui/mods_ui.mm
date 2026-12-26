@@ -170,7 +170,7 @@ void mods_page_popups(float s, ImFont *title_font, ImFont *body_font) {
     if (body_font) ImGui::PushFont(body_font);  // (the buttons' text fits them, as in the launcher's other questions)
     ImGui::PushTextWrapPos(0);
     if (title_font) ImGui::PushFont(title_font);
-    ImGui::TextColored(plastic_col(plastic_theme().title), "%s", m->name);
+    ImGui::TextColored(plastic_col(plastic_theme().title), "%s", i18n_visual(m->name).c_str());  // (Arabic: joined)
     if (title_font) ImGui::PopFont();
     ImGui::Spacing();
     ImGui::TextColored(plastic_col(plastic_theme().text_dim), "%s", L("Deletes this mod's folder now."));
