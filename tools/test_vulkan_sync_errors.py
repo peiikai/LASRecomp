@@ -21,6 +21,7 @@ check = header[start:header.index('\n\n', start)]
 harness = r'''
 #include <assert.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +48,15 @@ static pthread_mutex_t seq_lock=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t submit_seq=100, rec_sub=100, rec_waited;
 uint64_t rec_submitted(void) { return rec_sub; }
 void rec_wait_submitted(uint64_t seq) { assert(seq<=submit_seq && seq>rec_sub); rec_waited=seq; rec_sub=seq; }
+// submissions counted with fences (vk_fence_seq.h): the timeline is never asked then
+static bool fences;
+static unsigned fence_waits;
+bool rec_fences(void) { return fences; }
+uint64_t rec_fences_done(void) { assert(fences); return 42; }
+VkResult rec_fences_wait(uint64_t seq, uint64_t timeout) {
+    assert(fences && seq==9 && rec_sub>=seq && timeout==10000000000ull); fence_waits++;
+    return result;
+}
 static VkResult vkGetSemaphoreCounterValue(int device, int semaphore, uint64_t *value) {
     assert(device==1 && semaphore==2); calls++;
     *value=result==VK_SUCCESS ? 42 : 999; // output is unusable after an API error
@@ -61,8 +71,9 @@ static VkResult vkWaitSemaphores(int device, const VkSemaphoreWaitInfo *info, ui
 int main(int argc, char **argv) {
     assert(argc==2);
     const char *mode=argv[1];
+    if (!strncmp(mode,"fence-",6)) { fences=true; mode+=6; }
     if (!strcmp(mode,"query-ok")) {
-        assert(vk_completed_seq()==42 && calls==1);
+        assert(vk_completed_seq()==42 && calls==!fences);
     } else if (!strncmp(mode,"query-",6)) {
         result=!strcmp(mode,"query-lost") ? VK_ERROR_DEVICE_LOST : VK_ERROR_OUT_OF_HOST_MEMORY;
         vk_completed_seq();
@@ -74,7 +85,7 @@ int main(int argc, char **argv) {
     } else if (!strcmp(mode,"wait-recorder")) {  // not handed to the driver yet: the recorder first, then the GPU
         rec_sub=3;
         vk_wait_seq(9);
-        assert(rec_waited==9 && calls==1 && accounts==1 && resolved==9);
+        assert(rec_waited==9 && calls==!fences && fence_waits==fences && accounts==1 && resolved==9);
     } else if (!strcmp(mode,"wait-unqueued")) {  // nothing queued at all: no wait
         submit_seq=0; rec_sub=0; wait_why="unqueued";
         vk_wait_seq(9);
@@ -83,7 +94,7 @@ int main(int argc, char **argv) {
         result=!strcmp(mode,"wait-timeout") ? VK_TIMEOUT : !strcmp(mode,"wait-lost") ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
         vk_wait_seq(9);
         if (result!=VK_SUCCESS) puts("reused in-flight resources after a failed wait");
-        else assert(calls==1 && accounts==1 && resolved==9 && stat_wait_ns && cum_wait && !faults && !dumps);
+        else assert(calls==!fences && fence_waits==fences && accounts==1 && resolved==9 && stat_wait_ns && cum_wait && !faults && !dumps);
     }
     puts("completed");
 }
@@ -97,11 +108,15 @@ with tempfile.TemporaryDirectory(prefix='vulkan-sync-', dir=build) as directory:
     failures=[]
     recorder = 'rec_submitted()' in wait  # (the recorder thread's branch: its two cases too)
     ok = ('query-ok','wait-zero','wait-ok') + (('wait-recorder','wait-unqueued') if recorder else ())
-    for mode in ok + ('query-lost','query-memory','wait-timeout','wait-lost'):
+    bad = ('query-lost','query-memory','wait-timeout','wait-lost')
+    if 'rec_fences()' in wait:  # (counted with fences: the same outcomes, without the timeline)
+        ok += ('fence-query-ok','fence-wait-ok','fence-wait-recorder')
+        bad += ('fence-wait-timeout','fence-wait-lost')
+    for mode in ok + bad:
         run = subprocess.run([str(exe),mode],capture_output=True,text=True,timeout=5)
         success = mode in ok
         if run.returncode!=(0 if success else 17) or run.stdout!=('completed\n' if success else ''):
             failures.append((mode,run)); continue
-        if mode=='wait-timeout': assert '10 s' in run.stderr and '9' in run.stderr,run
+        if mode.endswith('wait-timeout'): assert '10 s' in run.stderr and '9' in run.stderr,run
     assert not failures, failures
 print('PASS: successful/empty waits, successful counter queries, timeout and API-error termination')
