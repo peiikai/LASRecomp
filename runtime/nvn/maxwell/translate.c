@@ -33,6 +33,7 @@ bool maxwell_glsl_push;  // c1 inlined + push constants by default (exec.c: Mali
 bool maxwell_glsl_push_cb = true;  // the push constants part of it (exec.c: not on Qualcomm's own driver)
 bool maxwell_glsl_tint_branch;  // the recolour code behind a specialization constant (exec.c: Adreno, Mali)
 bool maxwell_glsl_quad_deriv;  // fragment quad xor shuffles through derivatives (exec.c: no subgroups in fragment shaders)
+bool maxwell_glsl_no_subgroup;  // no subgroups in any stage (exec.c: Vulkan 1.0)
 bool maxwell_glsl_quad_ops;  // fragment quad xor shuffles as quad swaps (exec.c: quad operations in fragment shaders)
 bool maxwell_glsl_late_depth;  // fragment shaders that discard write gl_FragDepth (exec.c: Turnip on Adreno 7xx and later)
 bool maxwell_glsl_quad_lod = true;  // (shader.h) quad_lod in GLSL: the driver has ballots in fragment shaders, not Adreno / Mali by default (exec.c)
@@ -1855,6 +1856,8 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
             set_reg(c, d, t);
         } else if (c->glsl && maxwell_glsl_quad_deriv && c->stage == STAGE_FRAGMENT) {
             set_reg(c, d, R(a));  // (no subgroups in fragment shaders here) any other shuffle: the lane's own value
+        } else if (c->glsl && maxwell_glsl_no_subgroup) {
+            set_reg(c, d, R(a));  // (compute, Vulkan 1.0) the lane's own value
         } else if (c->glsl && maxwell_glsl_quad_ops && c->stage == STAGE_FRAGMENT && mode == 3 && bits(w, 28, 1) &&
                    bits(w, 20, 5) >= 1 && bits(w, 20, 5) <= 3) {
             // A quad xor in a fragment shader as a quad swap, like Metal's quad_shuffle_xor: Vulkan has the helper

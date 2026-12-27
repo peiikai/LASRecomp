@@ -10,8 +10,11 @@
 // them (glslc, Vulkan 1.3) and runs spirv-val on each. (The shipped shader list holds only hashes of the game's
 // shaders - their code is in the player's game files - so CI validates these synthetic programs instead.)
 //
+// --glsl10 <dir>: the same for Vulkan 1.0 (maxwell_glsl_no_subgroup), where no shader may use a subgroup operation.
+//
 // usage: test_translate_ops <out.cpp>
 //        test_translate_ops --glsl <dir>
+//        test_translate_ops --glsl10 <dir>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -53,7 +56,7 @@ static uint64_t ldc(int d, int a, int idx, uint32_t off, int size) {
 
 typedef struct {
     const char *name;
-    uint64_t insn[6];  // 0-terminated
+    uint64_t insn[10];  // 0-terminated
     const char *var;   // the register / predicate to check
     uint32_t expect;
 } Case;
@@ -222,7 +225,34 @@ static int write_glsl(const char *dir) {
                        4ull << 8 | 7ull;  // SHFL.IDX PT, R7, R4, R6, 0x1f
         const Case qcs[2] = {{.name = "SHFL.BFLY quad swaps (fragment)", .insn = {mov32i(4, 0x3f800000), sh[0], sh[1], sh[2], 0}},
                              {.name = "SHFL beyond the quad: subgroup shuffles (fragment)", .insn = {mov32i(4, 0x3f800000), mov32i(6, 3), bf16, idx, 0}}};
-        for (int q = 0; q < 2; q++) {
+        // (Vulkan 1.0) all of them and an FSWZADD, in each stage: quad derivatives or the lane's own value
+        uint64_t fsw = 0x50f8000000000000ull | 0x99ull << 28 | 5ull << 20 | PT_GUARD | 4ull << 8 | 8ull;  // FSWZADD R8, R4, R5
+        const Case nc = {.name = "SHFL, FSWZADD without subgroups",
+                         .insn = {mov32i(4, 0x3f800000), mov32i(6, 3), sh[0], sh[1], sh[2], fsw, bf16, idx, 0}};
+        for (int j = 0; j < 3 && maxwell_glsl_no_subgroup; j++) {
+            uint64_t prog[16];
+            int m = program(&nc, prog);
+            uint8_t buf[0x80 + sizeof prog] = {0};
+            size_t hdr = st[j].stage == STAGE_COMPUTE ? 0 : 0x80;
+            if (st[j].stage == STAGE_FRAGMENT) buf[0x30 + 0x48] = 0xF;
+            memcpy(buf + hdr, prog, (size_t)m * 8);
+            ShaderKey key = {0};
+            key.glsl = 1;
+            ShaderInfo *s = maxwell_translate(buf, hdr + (size_t)m * 8, st[j].stage, &key);
+            fprintf(names, "%02d_%s %s\n", n + 1, st[j].ext, nc.name);
+            const char *why = !s->msl ? s->error : strstr(s->msl, "gl_Subgroup") ? "a subgroup built-in" : NULL;
+            for (const char *p = s->msl; p && !why && (p = strstr(p, "subgroup")); p++)
+                if (p < s->msl + 14 || strncmp(p - 14, "GL_KHR_shader_", 14)) why = "a subgroup operation";  // (not the #extension lines)
+            if (!why && st[j].stage == STAGE_FRAGMENT && (!strstr(s->msl, "qswap1(as_f(") || !strstr(s->msl, "qswap2(as_f(") ||
+                                                          !strstr(s->msl, "qswap3(as_f("))) why = "no quad swap for each lane mask";
+            snprintf(path, sizeof path, "%s/%02d_%s.%s", dir, n + 1, st[j].ext, st[j].ext);
+            FILE *f = why ? NULL : fopen(path, "w");
+            if (why) printf("FAIL %s (%s): %s\n", nc.name, st[j].ext, why), bad++;
+            else if (!f) { perror(path); return 2; }
+            else fputs(s->msl, f), fclose(f);
+            maxwell_free(s);
+        }
+        for (int q = 0; q < 2 && !maxwell_glsl_no_subgroup; q++) {
             const Case *qc = &qcs[q];
             uint64_t prog[16];
             int m = program(qc, prog);
@@ -262,7 +292,11 @@ static int write_glsl(const char *dir) {
 
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--glsl")) return write_glsl(argv[2]);
-    if (argc < 2) { fprintf(stderr, "usage: %s <out.cpp> | --glsl <dir>\n", argv[0]); return 2; }
+    if (argc == 3 && !strcmp(argv[1], "--glsl10")) {  // (as exec.c sets them there)
+        maxwell_glsl_no_subgroup = maxwell_glsl_quad_deriv = true;
+        return write_glsl(argv[2]);
+    }
+    if (argc < 2) { fprintf(stderr, "usage: %s <out.cpp> | --glsl <dir> | --glsl10 <dir>\n", argv[0]); return 2; }
     FILE *o = fopen(argv[1], "w");
     if (!o) { perror(argv[1]); return 2; }
     fputs(prelude, o);

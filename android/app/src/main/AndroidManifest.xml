@@ -2,7 +2,8 @@
 <!-- After SDL3's android-project template (3.4.16), with LAS Recomp's activity. From LASRecompAndroid by mamcjr (MIT). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x403000" android:required="true" />
+    <!-- Vulkan 1.0.3 and up: runtime/nvn/vulkan/vk_compat.h -->
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />

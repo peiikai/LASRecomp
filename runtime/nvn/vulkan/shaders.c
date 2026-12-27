@@ -153,7 +153,8 @@ uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t 
     shaderc_compile_options_set_target_env(o, shaderc_target_env_vulkan,
                                            api >= VK_API_VERSION_1_3   ? shaderc_env_version_vulkan_1_3
                                            : api >= VK_API_VERSION_1_2 ? shaderc_env_version_vulkan_1_2
-                                                                       : shaderc_env_version_vulkan_1_1);
+                                           : api >= VK_API_VERSION_1_1 ? shaderc_env_version_vulkan_1_1
+                                                                       : shaderc_env_version_vulkan_1_0);
     shaderc_compile_options_set_optimization_level(o, opt ? shaderc_optimization_level_performance
                                                                                   : shaderc_optimization_level_zero);
     shaderc_compilation_result_t r = shaderc_compile_into_spv(comp, src, strlen(src), kind_of(stage), name, "main", o);

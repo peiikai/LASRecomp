@@ -28,6 +28,7 @@
 #include <sys/sysinfo.h>  // (android_import_ram_ok)
 #include "vk_compat.h"
 #include "vk_fixed_state.h"
+#include "vk_query1.h"
 #include "vk_render_pass.h"
 #include "vk_sync1.h"
 #include "vk_timeline.h"
@@ -161,6 +162,17 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBi
 // LARECOMP_VK_VALIDATION=1: Khronos validation layer (MSYS2 package vulkan-validation-layers)
 // LARECOMP_VK_VALIDATION_STOP=1: require that layer and its callback, and exit nonzero on the first error.
 static bool validating;  // the validation layer is on (validation_exit)
+#ifdef __ANDROID__
+static bool props2_ext;  // the instance has VK_KHR_get_physical_device_properties2: used on a Vulkan 1.0 device (vk_query1.h)
+static bool instance_has_ext(const char *name) {
+    uint32_t n = 0;
+    if (vkEnumerateInstanceExtensionProperties(NULL, &n, NULL) != VK_SUCCESS || !n) return false;
+    VkExtensionProperties *e = calloc(n, sizeof *e);
+    bool has = e && vkEnumerateInstanceExtensionProperties(NULL, &n, e) >= 0 && vk_compat_has(e, n, name);
+    free(e);
+    return has;
+}
+#endif
 static void create_instance(void) {
 #ifdef __ANDROID__
     vk_android_load();  // (the player's driver package, or the system's: android_driver.c)
@@ -170,6 +182,14 @@ static void create_instance(void) {
     const char *ext[16];
     uint32_t n_ext = 0;
     for (Uint32 i = 0; i < n_sdl && n_ext < 14; i++) ext[n_ext++] = sdl_ext[i];
+#ifdef __ANDROID__
+    // before the device's version is known; a newer one doesn't need it. LARECOMP_VK_PROPS2=0 (test): without it
+    const char *p2 = getenv("LARECOMP_VK_PROPS2");
+    props2_ext = !(p2 && !strcmp(p2, "0")) && instance_has_ext(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+    bool listed = false;  // (by SDL)
+    for (uint32_t i = 0; i < n_ext; i++) listed |= !strcmp(ext[i], VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+    if (props2_ext && !listed) ext[n_ext++] = VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME;
+#endif
     bool strict = getenv("LARECOMP_VK_VALIDATION_STOP") != NULL;
     bool validate = strict || getenv("LARECOMP_VK_VALIDATION") != NULL;
     if (validate) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
@@ -238,15 +258,23 @@ static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name) {
 }
 
 #ifdef __ANDROID__
-// The version to use a device as: 1.3, or 1.1 / 1.2 with what extensions it has for the rest (vk_compat.h). 0: can't be used.
-// LARECOMP_VK_API=1.1 / 1.2 (test): a newer driver used as that version, through its extensions.
-static uint32_t device_api(const VkPhysicalDeviceProperties *p) {
+// The version to use a device as: 1.3, or 1.0 to 1.2 with what extensions it has for the rest (vk_compat.h). 0: can't be used.
+// LARECOMP_VK_API=1.0 / 1.1 / 1.2 (test): a newer driver used as that version, through its extensions.
+static uint32_t device_api(VkPhysicalDevice pd, const VkPhysicalDeviceProperties *p) {
     const char *e = getenv("LARECOMP_VK_API");
-    uint32_t cap = e && !strcmp(e, "1.1") ? VK_API_VERSION_1_1 : e && !strcmp(e, "1.2") ? VK_API_VERSION_1_2 : VK_API_VERSION_1_3;
+    uint32_t cap = e && !strcmp(e, "1.0") ? VK_API_VERSION_1_0 : e && !strcmp(e, "1.1") ? VK_API_VERSION_1_1
+                   : e && !strcmp(e, "1.2") ? VK_API_VERSION_1_2 : VK_API_VERSION_1_3;
     uint32_t api = VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(p->apiVersion), VK_API_VERSION_MINOR(p->apiVersion), 0);
     if (api > cap) api = cap;
-    if (api >= VK_COMPAT_API_MIN) return api;
-    LOG("[vk] %s: Vulkan 1.%u, can't be used\n", p->deviceName, VK_API_VERSION_MINOR(api));
+    if (api >= VK_API_VERSION_1_1) return api;
+    uint32_t n = 0;
+    vkEnumerateDeviceExtensionProperties(pd, NULL, &n, NULL);
+    VkExtensionProperties *ep = calloc(n ? n : 1, sizeof *ep);
+    vkEnumerateDeviceExtensionProperties(pd, NULL, &n, ep);
+    bool ok = vk_compat_usable(api, ep, n);
+    free(ep);
+    if (ok) return api;
+    LOG("[vk] %s: Vulkan 1.%u without VK_KHR_maintenance1, can't be used\n", p->deviceName, VK_API_VERSION_MINOR(api));
     return 0;
 }
 
@@ -314,7 +342,7 @@ static void pick_device(void) {
         LOG("[vk] gpu %u: %s (api %u.%u.%u)\n", i, p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion),
             VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion));
 #ifdef __ANDROID__
-        if (!device_api(&p)) continue;
+        if (!device_api(pd[i], &p)) continue;
 #else
         if (p.apiVersion < VK_API_VERSION_1_3) continue;
 #endif
@@ -323,7 +351,7 @@ static void pick_device(void) {
         if (score > best_score) { best_score = score; best = (int)i; }
     }
 #ifdef __ANDROID__
-    if (best < 0) FATAL("no Vulkan 1.1 device\n");
+    if (best < 0) FATAL("no Vulkan 1.1 device, or 1.0 with VK_KHR_maintenance1\n");
 #endif
     if (best < 0) FATAL("no Vulkan 1.3 device\n");
     g_vk.phys = pd[best];
@@ -331,8 +359,12 @@ static void pick_device(void) {
     vkGetPhysicalDeviceProperties(g_vk.phys, &g_vk.props);
     g_vk.api = VK_API_VERSION_1_3;
 #ifdef __ANDROID__
-    g_vk.api = device_api(&g_vk.props);
+    g_vk.api = device_api(g_vk.phys, &g_vk.props);
     if (g_vk.api < VK_API_VERSION_1_3) LOG("[vk] used as Vulkan 1.%u, with its extensions for the rest\n", VK_API_VERSION_MINOR(g_vk.api));
+    if (g_vk.api < VK_API_VERSION_1_1) {
+        if (!props2_ext) LOG("[vk] no VK_KHR_get_physical_device_properties2: Vulkan 1.0 queries\n");
+        query1_install(props2_ext);
+    }
 #endif
     uint32_t nq = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nq, NULL);
@@ -770,6 +802,10 @@ static void create_device(void) {
     bool driver_props = true;  // (VkPhysicalDeviceDriverProperties can be queried)
     g_vk.dyn_render = g_vk.sync2 = g_vk.timelines = g_vk.mirror_clamp = g_vk.eds = g_vk.pipe_feedback = g_vk.format_list = true;
 #ifdef __ANDROID__
+    if (g_vk.api < VK_API_VERSION_1_1) {
+        ne = vk_compat_ext10(ep, ne, props2_ext);
+        ext[n_ext++] = VK_KHR_MAINTENANCE_1_EXTENSION_NAME;
+    }
     driver_props = g_vk.api >= VK_API_VERSION_1_2 || has_ext(ep, ne, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
     const char *dr = getenv("LARECOMP_VK_DYN_RENDER");  // (=0, test: without it on any driver)
     if (dr && !strcmp(dr, "0")) g_vk.dyn_render = false;
@@ -936,7 +972,7 @@ static void create_device(void) {
         if (pbin_ext) pbp.pNext = pr.pNext, pr.pNext = &pbp;
 #endif
         vkGetPhysicalDeviceProperties2(g_vk.phys, &pr);
-        if (!driver_props) {  // (a 1.1 driver without the extension: the GPU maker's own, Mesa's all have it)
+        if (!driver_props) {  // (a 1.0 / 1.1 driver without the extension: the GPU maker's own, Mesa's all have it)
             drv.driverID = g_vk.props.vendorID == 0x5143   ? VK_DRIVER_ID_QUALCOMM_PROPRIETARY
                            : g_vk.props.vendorID == 0x13B5 ? VK_DRIVER_ID_ARM_PROPRIETARY : drv.driverID;
             snprintf(drv.driverName, sizeof drv.driverName, "(unnamed)");
@@ -1187,6 +1223,9 @@ static void create_device(void) {
                                   .queueCount = 1, .pQueuePriorities = &prio};
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f, .queueCreateInfoCount = 1,
                              .pQueueCreateInfos = &qi, .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext};
+#ifdef __ANDROID__
+    if (g_vk.api < VK_API_VERSION_1_1 && !props2_ext) di.pNext = NULL, di.pEnabledFeatures = &f.features;  // (nothing else is chained)
+#endif
     VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
 #ifdef __ANDROID__
     volkLoadDevice(g_vk.dev);

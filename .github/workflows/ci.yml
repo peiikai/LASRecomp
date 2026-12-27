@@ -239,9 +239,9 @@ jobs:
         run: tools/test_translate_ops.sh
       - name: Shader translator control flow (MSL, GLSL, structured GLSL)
         run: tools/test_translate_flow.sh
-      # (the same programs as vertex / fragment / compute GLSL -> glslc -> spirv-val, Vulkan 1.3; the shipped shader
+      # (the same programs as vertex / fragment / compute GLSL -> glslc -> spirv-val, Vulkan 1.3 and 1.0; the shipped shader
       # list is only hashes of the game's shaders, so these synthetic programs stand in for it)
-      - name: Shader translator SPIR-V validation (Vulkan 1.3)
+      - name: Shader translator SPIR-V validation (Vulkan 1.3, 1.0)
         run: |
           sudo apt-get install -y --no-install-recommends glslc spirv-tools
           tools/test_spirv_val.sh
