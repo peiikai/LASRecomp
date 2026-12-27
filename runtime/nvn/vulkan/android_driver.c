@@ -106,6 +106,27 @@ static void start_check_begin(const char *drv) {
     if (!pthread_create(&t, NULL, start_ok_later, NULL)) pthread_detach(t);
 }
 
+// The driver package in use, always with a version to tell several apart; "" with the phone's own driver. The FPS overlay
+// (menu.mm) and the Vulkan driver row (launcher.mm) show it. Its own name (LASRecompActivity.driverPackage: "Turnip
+// v26.3.0-R6"); one without a version ("26.3") gets the driver's own after it, and without a name the GPU's comes first
+// ("Turnip Adreno (TM) 740 - Mesa 26.3.0-devel").
+const char *vk_driver_package(void) {
+    const char *used = getenv("LARECOMP_VK_DRIVER_IN_USE"), *name = getenv("LARECOMP_VK_DRIVER_NAME");
+    if (!used || !*used) return "";
+    if (!name) name = "";
+    for (const char *s = name; *s; s++)
+        if (s[0] >= '0' && s[0] <= '9' && s[1] == '.' && s[2] >= '0' && s[2] <= '9') return name;
+    if (!*name) name = vk_gpu_name();
+    const char *info = vk_driver_info();
+    int n = 0;  // (up to its details: "Mesa 26.3.0-devel (git-a995eaeda4)")
+    while (n < 40 && (unsigned char)info[n] >= ' ' && (unsigned char)info[n] < 0x7f && info[n] != '(') n++;
+    while (n && info[n - 1] == ' ') n--;
+    static char text[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE + 64];
+    if (!*name && !n) return used;  // (no device yet)
+    snprintf(text, sizeof text, "%s%s%.*s", name, *name && n ? " - " : "", n, info);
+    return text;
+}
+
 void vk_android_load(void) {
     void *lib = NULL;
     const char *drv = getenv("LARECOMP_VK_DRIVER"), *hooks = getenv("LARECOMP_NATIVE_LIB_DIR");

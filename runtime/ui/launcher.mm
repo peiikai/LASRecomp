@@ -2294,16 +2294,27 @@ static void driver_picked(const char *r) {  // (another thread)
 }
 
 extern "C" uint32_t vk_gpu_vendor(void);  // runtime/nvn/vulkan/device.c
+extern "C" const char *vk_gpu_name(void);
+extern "C" const char *vk_driver_info(void);
+extern "C" const char *vk_driver_package(void);  // runtime/nvn/vulkan/android_driver.c
 static void driver_rows(void) {
     android_on_driver(driver_picked);
     auto base = [](const char *p) { const char *s = p ? strrchr(p, '/') : NULL; return std::string(s ? s + 1 : p ? p : ""); };
-    std::string want = base(getenv("LARECOMP_VK_DRIVER")), used = base(getenv("LARECOMP_VK_DRIVER_IN_USE"));
+    std::string want = base(getenv("LARECOMP_VK_DRIVER")), used = vk_driver_package();
     std::string d = L("The Vulkan driver the game runs on. On some Adreno GPUs a custom Turnip driver package may be "
                       "required to run or may provide better performance.");
     if (!want.empty() && used.empty()) {
+        const char *name = getenv("LARECOMP_VK_DRIVER_NAME");  // (the package's, as the row shows it)
+        if (name && *name) want = name;
         char b[400];
         snprintf(b, sizeof b, L("%s couldn't run here, so the phone's own driver is in use."), want.c_str());
         d += std::string("\n\n") + b;
+    } else if (!used.empty()) {  // whose package it is, the GPU as the FPS overlay names it, the driver's own version
+        const char *author = getenv("LARECOMP_VK_DRIVER_AUTHOR");
+        std::string about;
+        for (const char *s : {author ? author : "", vk_gpu_name(), vk_driver_info()})
+            if (*s) about += (about.empty() ? "" : " \xC2\xB7 ") + std::string(s);
+        if (!about.empty()) d += "\n\n" + about;
     }
     pthread_mutex_lock(&g_lock);
     std::string msg = g_driver_msg;
@@ -2324,7 +2335,8 @@ static void driver_rows(void) {
     uint32_t vendor = vk_gpu_vendor();
     if (vendor && vendor != 0x5143 && want.empty()) return;
     opt_section("Graphics driver");
-    if (opt_action("Vulkan driver", used.empty() ? LN("Phone's own") : used.c_str(), d.c_str(), true))
+    opt_shown_next();  // (a package's name is shown as it is)
+    if (opt_action(L("Vulkan driver"), used.empty() ? L("Phone's own") : used.c_str(), d.c_str(), true))
         android_call("pickDriver");
     if (!want.empty() && opt_action("Use the phone's own driver", "", "Goes back to the phone's own Vulkan driver. "
                                     "ReAwakening restarts to use it.", true))

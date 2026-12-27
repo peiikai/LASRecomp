@@ -1336,7 +1336,7 @@ void renderer_hud(RendererHud *r) {
         for (uint32_t i = 0; i < mp->memoryHeapCount; i++)
             if (mp->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) r->gpu_bytes += b[i].usage;
     }
-    r->gpu_name = g_vk.props.deviceName, r->backend = "Vulkan";
+    r->gpu_name = vk_gpu_name(), r->backend = "Vulkan";
 }
 
 static void st_defaults(void) {
