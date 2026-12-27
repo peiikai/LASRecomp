@@ -374,8 +374,8 @@ public class LASRecompActivity extends SDLActivity {
         String name = "", author = "";
         File meta = new File(lib.getParentFile(), "meta.json");
         if (meta.isFile()) {
-            try (InputStream in = new java.io.FileInputStream(meta)) {
-                org.json.JSONObject j = new org.json.JSONObject(new String(in.readAllBytes()));
+            try {  // (Files: InputStream.readAllBytes needs Android 13)
+                org.json.JSONObject j = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(meta.toPath())));
                 name = shortText(j.optString("name", ""));
                 author = shortText(j.optString("author", ""));
             } catch (Exception e) {
