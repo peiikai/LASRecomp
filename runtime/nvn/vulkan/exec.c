@@ -5157,6 +5157,12 @@ static GmirSlot *gmir_stored[16];  // the slots the dispatch being recorded stor
 static int gmir_nstored;
 static struct { uint64_t lo, hi, seq, off; } gmir_memo[64];  // this submission's read-only copies
 static int gmir_memo_at;
+// A merge into guest memory with no new submission (a wait for earlier ones): this submission's shared copies of guest
+// memory (guest_copy, the read-only copies above) are from before it
+static void gmir_merged_now(void) {
+    guest_copy_flush();
+    for (int k = 0; k < 64; k++) gmir_memo[k].seq = 0;
+}
 
 static bool gmir_on(void) {
     static int on = -1;
@@ -5405,10 +5411,23 @@ static void gmir_table(int stage, bool store, VkCommandBuffer cb, uint32_t *tab)
             if (pending > 600) gmir_slot_reclaim(pending - 600, false);
             int k = 0;
             uint64_t at = ~0ull;
+            bool waited = false;
             for (int tries = 0; tries < 8; tries++) {
                 for (k = 0; k < GMIR_SLOTS && gmir_slot[k].used; k++) {}
                 if (k < GMIR_SLOTS && (at = gmir_slot_place(hi - lo)) != ~0ull) break;
-                if (!gmir_slot_reclaim(0, true)) break;
+                if (gmir_slot_reclaim(0, true)) continue;
+                // No idle slot: the slots of the submissions already made come free once those are done and merged (often
+                // done already, only not merged yet). Wait for them (not this recording, which isn't submitted: the slots
+                // it uses, this dispatch's too, have last_use pending and stay), merge, and try again.
+                if (waited || pending < 2) break;
+                waited = true;
+                pthread_mutex_unlock(&gmir_lock);
+                wait_why = "gmem copies slots";
+                vk_wait_seq(pending - 1);
+                pthread_mutex_lock(&gmir_lock);
+                gmir_merge_locked();
+                gmir_merged_now();
+                tries--;
             }
             if (at != ~0ull) {
                 slot = &gmir_slot[k];
@@ -5422,9 +5441,11 @@ static void gmir_table(int stage, bool store, VkCommandBuffer cb, uint32_t *tab)
                 slot->checked_seq = pending;
                 stat_upload_bytes += hi - lo;
             } else {
-                static int nlog;
-                if (nlog++ < 20) LOG("[vk] gmem copies: no slot for %llx+%llx: its stores are lost\n", (unsigned long long)lo,
-                                     (unsigned long long)(hi - lo));
+                static uint64_t nlost;
+                nlost++;
+                if (nlost <= 20 || !(nlost & (nlost - 1)))
+                    LOG("[vk] gmem copies: no slot for %llx+%llx: its stores are lost (%llu so far)\n", (unsigned long long)lo,
+                        (unsigned long long)(hi - lo), (unsigned long long)nlost);
             }
         }
         if (slot) {
