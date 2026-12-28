@@ -868,7 +868,11 @@ bool rt_data_move(const char *to, void (*progress)(int step, double frac), char 
     return true;
 }
 
+static _Atomic bool g_restarting;
+bool rt_paths_restarting(void) { return g_restarting; }
+
 void rt_paths_restart(void) {
+    g_restarting = true;  // (before the folder changes; it stays set when the restart fails: the folder is wrong then too)
     fprintf(stderr, "[paths] restarting\n");
     fflush(stderr);
     if (chdir(g_start) != 0) fprintf(stderr, "[paths] can't go back to %s\n", g_start);  // (not the old data folder:
