@@ -92,7 +92,7 @@ static int slot_cat(int slot) {
 struct Device { SDL_JoystickID id; char name[64]; int fam; bool pad; };
 static int pad_fam(SDL_JoystickID id) {
     if (!id || getenv("LARECOMP_PAD_TYPE")) return bind_label_family();  // (none / a test pretending one)
-    return input_family_of_type(SDL_GetGamepadTypeForID(id));
+    return input_family_of_id(id);
 }
 static int list_devices(Device *d, int cap) {
     int n = 0, np = 0;

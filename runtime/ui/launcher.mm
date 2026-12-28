@@ -2106,6 +2106,17 @@ static void *df_move_thread(void *) {
     g_df_result = rt_data_move(g_df_t.path, df_progress, g_df_err, sizeof g_df_err) ? 1 : -1;
     return NULL;
 }
+// Starts the app again. Windows has no exec: this process waits for the new one, which has its own window, with its own
+// one hidden. Returns only when it couldn't.
+static void restart_app(void) {
+#ifdef _WIN32
+    SDL_HideWindow(g_launcher_win);
+#endif
+    rt_paths_restart();
+#ifdef _WIN32
+    SDL_ShowWindow(g_launcher_win);
+#endif
+}
 static void df_restart(void) {
     unsetenv("LARECOMP_LAUNCHER_DATA_PICK");
 #if PLAT_IOS
@@ -2116,7 +2127,7 @@ static void df_restart(void) {
         return;
     }
     update_release_lock();  // (Windows: this process waits for the new one, which must find the update lock free)
-    rt_paths_restart();
+    restart_app();
     snprintf(g_df_err, sizeof g_df_err, "%s", LN("Couldn't restart ReAwakening. Start it again to use the new folder."));
     g_df = DF_FAILED;
 #endif
@@ -2606,22 +2617,15 @@ extern "C" int launcher_prepare_cli(const char *root, const char *src) {
 
 // PLAY after the game files changed under a process that already ran a game: the app starts itself again and plays the
 // same choice (seed: "" vanilla; LARECOMP_RESTART_PLAY: runtime/main.c). Returns only when it couldn't.
-static void play_restart(SDL_Window *win, const std::string &seed) {
+static void play_restart(const std::string &seed) {
     fprintf(stderr, "[launcher] PLAY: the game files changed since the last game: restarting to play\n");
     snprintf(g_settings.rando_seed, sizeof g_settings.rando_seed, "%s", seed.c_str());
     if (!seed.empty()) snprintf(g_settings.rando_last, sizeof g_settings.rando_last, "%s", seed.c_str());
     settings_save();
     setenv("LARECOMP_RESTART_PLAY", "1", 1);  // (Android: LASRecompActivity.restartApp hands it on)
     update_release_lock();  // (as df_restart)
-#ifdef _WIN32
-    SDL_HideWindow(win);  // (this process waits for the new one, which has its own)
-#endif
-    rt_paths_restart();
+    restart_app();
     unsetenv("LARECOMP_RESTART_PLAY");
-#ifdef _WIN32
-    SDL_ShowWindow(win);
-#endif
-    (void)win;
     set_job(LN("Couldn't restart ReAwakening. Start it again to play."), true);
 }
 
@@ -2949,7 +2953,7 @@ extern "C" void launcher_run(const char *root) {
         }
         if (play && gamelib_needs_restart(g_root.c_str())) {  // (set up again since the last game: Return to Launcher)
             play = false;
-            play_restart(win, start_seed);  // (back here: it failed)
+            play_restart(start_seed);  // (back here: it failed)
             page = SETUP;
         }
         if (play) {
