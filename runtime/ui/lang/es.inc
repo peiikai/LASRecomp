@@ -498,6 +498,7 @@
 {"On My iPhone", "En mi iPhone"},
 {"Switch fonts", "Fuentes de Switch"},
 {"Couldn't restart LAS Recomp. Start it again to use the new folder.", "No se ha podido reiniciar LAS Recomp. Vuelve a abrirlo para usar la nueva carpeta."},
+{"Couldn't restart LAS Recomp. Start it again to play.", "No se ha podido reiniciar LAS Recomp. Vuelve a abrirlo para jugar."},
 {"Moving your data", "Moviendo tus datos"},
 {"Data folder", "Carpeta de datos"},
 {"SD card", "Tarjeta SD"},

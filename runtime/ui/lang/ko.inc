@@ -498,6 +498,7 @@
 {"On My iPhone", "나의 iPhone"},
 {"Switch fonts", "Switch 폰트"},
 {"Couldn't restart LAS Recomp. Start it again to use the new folder.", "LAS Recomp를 다시 시작하지 못했습니다. 새 폴더를 쓰려면 직접 다시 실행하세요."},
+{"Couldn't restart LAS Recomp. Start it again to play.", "LAS Recomp를 다시 시작하지 못했습니다. 플레이하려면 직접 다시 실행하세요."},
 {"Moving your data", "데이터 옮기는 중"},
 {"Data folder", "데이터 폴더"},
 {"SD card", "SD 카드"},
