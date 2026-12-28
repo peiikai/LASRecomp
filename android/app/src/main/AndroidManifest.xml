@@ -14,6 +14,8 @@
     <!-- the game kept alive (paused) while another app is in front: PlayService -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- the setup goes on with the screen off (PlayService.setup) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:label="LAS Recomp"

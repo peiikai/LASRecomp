@@ -543,8 +543,19 @@ static void prep_progress(int done, int total) {
     g_prep_count = (uint64_t)(uint32_t)done << 32 | (uint32_t)total;
     g_prep_frac = total ? (float)done / (float)total : 0.0f;
 }
+// While one lives, the setup or a shader preparation goes on with the app in the background and the screen off
+// (Android: PlayService.java)
+struct KeepAwake {
+#ifdef __ANDROID__
+    KeepAwake() { android_call("workStarted"); }
+    ~KeepAwake() { android_call("workEnded"); }
+#else
+    KeepAwake() {}
+#endif
+};
 static void prepare_shaders(bool background = false) {
     g_prep_skip = 0, g_prep_count = 0, g_prep_frac = 0;
+    KeepAwake awake;
     if (!background) set_job(LN("Preparing shaders"));
     shader_prep_run((g_root + "/romfs").c_str(), prep_progress, &g_prep_skip);
     g_prep_frac = -1;
@@ -596,6 +607,7 @@ static bool build_game_code(void) {
 }
 
 static void *extract_thread(void *) {
+    KeepAwake awake;
     stop_background_prep();
     std::string src;
     pthread_mutex_lock(&g_lock);
@@ -691,7 +703,10 @@ check:
         }
 #endif
         else if (why.find("version") != std::string::npos) set_version_failure(g_root + "/exefs");
-        else set_failure(FAIL_MISSING, g_romfs_count);
+        else if (check_copied_files(g_root).empty()) {  // (the files are all there: it's the game code that isn't)
+            fprintf(stderr, "[launcher] setup: %s\n", why.c_str());
+            set_failure(FAIL_BUILD);
+        } else set_failure(FAIL_MISSING, g_romfs_count);
     }
 done:
     pthread_mutex_lock(&g_lock);
