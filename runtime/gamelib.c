@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #endif
 
+#include "gamelib_check.h"
 #include "paths.h"
 #include "rt.h"
 
@@ -33,6 +34,14 @@ static bool exists(const char *p) {
     FILE *f = fopen(p, "rb");
     if (f) fclose(f);
     return f != NULL;
+}
+
+// A library an earlier version built and installed with pointers missing (gamelib_check.h): not used, so the start screen
+// updates the game code by itself, from the finished pieces.
+static bool incomplete(const char *lib) {
+    long n = gamelib_missing_pointers(lib);
+    if (n > 0) LOG("[gamelib] %s is incomplete: %ld function pointers missing\n", lib, n);
+    return n > 0;
 }
 
 // The places to look, in order (gamelib.h). Returns how many were filled.
@@ -61,7 +70,7 @@ bool gamelib_present(const char *game_dir) {
     char c[3][1100];
     int n = candidates(game_dir, c);
     for (int i = 0; i < n; i++)
-        if (exists(c[i]) && id_matches(c[i], want)) return true;
+        if (exists(c[i]) && id_matches(c[i], want) && !incomplete(c[i])) return true;
     return false;
 }
 
@@ -171,6 +180,10 @@ bool gamelib_load(const char *game_dir, char *why, size_t why_size) {
             bool given = i == 0 && env && *env;  // LARECOMP_GAME_LIB: loaded as given, the library's own id decides
             if (!given && !id_matches(c[i], want)) {
                 snprintf(g_error, sizeof g_error, "%s was built for another version", c[i]);
+                continue;
+            }
+            if (incomplete(c[i])) {
+                snprintf(g_error, sizeof g_error, "%s is incomplete: open the start screen to build it again", c[i]);
                 continue;
             }
             g_tables = open_lib(c[i], want);
