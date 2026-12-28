@@ -594,6 +594,9 @@ static bool build_game_code(void) {
 }
 
 static void *extract_thread(void *) {
+#ifdef __ANDROID__
+    android_call("setupStarted");  // (goes on with the app in the background and the screen off: PlayService.java)
+#endif
     stop_background_prep();
     std::string src;
     pthread_mutex_lock(&g_lock);
@@ -689,9 +692,15 @@ check:
         }
 #endif
         else if (why.find("version") != std::string::npos) set_version_failure(g_root + "/exefs");
-        else set_failure(FAIL_MISSING, g_romfs_count);
+        else if (check_copied_files(g_root).empty()) {  // (the files are all there: it's the game code that isn't)
+            fprintf(stderr, "[launcher] setup: %s\n", why.c_str());
+            set_failure(FAIL_BUILD);
+        } else set_failure(FAIL_MISSING, g_romfs_count);
     }
 done:
+#ifdef __ANDROID__
+    android_call("setupEnded");
+#endif
     pthread_mutex_lock(&g_lock);
     g_busy = false;
     pthread_mutex_unlock(&g_lock);

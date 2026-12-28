@@ -482,6 +482,10 @@ public class LASRecompActivity extends SDLActivity {
         PlayService.start(this);  // (keeps the game alive at the home screen: PlayService.java)
     }
 
+    // The setup's thread begins and ends (runtime/ui/launcher.mm extract_thread): it goes on in the background
+    public void setupStarted() { PlayService.setup(this, true); }
+    public void setupEnded() { PlayService.setup(this, false); }
+
     @Override
     protected void onDestroy() {
         PlayService.stop(this);
