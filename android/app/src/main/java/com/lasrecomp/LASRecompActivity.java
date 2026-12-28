@@ -488,9 +488,10 @@ public class LASRecompActivity extends SDLActivity {
         PlayService.start(this);  // (keeps the game alive at the home screen: PlayService.java)
     }
 
-    // The setup's thread begins and ends (runtime/ui/launcher.mm extract_thread): it goes on in the background
-    public void setupStarted() { PlayService.setup(this, true); }
-    public void setupEnded() { PlayService.setup(this, false); }
+    // The setup or a shader preparation begins and ends, on its own thread (runtime/ui/launcher.mm KeepAwake): it goes
+    // on in the background
+    public void workStarted() { PlayService.work(this, true); }
+    public void workEnded() { PlayService.work(this, false); }
 
     @Override
     protected void onDestroy() {
