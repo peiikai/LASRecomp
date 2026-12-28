@@ -99,13 +99,12 @@ const char *bind_key_label(int sc) {
 int bind_label_family(void) {
     extern int input_pad_family(void);  // runtime/hle/input.c (the game's open pad, or LARECOMP_PAD_TYPE)
     int f = input_pad_family();
-    if (f) return f;
-    int n = 0, t = 0;  // start screen: input.c hasn't opened a pad yet
+    if (f || input_active_pad()) return f;  // (0 is also the game's own Nintendo pad)
+    int n = 0;  // start screen: input.c hasn't opened a pad yet
     SDL_JoystickID *ids = SDL_GetGamepads(&n);
-    if (ids && n > 0) t = SDL_GetGamepadTypeForID(ids[0]);
-    bool any = ids && n > 0;
+    if (ids && n > 0) f = input_family_of_id(ids[0]);
     SDL_free(ids);
-    return any ? input_family_of_type(t) : 0;
+    return f;
 }
 
 static void result(int kind, int dev, int slot, int other);
