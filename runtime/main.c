@@ -366,6 +366,16 @@ int main(int argc, char **argv) {
 #else
     if (build_ios) { fprintf(stderr, "the iOS export isn't in this build of LAS Recomp\n"); return 1; }
 #endif
+    // LARECOMP_RESTART_PLAY (set by the start screen, launcher.mm play_restart): PLAY was pressed, and this process is
+    // the restart it needed. The start screen's test setup / delete isn't repeated.
+    if (getenv("LARECOMP_RESTART_PLAY")) {
+        unsetenv("LARECOMP_RESTART_PLAY"), unsetenv("LARECOMP_LAUNCHER_SETUP"), unsetenv("LARECOMP_LAUNCHER_DELETE");
+        if (!no_launcher) {
+            extern void launcher_autoplay(void);
+            LOG("[main] restarted to play\n");
+            skip_launcher = false, launcher_autoplay();
+        }
+    }
     for (bool title = !skip_launcher;;) {
         if (title && no_launcher) {
             fprintf(stderr, "[main] LARECOMP_NO_LAUNCHER is set: not showing the start screen - exiting\n");

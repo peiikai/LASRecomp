@@ -56,6 +56,7 @@ extern "C" {
 #include "build_cache.h"
 #include "game_addresses.h"
 #include "gamelib.h"
+#include "gamelib_reload.h"
 #include "iosexport.h"
 #include "romfs_build.h"
 #ifdef __ANDROID__
@@ -562,11 +563,12 @@ static void start_background_prep(void) {
     pthread_create(&th, NULL, [](void *) -> void * { prepare_shaders(true); g_bg_prep = false; return NULL; }, NULL);
     pthread_detach(th);
 }
-// Before the game files change (setup, delete): the background preparation stops reading them
+// Before the game files change (setup, delete): the background preparation stops reading them, and the game code a game
+// played before this start screen loaded is let go of (PLAY then restarts the app: play_restart)
 static void stop_background_prep(void) {
-    if (!g_bg_prep) return;
-    g_prep_skip = 1;
+    if (g_bg_prep) g_prep_skip = 1;
     while (g_bg_prep) SDL_Delay(5);
+    gamelib_unload();
 }
 
 static float extract_progress(void) {
@@ -2148,6 +2150,28 @@ static void load_fonts(void) {
     if (!g_font_menu) g_font_small = g_font_menu = g_font_title = io.Fonts->AddFontDefault();
 }
 
+static bool g_autoplay;  // (PLAY on the first start screen)
+extern "C" void launcher_autoplay(void) { g_autoplay = true; }
+// PLAY after the game files changed under a process that already ran a game: the app starts itself again and plays the
+// same choice (seed: "" vanilla; LARECOMP_RESTART_PLAY: runtime/main.c). Returns only when it couldn't.
+static void play_restart(SDL_Window *win, const std::string &seed) {
+    fprintf(stderr, "[launcher] PLAY: the game files changed since the last game: restarting to play\n");
+    snprintf(g_settings.rando_seed, sizeof g_settings.rando_seed, "%s", seed.c_str());
+    if (!seed.empty()) snprintf(g_settings.rando_last, sizeof g_settings.rando_last, "%s", seed.c_str());
+    settings_save();
+    setenv("LARECOMP_RESTART_PLAY", "1", 1);  // (Android: LASRecompActivity.restartApp hands it on)
+#ifdef _WIN32
+    SDL_HideWindow(win);  // (this process waits for the new one, which has its own)
+#endif
+    rt_paths_restart();
+    unsetenv("LARECOMP_RESTART_PLAY");
+#ifdef _WIN32
+    SDL_ShowWindow(win);
+#endif
+    (void)win;
+    set_job(LN("Couldn't restart LAS Recomp. Start it again to play."), true);
+}
+
 extern "C" void launcher_run(const char *root) {
     g_root = root;
     g_start_screen = 1;
@@ -2263,6 +2287,8 @@ extern "C" void launcher_run(const char *root) {
     static int runs;  // (test: =once - only the first time, so a "Title screen" reboot lands on the start screen)
     const char *ap = getenv("LARECOMP_LAUNCHER_AUTOPLAY");
     if (ap && status.empty() && !(runs && !strcmp(ap, "once"))) play = true;  // (test: PLAY at once)
+    if (g_autoplay && status.empty()) play = true;  // (the preparation's bar, then PLAY)
+    g_autoplay = false;
     if (getenv("LARECOMP_LAUNCHER_PREPARE") && status.empty() && !runs) {  // (test) the setup's shader preparation
         g_busy = true;                                                      // alone, then PLAY with AUTOPLAY
         page = SETUP, play = false;
@@ -2367,6 +2393,11 @@ extern "C" void launcher_run(const char *root) {
         if (g_prep_wait && !g_bg_prep) {
             g_prep_wait = false, play = true;
             fprintf(stderr, "[launcher] shader preparation %s: playing\n", g_prep_skip ? "skipped" : "done");
+        }
+        if (play && gamelib_needs_restart(g_root.c_str())) {  // (set up again since the last game: Return to Launcher)
+            play = false;
+            play_restart(win, start_seed);  // (back here: it failed)
+            page = SETUP;
         }
         if (play) break;
         menu_apply_window_requests(win);  // (the Video tab's Fullscreen)

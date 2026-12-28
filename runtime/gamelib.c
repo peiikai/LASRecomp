@@ -1,5 +1,6 @@
 // Loads the recompiled game code library (runtime/gamelib.h).
 #include "gamelib.h"
+#include "gamelib_reload.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +15,8 @@
 #include "rt.h"
 
 static const GameLibTables *g_tables;
+static void *g_lib;       // g_tables' library (its OS handle)
+static bool g_unloaded;   // gamelib_unload let go of it
 static char g_error[256];
 
 // The library's id file (<library>.id, written next to it by the build): its id (gamelib_full_id), read without
@@ -55,9 +58,9 @@ static int candidates(const char *game_dir, char out[3][1100]) {
 }
 
 bool gamelib_present(const char *game_dir) {
-    if (g_tables) return true;
     char want[GAMELIB_FULL_ID_SIZE];
     if (!game_dir || !gamelib_full_id(game_dir, want, sizeof want)) return false;
+    if (g_tables && !strcmp(g_tables->id, want)) return true;
     char c[3][1100];
     int n = candidates(game_dir, c);
     for (int i = 0; i < n; i++)
@@ -149,6 +152,7 @@ static const GameLibTables *open_lib(const char *path, const char *want) {
     }
     set_base(GUEST_LO);
 #endif
+    g_lib = (void *)h;
     return t;
 }
 
@@ -178,8 +182,33 @@ bool gamelib_load(const char *game_dir, char *why, size_t why_size) {
                               (unsigned long long)*g_tables->sdk_count);
         }
     }
+    if (gamelib_needs_restart(game_dir)) {  // (PLAY restarts the app instead: the files changed under a running one)
+        if (why) snprintf(why, why_size, "the game files changed while LAS Recomp was open: start it again");
+        return false;
+    }
     if (!g_tables && why) snprintf(why, why_size, "%s", g_error);
     return g_tables != NULL;
+}
+
+void gamelib_unload(void) {
+    if (PLAT_IOS || !g_tables) return;  // (iOS: the library is the app's own, the game files never replace it)
+    dispatch_clear();  // (its tables point into the library: a crash log looks names up in them)
+    g_tables = NULL;
+    g_unloaded = true;
+#ifdef _WIN32
+    bool ok = FreeLibrary((HMODULE)g_lib);
+#else
+    bool ok = dlclose(g_lib) == 0;
+#endif
+    g_lib = NULL;
+    LOG("[gamelib] unloaded%s: the game files are about to change\n", ok ? "" : " (failed)");
+}
+
+bool gamelib_needs_restart(const char *game_dir) {
+    if (PLAT_IOS) return false;
+    if (g_unloaded) return true;
+    char want[GAMELIB_FULL_ID_SIZE];
+    return g_tables && game_dir && gamelib_full_id(game_dir, want, sizeof want) && strcmp(g_tables->id, want);
 }
 
 const GameLibTables *gamelib_tables(void) { return g_tables; }

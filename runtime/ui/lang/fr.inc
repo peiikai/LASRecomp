@@ -498,6 +498,7 @@
 {"On My iPhone", "Sur mon iPhone"},
 {"Switch fonts", "Polices Switch"},
 {"Couldn't restart LAS Recomp. Start it again to use the new folder.", "Impossible de redémarrer LAS Recomp. Relance-le pour utiliser le nouveau dossier."},
+{"Couldn't restart LAS Recomp. Start it again to play.", "Impossible de redémarrer LAS Recomp. Relance-le pour jouer."},
 {"Moving your data", "Déplacement de tes données"},
 {"Data folder", "Dossier de données"},
 {"SD card", "Carte SD"},

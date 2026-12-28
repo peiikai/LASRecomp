@@ -60,6 +60,8 @@ public class LASRecompActivity extends SDLActivity {
             if (driver == null) new File(getFilesDir(), "driver_start_check").delete();
             // (a screen of 600 dp or more: runtime/platform/android_storage.c, read while libmain loads)
             Os.setenv("LARECOMP_ANDROID_TABLET", getResources().getConfiguration().smallestScreenWidthDp >= 600 ? "1" : "0", true);
+            // (restartApp's note, once: PLAY goes on after the restart - runtime/main.c)
+            if (new File(getFilesDir(), "restart_play").delete()) Os.setenv("LARECOMP_RESTART_PLAY", "1", true);
             // the desktop's debug and test switches (docs/debug-hooks.md) from the launch, in debuggable builds only (the
             // activity is exported: in a release build any app could start it with switches set):
             //   adb shell am start -n com.lasrecomp.android/com.lasrecomp.LASRecompActivity --es LARECOMP_LOG_SKIPS 1
@@ -309,6 +311,13 @@ public class LASRecompActivity extends SDLActivity {
         // (a restart the app asked for is no silent end: the driver start check, runtime/nvn/vulkan/android_driver.c -
         // the same package picked again in its dialog would otherwise ask again at the next start)
         new File(getFilesDir(), "driver_start_check").delete();
+        // (PLAY asked for it: the new process, which doesn't get this one's environment, goes on into the game)
+        if (Os.getenv("LARECOMP_RESTART_PLAY") != null)
+            try {
+                new File(getFilesDir(), "restart_play").createNewFile();
+            } catch (IOException e) {
+                Log.e(TAG, "restart to play: " + e);  // (it stays on the start screen)
+            }
         runOnUiThread(() -> {
             Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
             if (i != null) {
