@@ -2,6 +2,7 @@
 #include "i18n_mark.h"
 #include "gamebuild.h"
 #include "build_cache.h"
+#include "gamelib_check.h"
 
 #include "platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <pthread.h>
@@ -53,6 +54,8 @@
 #else
 #define SEP "/"
 #endif
+
+#define LINK_ATTEMPTS 3
 
 // ------------------------------------------------------------------ child processes
 // Every one running, so that quitting mid-build ends them too (atexit) instead of leaving compilers behind.
@@ -946,6 +949,23 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
             add(&a, t.implib);
         } else
 #endif
+#ifdef __ANDROID__
+        {
+            // The linker itself, with what `zig cc` GAMELIB_SHARED passes it, on one thread: zig cc has no option for
+            // that. lld counts the CPUs once for its per-thread lists and again for its threads; a phone switches
+            // cores off and on all the time, and the lists of threads past the first count were lost
+            // (gamelib_check.h). One thread takes no longer: the library is mostly copied.
+            char lm[1200];  // (the runtime functions it calls: libmain.so as its DT_NEEDED)
+            snprintf(lm, sizeof lm, "%s/libmain.so", getenv("LARECOMP_NATIVE_LIB_DIR"));
+            add(&a, t.cc);
+            add_split(&a, "ld.lld --threads=1 --error-limit=0 -mllvm -float-abi=hard --build-id=none --image-base=0 "
+                          "--eh-frame-hdr -znow -z max-page-size=16384 -m aarch64linux -shared -o");
+            add(&a, tmp);
+            add(&a, "--no-undefined-version");
+            add(&a, at);
+            add(&a, lm);
+        }
+#else
         {
             compiler(&a, &t);
             add_split(&a, GAMELIB_SHARED);
@@ -955,19 +975,23 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
 #ifdef _WIN32
             add(&a, t.implib);
 #endif
-#ifdef __ANDROID__
-            char lm[1200];  // (the runtime functions it calls: libmain.so as its DT_NEEDED)
-            snprintf(lm, sizeof lm, "%s/libmain.so", getenv("LARECOMP_NATIVE_LIB_DIR"));
-            add(&a, lm);
+        }
 #endif
+        PlatProc p = 0;
+        int r = 255;
+        long missing = 0;
+        for (int attempt = 1; attempt <= LINK_ATTEMPTS; attempt++) {  // (again only when the linker left something out)
+            p = f ? spawn(a.v, log) : 0;
+            r = p ? -1 : 255;
+            while (p && (r = finished(p)) < 0) {
+                if (o->cancelled && o->cancelled()) { stop(p); r = 130; break; }
+                sleep_ms(50);
+            }
+            missing = r == 0 ? gamelib_missing_pointers(tmp) : 0;
+            if (missing <= 0) break;
+            LOG("[gamebuild] the linker left out %ld function pointers (link %d of %d)\n", missing, attempt, LINK_ATTEMPTS);
         }
-        PlatProc p = f ? spawn(a.v, log) : 0;
         args_free(&a);
-        int r = p ? -1 : 255;
-        while (p && (r = finished(p)) < 0) {
-            if (o->cancelled && o->cancelled()) { stop(p); r = 130; break; }
-            sleep_ms(50);
-        }
         if (r == 130) {
             LOG("[gamebuild] linking cancelled\n");
             snprintf(why, why_size, LN("Compilation cancelled. Completed files are kept for Resume."));
@@ -979,6 +1003,10 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         } else if (r != 0) {
             snprintf(why, why_size, LN("the game code didn't link"));
             helper_failed("linking", r, log, why, why_size);
+            ok = false;
+        } else if (missing > 0) {  // (never installed: the earlier library stays)
+            LOG("[gamebuild] linking failed: the library is incomplete\n");
+            snprintf(why, why_size, LN("the game code didn't link"));
             ok = false;
         }
     }

@@ -11,6 +11,7 @@ from pathlib import Path
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -59,6 +60,20 @@ for i in range(3):
 (out/f'{name}_table.c').write_text(f'int {name}_table(void) {{ return 3; }}\n')
 '''
 
+# A made-up game code library (ELF) with the function tables runtime/gamelib_check.h looks at. short: this many of their
+# pointers have no relocation, as lld left them out on Android with exit code 0.
+def elf(short):
+    names=b'\0main_fn_ptrs\0sdk_fn_ptrs\0lasgame_tables.t\0'
+    tables=[(names.index(b'main'),0x1000,40),(names.index(b'sdk'),0x2000,24),(names.index(b'las'),0x3000,64)]
+    pointers=[a+i for _,a,n in tables for i in range(8 if n==64 else 0,n,8)]  # (the last one's first word: the ABI)
+    symbols=bytes(24)+b''.join(struct.pack('<IBBHQQ',name,1,0,1,address,size) for name,address,size in tables)
+    relocations=b''.join(struct.pack('<QQQ',a,1027,0x100) for a in pointers[short:])
+    body=b'';sections=[bytes(64)]
+    for kind,flags,data,link,entry in ((3,0,names,0,0),(2,0,symbols,1,24),(4,2,relocations,0,24)):
+        sections.append(struct.pack('<IIQQQQIIQQ',0,kind,flags,0,64+len(body),len(data),link,0,8,entry));body+=data
+    header=b'\x7fELF\2\1\1'+bytes(9)+struct.pack('<HHIQQQIHHHHHH',3,183,1,0,0,64+len(body),0,64,0,0,64,len(sections),1)
+    return header+body+b''.join(sections)
+
 with tempfile.TemporaryDirectory() as temporary:
     tmp = Path(temporary).resolve()
     resources, game = tmp/'resources', tmp/'game'
@@ -106,7 +121,7 @@ with tempfile.TemporaryDirectory() as temporary:
     class Options(ct.Structure):
         _fields_=[('progress',PROGRESS),('jobs',ct.c_int),('cancelled',CANCEL),
                   ('target',ct.c_int),('ios_kit',ct.c_void_p)]  # (GAMEBUILD_HOST, no kit)
-    processes={}; launched=[]; next_id=0; fail_compile=False; fail_link=False
+    processes={}; launched=[]; next_id=0; fail_compile=False; fail_link=False; links=[]
     @SPAWN
     def spawn(args, log, append):
         global next_id, fail_compile, fail_link
@@ -119,6 +134,9 @@ with tempfile.TemporaryDirectory() as temporary:
         elif (fail_compile and '-c' in command) or (fail_link and '-c' not in command):
             fail_compile=fail_link=False
             command=[sys.executable,'-c','import sys;print("synthetic failure");sys.exit(7)']
+        elif links and '-c' not in command: # (a linker that reports success whatever it wrote)
+            made=tmp/'made.elf'; made.write_bytes(links.pop(0))
+            command=[sys.executable,'-c','import shutil,sys;shutil.copyfile(*sys.argv[1:])',str(made),command[command.index('-o')+1]]
         stream=open(log.decode(),'ab' if append else 'wb')
         try:
             p=subprocess.Popen(command,stdout=stream,stderr=subprocess.STDOUT,
@@ -196,7 +214,20 @@ with tempfile.TemporaryDirectory() as temporary:
         (resources/'runtime/cpu.h').write_text('/* changed header */\n')
         assert run(),why.value
         assert len(generators())==2 and len(compiles())==9
-        print('Build scheduler: cancellation/resume, cleanup, repair, failed-build preservation, compiler relocation and invalidation passed')
+        # a library with pointers missing is linked again, and never installed
+        def linked(): return [a for a in launched if '-c' not in a and a[0]!=str(generator)]
+        whole=elf(0)
+        for short in (1,7,15): # (one pointer, the whole main table and more, every one)
+            links[:]=[elf(short),whole]
+            assert run(),why.value
+            assert len(linked())==2 and output.read_bytes()==whole
+        links[:]=[elf(5)]*3+[whole]
+        assert not run() and b'link' in why.value,why.value
+        assert len(linked())==3 and output.read_bytes()==whole
+        links[:]=[whole]
+        assert run(),why.value
+        assert len(linked())==1 and len(compiles())==1 # the pieces were kept: only the entry is compiled
+        print('Build scheduler: cancellation/resume, cleanup, repair, failed-build preservation, compiler relocation, invalidation and incomplete links passed')
     finally:
         for pid in list(processes): kill(pid)
         if os.name=='nt':
