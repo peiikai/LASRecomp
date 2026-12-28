@@ -12,7 +12,7 @@
 #endif
 #include <SDL3/SDL.h>
 #include <ctype.h>
-#include <dirent.h>
+#include "../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <limits.h>
 #include <pthread.h>
 #include <set>
@@ -117,8 +117,8 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 // test build (a pre-release for a few players to try a fix) is test-<name>: the start screen says "Test build <name>",
 // and it previews LARECOMP_TEST_OF - the update check offers that release (or a later one) as soon as it's out, so its
 // players move to it.
-#define LARECOMP_VERSION "v0.6.3"
-#define LARECOMP_TEST_OF "v0.6.3"
+#define LARECOMP_VERSION "v0.6.4"
+#define LARECOMP_TEST_OF "v0.6.4"
 // Experimental builds (the retired experimental.yml set these; Experimental moved to nightly): the build's time (YYYYMMDDHHMM, UTC; 0: not an
 // experimental build). They only look for a newer experimental build of their own platform, never a normal release.
 #define LARECOMP_EXPERIMENTAL_STAMP 0LL
@@ -1002,6 +1002,9 @@ void menu_style_end(void);
 void menu_tabs_focus(bool first_tab);
 extern int g_tab_request_ext;
 extern "C" void menu_apply_window_requests(void *sdl_window);
+#ifdef __ANDROID__
+extern "C" void vk_android_start_ok(const char *why);  // runtime/nvn/vulkan/android_driver.c (the driver start check)
+#endif
 extern "C" void input_cursor_event(const SDL_Event *e);  // runtime/hle/input.c
 extern "C" bool input_cursor_hidden(void);
 extern "C" int g_start_screen;  // runtime/hle/warp.c: the start screen is up (no game loaded: don't read its memory)
@@ -2431,7 +2434,12 @@ extern "C" void launcher_run(const char *root) {
             }
 #endif
             if (!launcher_pad_event(e)) ImGui_ImplSDL3_ProcessEvent(&e);
-            if (e.type == SDL_EVENT_QUIT) exit(0);
+            if (e.type == SDL_EVENT_QUIT) {
+#ifdef __ANDROID__
+                vk_android_start_ok("quit");  // (a quit is no silent end: runtime/nvn/vulkan/android_driver.c)
+#endif
+                exit(0);
+            }
         }
         if (ui_in_background()) { SDL_Delay(50); continue; }  // (iOS: a Metal drawable there is an error)
         // extraction finished: re-check, load the background

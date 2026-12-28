@@ -4,7 +4,7 @@
 // are read follows tools/rando/rooms.py (load_room / catalog).
 #include "warp_rooms.h"
 
-#include <dirent.h>
+#include "../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <math.h>
 #include <stdlib.h>
 #include <stdint.h>

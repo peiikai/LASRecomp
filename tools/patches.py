@@ -325,6 +325,40 @@ def _items_nav(gen, a):
 PATCHES[ITEMS_NAV_SITE] = _items_nav
 
 
+# The Ocarina's song choice (D-pad items, runtime/hle/dpad_items.c; #1038). On the Items page, Y / X on the Ocarina open
+# the song choice (main+0xeb83e4: the button kept at +0x4024; the page's states 4-7, pop in, loop, pop out) instead of
+# putting it on the button; its loop (main+0xeb89e0) stores the song chosen and then puts the Ocarina on the button
+# (main+0xeb8b7c, bl ITEMS_ASSIGN(page, cell, button)). Before any song is learned the page puts it on the button
+# straight away (main+0xeb8468). A d-pad direction on the Ocarina presses Y for the page: these open the choice for
+# that direction, and its "put it on the button" puts it on the direction.
+SONG_CHOICE_OPEN_SITE = A.SONG_CHOICE_OPEN_SITE
+
+
+def _song_choice_open(gen, a):
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == 0xb8286a7f, hex(w)  # str wzr, [x19, x8] (+0x4024: for Y)
+    return ('{ ST32(c->x[19] + c->x[8], 0); extern void rt_song_choice_open(void); rt_song_choice_open(); }'
+            f'  /* {a:#x}: str wzr, [x19, x8] (the song choice opens for Y) */')
+
+
+PATCHES[SONG_CHOICE_OPEN_SITE] = _song_choice_open
+
+
+def _items_assign(gen, a):  # (from_choice: the song choice's, else the page's own for Y)
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    from_choice = a == SONG_ASSIGN_SITE
+    assert w == (0x94000905 if from_choice else 0x94000aca), hex(w)  # bl ITEMS_ASSIGN
+    return addr_text(f'{{ extern int rt_song_assign(int); if (rt_song_assign({int(from_choice)})) c->x[0] = 0; '
+                     f'else {{ extern void f_@ITEMS_ASSIGN@(Cpu *); c->x[30] = {a + 4:#x}ull; f_@ITEMS_ASSIGN@(c); }} }}'
+                     f'  /* {a:#x}: bl ITEMS_ASSIGN (the Ocarina: a d-pad direction instead) */')
+
+
+ITEMS_ASSIGN_SITE = A.ITEMS_ASSIGN_SITE
+SONG_ASSIGN_SITE = A.SONG_ASSIGN_SITE
+PATCHES[ITEMS_ASSIGN_SITE] = _items_assign
+PATCHES[SONG_ASSIGN_SITE] = _items_assign
+
+
 # The file select's cursor (main+0xe61040, each frame while it is shown): a list helper (main+0xe6b160) moves the cursor
 # byte (+0x159b0, the one before it at +0x159b1) up or down among the four files and says whether it moved; on a move
 # the game lets the old file go, picks the new one and plays its sound. A tap on a file (touch screens) puts the cursor
@@ -547,15 +581,20 @@ PATCHES[BOTTLE1_USE_SITE] = _bottle1_use
 # and the same for X with #2 / +0xa3. The Y test also passes for a newly pressed d-pad direction, and the read then
 # answers the item itself when a direction just pressed holds it - else the item on Y (Y pressed) or none. A direction
 # and Y (or X) pressed together use both items, as Y and X do (bomb arrows); the button slots never change.
+# Sites 12-14: a bottle with a fairy is let out elsewhere (main+0xdd20b0), from the "bottle N pressed" bytes that
+# Link's per-frame input update (main+0xd355c0) sets at +0x15f8 .. +0x15fa with the same Y / X test and read (#1031);
+# its own "use it now?" check says no for a fairy, so without these a fairy on the d-pad did nothing.
 EQUIP_Y_TEST_SITES = (
     A.EQUIP_Y_TEST_SITES_0, A.EQUIP_Y_TEST_SITES_1, A.EQUIP_Y_TEST_SITES_2, A.EQUIP_Y_TEST_SITES_3,
     A.EQUIP_Y_TEST_SITES_4, A.EQUIP_Y_TEST_SITES_5, A.EQUIP_Y_TEST_SITES_6, A.EQUIP_Y_TEST_SITES_7,
     A.EQUIP_Y_TEST_SITES_8, A.EQUIP_Y_TEST_SITES_9, A.EQUIP_Y_TEST_SITES_10, A.EQUIP_Y_TEST_SITES_11,
+    A.EQUIP_Y_TEST_SITES_12, A.EQUIP_Y_TEST_SITES_13, A.EQUIP_Y_TEST_SITES_14,
 )
 EQUIP_Y_READ_SITES = (
     A.EQUIP_Y_READ_SITES_0, A.EQUIP_Y_READ_SITES_1, A.EQUIP_Y_READ_SITES_2, A.EQUIP_Y_READ_SITES_3,
     A.EQUIP_Y_READ_SITES_4, A.EQUIP_Y_READ_SITES_5, A.EQUIP_Y_READ_SITES_6, A.EQUIP_Y_READ_SITES_7,
     A.EQUIP_Y_READ_SITES_8, A.EQUIP_Y_READ_SITES_9, A.EQUIP_Y_READ_SITES_10, A.EQUIP_Y_READ_SITES_11,
+    A.EQUIP_Y_READ_SITES_12, A.EQUIP_Y_READ_SITES_13, A.EQUIP_Y_READ_SITES_14,
 )
 
 
@@ -567,7 +606,8 @@ def _equip_y_test(gen, a):
             f'  /* {a:#x}: tbnz w8, #3 (Y newly pressed, or a d-pad direction) */')
 
 
-EQUIP_Y_READ_SLOTS = (0xf, 0xe, 0xd, 0x6, 0x5, 0x4, 0x3, 0x2, 0x7, 0xc, 0x8, 0x9)  # (each check's item, its `cmp`)
+EQUIP_Y_READ_SLOTS = (0xf, 0xe, 0xd, 0x6, 0x5, 0x4, 0x3, 0x2, 0x7, 0xc, 0x8, 0x9,  # (each check's item, its `cmp`)
+                      0xd, 0xe, 0xf)
 
 
 def _equip_y_read(gen, a):

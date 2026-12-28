@@ -22,7 +22,7 @@
 #include "../shader_prep.h"
 #include "../interp.h"
 #include <pthread.h>
-#include <dirent.h>
+#include "../../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #ifdef __ANDROID__
 #include <sys/sysinfo.h>  // (android_import_ram_ok)
 #endif
@@ -329,6 +329,19 @@ void vk_log_memory(const char *why) {
             (unsigned long long)(mp->memoryHeaps[i].size >> 20), (unsigned long long)(b[i].budget >> 20),
             (unsigned long long)(b[i].usage >> 20), (unsigned long long)(b[i].statistics.allocationBytes >> 20),
             b[i].statistics.allocationCount);
+    // (Windows) commit charge: ours and the system's against its limit (RAM + page file), and the guest window's part
+    // (peiikai/ReTri#244: the limit ran out after hours of play, then the desktop compositor crashed and the GPU timed out)
+    extern uint64_t kernel_heap_size(void);
+    PlatCommitStats c;
+    uint64_t t0 = plat_now_ns();
+    if (plat_commit_stats(&c, HEAP_BASE, HEAP_BASE + HEAP_MAX))
+        LOG("[mem] commit (%s): ours %llu MB (peak %llu), guest memory %llu MB of it (heap range %llu MB; the game's heap "
+            "is %llu MB), system %llu of %llu MB, first-touch commits refused %llu (error %llu) (%.1f ms)\n", why,
+            (unsigned long long)(c.process >> 20), (unsigned long long)(c.process_peak >> 20),
+            (unsigned long long)(c.guest >> 20), (unsigned long long)(c.guest_heap >> 20),
+            (unsigned long long)(kernel_heap_size() >> 20), (unsigned long long)(c.system >> 20),
+            (unsigned long long)(c.system_limit >> 20), (unsigned long long)c.failed, (unsigned long long)c.failed_error,
+            (plat_now_ns() - t0) / 1e6);
 }
 
 // ---- pipeline cache file
@@ -643,6 +656,8 @@ static void create_device(void) {
     if (g_vk.custom_border) ext[n_ext++] = VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
     g_vk.divisor = has_ext(ep, ne, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
     if (g_vk.divisor) ext[n_ext++] = VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME;
+    g_vk.stencil_export = has_ext(ep, ne, VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);  // (sharp UI's depth copy, exec.c)
+    if (g_vk.stencil_export) ext[n_ext++] = VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME;
     g_vk.host_import = has_ext(ep, ne, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);  // guest heap as a GPU buffer (exec.c)
     if (getenv("LARECOMP_VK_NO_HOST_IMPORT")) g_vk.host_import = false;  // (tests the copies, exec.c gmir_, on any GPU)
 #ifdef __ANDROID__
@@ -1786,6 +1801,8 @@ static int ip_mids(TexBackend *b, uint64_t frame) {  // (the in-betweens shown)
 // The GPU side of a present (the render thread when it's on, rqueue.c): the present pass, the overlay, shots.
 // frame: the number of this present (the game thread's frame when it was queued).
 void backend_present_now(NvnTexture *t, uint64_t frame) {
+    extern void vk_sharp_ui_flush(void);
+    vk_sharp_ui_flush();  // (sharp UI, exec.c: a composite with nothing drawn over it gets its cut first)
     if (pp_on < 0) pp_on = getenv("LARECOMP_VK_PROF") != NULL;
     if (pp_on) pp_t = SDL_GetTicksNS();
     TexBackend *b = vk_tex(t, true);
@@ -1870,6 +1887,17 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         extern void renderer_set_alloc_scale(float ax, float ay);
         renderer_set_alloc_scale((float)os.ax, (float)os.ay);
         renderer_set_scale((float)sx, (float)sy);
+        {   // sharp UI (textures.c tex_out, metal.m renderer_set_out_scale): presented images at the whole image's size in
+            // the window when that is larger than the render targets (Dynamic: their top) - the size FSR upscales to
+            static int sharp_ui = -1;
+            if (sharp_ui < 0) sharp_ui = !getenv("LARECOMP_SHARP_UI") || atoi(getenv("LARECOMP_SHARP_UI"));
+            double ox = t->width ? vw / crop[2] / t->width : 0, oy = t->height ? vh / crop[3] / t->height : 0;
+            // (Dynamic, its top at the window's size: enlarged whenever it steps down)
+            bool dyn = g_settings.dyn_res && ox > os.ax * 0.99 && oy > os.ay * 0.99;
+            bool enlarged = sharp_ui && (ox > os.ax * 1.01 || oy > os.ay * 1.01 || dyn);
+            extern void renderer_set_out_scale(float ox, float oy);
+            renderer_set_out_scale(enlarged ? (float)ox : 0, enlarged ? (float)oy : 0);
+        }
         pp_mark(PP_SCALE);
         VkCommandBuffer cb = vk_cmd();
         float pv[8] = {renderer_origin_lower_left() ? 1.0f : 0.0f, 0, 0, 0, crop[0], crop[1], crop[2], crop[3]};
@@ -1978,8 +2006,9 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         frames = 0;
         last_fps_time = now;
     }
-    static double mem_at = 60.0;  // (memory in steady state: a minute in, then every 10 minutes)
-    if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + 600.0; }
+    static double mem_at = 60.0, mem_iv = -1;  // (memory in steady state: a minute in, then every 10 minutes)
+    if (mem_iv < 0) mem_iv = getenv("LARECOMP_MEM_LOG_S") && atof(getenv("LARECOMP_MEM_LOG_S")) > 0 ? atof(getenv("LARECOMP_MEM_LOG_S")) : 600.0;
+    if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + mem_iv; }
 }
 
 // The game thread's side of a present: the frame counters and the per-frame hooks (input, pacing, test hooks).
@@ -2107,6 +2136,7 @@ bool ui_in_background(void) { return false; }
 // (ui_run's SDL_WaitEventTimeout). Issue #767.
 static bool SDLCALL background_watch(void *ud, SDL_Event *e) {
     (void)ud;
+    if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) vk_android_start_ok("the app went to the background");  // (android_driver.c)
     if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND && g_vk.dev) {
         vk_pipeline_cache_save();
         settings_save();
@@ -2211,6 +2241,9 @@ int ui_run(void) {
                 input_rumble_stop();
                 input_led_stop();
                 LOG("window closed\n");
+#ifdef __ANDROID__
+                vk_android_start_ok("quit");  // (here, not in backend_quit: that also runs from atexit, android_driver.c)
+#endif
                 backend_quit();  // (before exit(): see there)
                 exit(0);
             }

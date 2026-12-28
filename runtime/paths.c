@@ -1,7 +1,7 @@
 // Data root and shipped resources (runtime/paths.h).
 #include "i18n_mark.h"
 #include <SDL3/SDL.h>
-#include <dirent.h>
+#include "platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
