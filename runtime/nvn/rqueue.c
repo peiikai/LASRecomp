@@ -528,7 +528,9 @@ static bool hang_check(uint64_t limit, char *why, size_t nwhy) {
     if (!frames_at) frames_at = now;
     extern uint64_t renderer_present_count(void);
     uint64_t f = renderer_present_count() + atomic_load(&presents_done);
-    if (f != last_frames || g_rt_unwind) last_frames = f, frames_at = now, reported_stall = false;
+    // (nor while a reboot stops the game, or on the start screen after Return to Launcher: no game to present)
+    extern int g_start_screen;  // runtime/hle/warp.c
+    if (f != last_frames || g_rt_unwind || g_start_screen) last_frames = f, frames_at = now, reported_stall = false;
     bool hit = false;  // (one reason per check: the dump shows every wait anyway)
     if (!f && !reported_first && now - t_start > 2 * limit) {  // (the first frame: twice the time, loading)
         reported_first = hit = true;

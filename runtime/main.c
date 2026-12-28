@@ -113,7 +113,13 @@ __attribute__((constructor(101))) static void reserve_guest_space(void) {
     else if (plat_reserve_guest(GUEST_LO, GUEST_HI)) { g_guest_reserved = true; return; }
 #endif
     else setenv("LARECOMP_REEXEC_WHY", "", 0);  // (the platform may have said what holds the range; else nothing more)
-    if (PLAT_IOS) return;  // (no re-exec there: the start screen and the seed generator still run; the game can't)
+    // (no re-exec on iOS or Android: the start screen and the seed generator still run, and boot() says why the game
+    //  can't. On Android plat_exec can't restart the app this early - the activity isn't set up while libmain loads -
+    //  so it went on to exit(1) before the log was open: the app closed on a black screen with nothing to read)
+#ifdef __ANDROID__
+    return;
+#endif
+    if (PLAT_IOS) return;
     const char *tries = getenv("LARECOMP_REEXEC");
     int n = tries ? atoi(tries) : 0;
     if (n >= 20) {
@@ -543,9 +549,17 @@ int main(int argc, char **argv, char **envp) {
         else root = arg_root;
     }
     rt_paths_init();  // the data root becomes the working directory (runtime/paths.h)
+    // LARECOMP_RESTART_PLAY (set by the start screen, launcher.mm play_restart): PLAY was pressed, and this process is
+    // the restart it needed. What the command line asked of the first start (--game-files, --load-save) and the start
+    // screen's test setup / delete aren't repeated.
+    bool replay = getenv("LARECOMP_RESTART_PLAY") != NULL;
+    if (replay) {
+        unsetenv("LARECOMP_RESTART_PLAY"), unsetenv("LARECOMP_GAME_FILES");
+        unsetenv("LARECOMP_LAUNCHER_SETUP"), unsetenv("LARECOMP_LAUNCHER_DELETE");
+    }
     {   // --load-save / LARECOMP_LOAD_SAVE: straight into a save (a bad or missing one: the normal start)
         extern bool load_save_prepare(void);
-        if (load_save_prepare()) skip_launcher = true;
+        if (!replay && load_save_prepare()) skip_launcher = true;
     }
     if (list_settings) {  // (--list-settings: the data folder's settings and this run's --set ones)
         char *t = settings_text();
@@ -609,6 +623,11 @@ int main(int argc, char **argv, char **envp) {
             extern void launcher_allow_menu_skip(void);
             launcher_allow_menu_skip();
         }
+    }
+    if (replay && !no_launcher) {
+        extern void launcher_autoplay(void);
+        LOG("[main] restarted to play\n");
+        skip_launcher = false, launcher_autoplay();
     }
     for (bool title = !skip_launcher;;) {
         if (title && no_launcher) {

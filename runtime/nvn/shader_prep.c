@@ -11,6 +11,7 @@
 
 #include "nvn.h"
 #include "shader_prep.h"
+#include "../paths.h"
 
 uint64_t shader_code_hash(const uint8_t *code, size_t n) {  // FNV-1a, 64-bit
     uint64_t h = 0xcbf29ce484222325ull;
@@ -486,6 +487,7 @@ bool shader_cache_tag_ok(const char *tag_path, const char *tag) {
 }
 
 bool shader_cache_write(const char *path, const void *data, size_t n) {
+    if (rt_paths_restarting()) return false;
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     mkdir("cache", 0755);

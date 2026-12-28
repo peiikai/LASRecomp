@@ -47,6 +47,8 @@ bool tracker_map_page_shown(void);   // runtime/ui/tracker_overlay.mm
 bool chaos_dgnmap_shown(void);       // runtime/ui/chaos_overlay.mm
 bool pause_menu_shown(void);         // runtime/ui/inventory_overlay.mm
 int texpatch_title_screen(void);     // runtime/nvn/texpatch.c
+bool file_select_list_shown(void);   // runtime/ui/inventory_overlay.mm
+bool file_select_delete_shown(void);
 }
 ImTextureID ui_game_icon(const char *name);  // runtime/ui/triforce_icons.mm
 
@@ -58,14 +60,16 @@ static_assert(C_COUNT == TOUCH_NCTL, "settings.h TOUCH_NCTL");
 // (the ini names: settings.c's touch_control_name, this order)
 
 // what the game shows: the controls each screen can have (play's are narrowed further by what Link has: wanted)
-enum { X_PLAY = 0, X_TITLE, X_ITEMS, X_MAP, X_COUNT };
+enum { X_PLAY = 0, X_TITLE, X_ITEMS, X_MAP, X_DELETE, X_COUNT };
 #define M(c) (1u << (c))
 static const uint32_t kShown[X_COUNT] = {
     M(C_STICK) | M(C_A) | M(C_B) | M(C_X) | M(C_Y) | M(C_L) | M(C_R) | M(C_PLUS) | M(C_MINUS) | M(C_MENU) | M(C_EDIT),
     M(C_STICK) | M(C_A) | M(C_B) | M(C_MENU),  // (Start only where the player put it: a tap anywhere does its work)
     M(C_STICK) | M(C_A) | M(C_B) | M(C_X) | M(C_Y) | M(C_L) | M(C_R) | M(C_PLUS) | M(C_MINUS) | M(C_MENU),
     M(C_STICK) | M(C_A) | M(C_B) | M(C_L) | M(C_R) | M(C_PLUS) | M(C_MINUS) | M(C_MENU),
+    M(C_B) | M(C_X) | M(C_L) | M(C_R) | M(C_MENU),  // (the file select's "delete this file?": X + L + R held, or B)
 };
+#define DELETE_NEEDS (M(C_B) | M(C_X) | M(C_L) | M(C_R))  // (shown there even when the player hid them: no other way)
 // (the editor: play's controls; the editor's own button while the setting shows it. ZL / ZR do nothing in the game:
 // never shown, their slots kept for the settings file)
 #define EDITABLE (kShown[X_PLAY] & (g_settings.touch_edit_button ? ~0u : ~M(C_EDIT)))
@@ -151,7 +155,10 @@ static void layout(float w, float h) {
     g_layout_dirty = 0;
 }
 
-static bool hidden(int i) { return g_editing ? g_ehid[i] : g_settings.touch_hidden[i]; }
+static bool hidden(int i) {
+    if (g_editing) return g_ehid[i];
+    return g_settings.touch_hidden[i] && !(g_ctx.load() == X_DELETE && (DELETE_NEEDS >> i & 1));
+}
 static bool shown(int i) { return (g_want.load() >> i & 1) && !hidden(i); }
 
 extern "C" bool touch_visible(void) {
@@ -300,7 +307,8 @@ extern "C" void file_select_jump(int file);  // runtime/ui/inventory_overlay.mm
 // What the game shows before play, from what it draws: 1 the title, 2 the file select, 0 else (a movie, loading)
 static int title_screen(void) {
     int s = texpatch_title_screen();
-    if (s != 2) g_file_picked = false;
+    // (back at the list, from "load this file?" or after a copy or a delete; the tap's own A is still to come)
+    if (s != 2 || (g_seq_i >= g_seq_n && file_select_list_shown())) g_file_picked = false;
     return s;
 }
 
@@ -516,7 +524,6 @@ static bool handle(const SDL_Event *e, bool *toggle_menu) {
         if (slot < 0) return true;
         g_fingers[slot].id = e->tfinger.fingerID, g_fingers[slot].ctl = c;
         if (c > C_STICK) g_held_until[c] = now_s() + 0.08;
-        if (g_ctx.load() == X_TITLE && c == C_B) g_file_picked = false;  // (B backs out of "load this file?")
         if (c == C_STICK) stick_down(x, y);
         else if (c == C_MENU) {
             g_menu_down = true;
@@ -557,7 +564,7 @@ extern "C" void touch_stick(int32_t *lx, int32_t *ly) { *lx = g_editing ? 0 : g_
 
 // ---- what the game shows, what Link has
 static int context(void) {
-    if (!game_in_play()) return X_TITLE;
+    if (!game_in_play()) return file_select_delete_shown() ? X_DELETE : X_TITLE;
     if (inventory_items_cursor() >= 0) return X_ITEMS;
     // (the Map and System pages, and the turn between pages: the menu's buttons - L / R turn pages, their letters)
     if (tracker_map_page_shown() || chaos_dgnmap_shown() || pause_menu_shown()) return X_MAP;
@@ -599,7 +606,7 @@ static const char *icon_of(int ctx, int i) {
 
 static const char *hint(int ctx, int i) {
     if (ctx == X_ITEMS) return i == C_X || i == C_Y ? L("Equip") : i == C_B ? L("Back") : NULL;
-    if (ctx == X_MAP) return i == C_B ? L("Back") : NULL;
+    if (ctx == X_MAP || ctx == X_DELETE) return i == C_B ? L("Back") : NULL;
     return NULL;
 }
 

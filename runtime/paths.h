@@ -59,6 +59,9 @@ void rt_data_move_cancel(void);
 bool rt_data_use(const char *to, char *err, size_t n);
 // Start again (the same command line, from the starting folder): after a switch. Returns only on failure.
 void rt_paths_restart(void);
+// True from then on: the working folder isn't the data folder any more, and on Windows this process only waits for the
+// new one. Its threads write no cache files (a cache folder left in the old data folder kept the data from moving back).
+bool rt_paths_restarting(void);
 
 // A shipped file: `name` next to the executable or in Contents/Resources, else `dev_rel` in the source tree (the
 // starting directory or the executable's parent; NULL = shipped builds only). Absolute path in out; false = none.

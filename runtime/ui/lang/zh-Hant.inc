@@ -518,6 +518,7 @@
 {"On My iPhone", "我的iPhone"},
 {"Switch fonts", "切換字型"},
 {"Couldn't restart ReAwakening. Start it again to use the new folder.", "無法重新啟動ReAwakening。請再次啟動以使用新資料夾。"},
+{"Couldn't restart ReAwakening. Start it again to play.", "無法重新啟動ReAwakening。請再次啟動以開始遊戲。"},
 {"Moving your data", "正在移動資料"},
 {"Data folder", "資料資料夾"},
 {"SD card", "SD卡"},

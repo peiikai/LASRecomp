@@ -416,6 +416,19 @@ void vk_log_memory(const char *why) {
             (unsigned long long)(mp->memoryHeaps[i].size >> 20), (unsigned long long)(b[i].budget >> 20),
             (unsigned long long)(b[i].usage >> 20), (unsigned long long)(b[i].statistics.allocationBytes >> 20),
             b[i].statistics.allocationCount);
+    // (Windows) commit charge: ours and the system's against its limit (RAM + page file), and the guest window's part
+    // (peiikai/ReTri#244: the limit ran out after hours of play, then the desktop compositor crashed and the GPU timed out)
+    extern uint64_t kernel_heap_size(void);
+    PlatCommitStats c;
+    uint64_t t0 = plat_now_ns();
+    if (plat_commit_stats(&c, HEAP_BASE, HEAP_BASE + HEAP_MAX))
+        LOG("[mem] commit (%s): ours %llu MB (peak %llu), guest memory %llu MB of it (heap range %llu MB; the game's heap "
+            "is %llu MB), system %llu of %llu MB, first-touch commits refused %llu (error %llu) (%.1f ms)\n", why,
+            (unsigned long long)(c.process >> 20), (unsigned long long)(c.process_peak >> 20),
+            (unsigned long long)(c.guest >> 20), (unsigned long long)(c.guest_heap >> 20),
+            (unsigned long long)(kernel_heap_size() >> 20), (unsigned long long)(c.system >> 20),
+            (unsigned long long)(c.system_limit >> 20), (unsigned long long)c.failed, (unsigned long long)c.failed_error,
+            (plat_now_ns() - t0) / 1e6);
 }
 
 // ---- pipeline cache file
@@ -918,11 +931,35 @@ static void create_device(void) {
     VkPhysicalDeviceMaintenance5FeaturesKHR have_m5 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
     if (pbin_ext) have_pbin.pNext = &have_m5, have_m5.pNext = have.pNext, have.pNext = &have_pbin;
 #endif
+    // ... and the ones turned on below (#1016: asking for a feature the driver doesn't list fails the whole device with
+    // VK_ERROR_FEATURE_NOT_PRESENT; PurpleVK / Turnip on an Adreno 620 stopped there)
+    VkPhysicalDeviceVulkan11Features have11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan13Features have13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    if (g_vk.api >= VK_API_VERSION_1_2) have11.pNext = have.pNext, have.pNext = &have11;  // (a 1.2 structure, as have12)
+    if (g_vk.api >= VK_API_VERSION_1_3) have13.pNext = have.pNext, have.pNext = &have13;
+    VkPhysicalDeviceCustomBorderColorFeaturesEXT have_cbc = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT};
+    if (g_vk.custom_border) have_cbc.pNext = have.pNext, have.pNext = &have_cbc;
+    VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT have_div = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT};
+    if (g_vk.divisor) have_div.pNext = have.pNext, have.pNext = &have_div;
+    VkPhysicalDeviceFaultFeaturesEXT have_ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    if (fault) have_ff.pNext = have.pNext, have.pNext = &have_ff;
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
 #ifdef __ANDROID__
     if (g_vk.api >= VK_API_VERSION_1_2 && !have12.samplerMirrorClampToEdge) g_vk.mirror_clamp = false;  // (optional there)
     if (!g_vk.mirror_clamp) LOG("[vk] no mirror clamp to edge: mirrored repeat\n");
 #endif
+    // (an extension listed without its feature: left on in the list, unused)
+    if (g_vk.custom_border && !(have_cbc.customBorderColors && have_cbc.customBorderColorWithoutFormat)) {
+        g_vk.custom_border = false;
+        LOG("[vk] custom border colors: the extension without the feature (colors %u, without format %u): not used\n",
+            have_cbc.customBorderColors, have_cbc.customBorderColorWithoutFormat);
+    }
+    if (g_vk.divisor && !have_div.vertexAttributeInstanceRateDivisor) {
+        g_vk.divisor = false;
+        LOG("[vk] vertex attribute divisor: the extension without the feature: not used\n");
+    }
+    if (fault && !have_ff.deviceFault) fault = false, g_fault_ext = false;
     {   // what the driver offers for building pipelines (one line, for #92 reports)
         VkPhysicalDeviceDriverProperties drv = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
         VkPhysicalDeviceProperties2 pr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = driver_props ? &drv : NULL};
@@ -1104,7 +1141,7 @@ static void create_device(void) {
                                             .storageBuffer8BitAccess = have12.storageBuffer8BitAccess,
                                             .scalarBlockLayout = have12.scalarBlockLayout, .bufferDeviceAddress = g_vk.bda, .pNext = &f13};
     VkPhysicalDeviceVulkan11Features f11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
-                                            .storageBuffer16BitAccess = VK_TRUE, .pNext = &f12};
+                                            .storageBuffer16BitAccess = have11.storageBuffer16BitAccess, .pNext = &f12};  // (no shader declares it)
     VkPhysicalDeviceFaultFeaturesEXT ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, .deviceFault = VK_TRUE,
                                            .pNext = &f11};
     VkPhysicalDeviceFeatures2 f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = fault ? (void *)&ff : (void *)&f11};
@@ -1194,6 +1231,23 @@ static void create_device(void) {
                                   .queueCount = 1, .pQueuePriorities = &prio};
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f, .queueCreateInfoCount = 1,
                              .pQueueCreateInfos = &qi, .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext};
+    {   // the features asked for that the driver doesn't list: the reason a VK_ERROR_FEATURE_NOT_PRESENT below (#1016)
+        char miss[256] = "";
+#define VK_WANT(on, has, name) if ((on) && !(has)) snprintf(miss + strlen(miss), sizeof miss - strlen(miss), " %s", name)
+        if (g_vk.api >= VK_API_VERSION_1_3) {  // (below, each of these is optional or an extension's own: c_base above)
+            VK_WANT(f13.dynamicRendering, have13.dynamicRendering, "dynamicRendering");
+            VK_WANT(f13.synchronization2, have13.synchronization2, "synchronization2");
+            VK_WANT(f13.shaderDemoteToHelperInvocation, have13.shaderDemoteToHelperInvocation, "shaderDemoteToHelperInvocation");
+            VK_WANT(f13.shaderTerminateInvocation, have13.shaderTerminateInvocation, "shaderTerminateInvocation");
+            VK_WANT(f13.maintenance4, have13.maintenance4, "maintenance4");
+        }
+        if (g_vk.api >= VK_API_VERSION_1_2) {
+            VK_WANT(f12.timelineSemaphore, have12.timelineSemaphore, "timelineSemaphore");
+            VK_WANT(f12.bufferDeviceAddress, have12.bufferDeviceAddress, "bufferDeviceAddress");
+        }
+#undef VK_WANT
+        if (miss[0]) LOG("[vk] features this backend needs that the driver doesn't list:%s\n", miss);
+    }
     VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
 #ifdef __ANDROID__
     volkLoadDevice(g_vk.dev);
@@ -2234,8 +2288,9 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         frames = 0;
         last_fps_time = now;
     }
-    static double mem_at = 60.0;  // (memory in steady state: a minute in, then every 10 minutes)
-    if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + 600.0; }
+    static double mem_at = 60.0, mem_iv = -1;  // (memory in steady state: a minute in, then every 10 minutes)
+    if (mem_iv < 0) mem_iv = getenv("LARECOMP_MEM_LOG_S") && atof(getenv("LARECOMP_MEM_LOG_S")) > 0 ? atof(getenv("LARECOMP_MEM_LOG_S")) : 600.0;
+    if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + mem_iv; }
 }
 
 // The game thread's side of a present: the frame counters and the per-frame hooks (input, pacing, test hooks).

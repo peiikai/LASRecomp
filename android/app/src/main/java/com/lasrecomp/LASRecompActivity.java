@@ -63,6 +63,8 @@ public class LASRecompActivity extends SDLActivity {
             if (driver == null) new File(getFilesDir(), "driver_start_check").delete();
             // (a screen of 600 dp or more: runtime/platform/android_storage.c, read while libmain loads)
             Os.setenv("LARECOMP_ANDROID_TABLET", getResources().getConfiguration().smallestScreenWidthDp >= 600 ? "1" : "0", true);
+            // (restartApp's note, once: PLAY goes on after the restart - runtime/main.c)
+            if (new File(getFilesDir(), "restart_play").delete()) Os.setenv("LARECOMP_RESTART_PLAY", "1", true);
             // the desktop's debug and test switches (docs/debug-hooks.md) from the launch, in debuggable builds only (the
             // activity is exported: in a release build any app could start it with switches set):
             //   adb shell am start -n com.lasrecomp.android/com.lasrecomp.LASRecompActivity --es LARECOMP_LOG_SKIPS 1
@@ -83,6 +85,12 @@ public class LASRecompActivity extends SDLActivity {
         setWindowStyle(true);  // (SDL's immersive full screen: no status or navigation bar)
     }
 
+    // A whole small file as text. InputStream.readAllBytes() is API 33 and minSdk is 30: before Android 13 it throws
+    // NoSuchMethodError, which the IOException catches don't see, and the app closes at start (#1016)
+    private static String readText(File f) throws IOException {
+        return new String(java.nio.file.Files.readAllBytes(f.toPath()));
+    }
+
     // The game code builder's files (assets/gen.zip: zig's lib/, the headers) into <internal files>/gen, once per
     // install or update, on a thread of its own: thousands of files. gen/.ready marks it done (runtime/gamebuild.c waits
     // for it).
@@ -94,8 +102,8 @@ public class LASRecompActivity extends SDLActivity {
         } catch (Exception e) {
             stamp = "?";
         }
-        try (InputStream in = new java.io.FileInputStream(ready)) {
-            if (new String(in.readAllBytes()).equals(stamp)) return;
+        try {
+            if (readText(ready).equals(stamp)) return;
         } catch (IOException e) {
             // (not unpacked yet, or from another install)
         }
@@ -312,6 +320,13 @@ public class LASRecompActivity extends SDLActivity {
         // (a restart the app asked for is no silent end: the driver start check, runtime/nvn/vulkan/android_driver.c -
         // the same package picked again in its dialog would otherwise ask again at the next start)
         new File(getFilesDir(), "driver_start_check").delete();
+        // (PLAY asked for it: the new process, which doesn't get this one's environment, goes on into the game)
+        if (Os.getenv("LARECOMP_RESTART_PLAY") != null)
+            try {
+                new File(getFilesDir(), "restart_play").createNewFile();
+            } catch (IOException e) {
+                Log.e(TAG, "restart to play: " + e);  // (it stays on the start screen)
+            }
         runOnUiThread(() -> {
             Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
             if (i != null) {
@@ -336,8 +351,8 @@ public class LASRecompActivity extends SDLActivity {
         File stamp = new File(dir, ".source");
         String id = f.length() + ":" + f.lastModified();
         File lib = findLib(dir);
-        try (InputStream in = new java.io.FileInputStream(stamp)) {
-            if (lib != null && id.equals(new String(in.readAllBytes()))) return lib;
+        try {
+            if (lib != null && id.equals(readText(stamp))) return lib;
         } catch (IOException e) {
             // (not unpacked yet)
         }
@@ -398,8 +413,8 @@ public class LASRecompActivity extends SDLActivity {
     private static File findLib(File dir) {
         File meta = new File(dir, "meta.json");
         if (meta.isFile()) {
-            try (InputStream in = new java.io.FileInputStream(meta)) {
-                String name = new org.json.JSONObject(new String(in.readAllBytes())).optString("libraryName", "");
+            try {
+                String name = new org.json.JSONObject(readText(meta)).optString("libraryName", "");
                 File lib = new File(dir, new File(name).getName());
                 if (!name.isEmpty() && lib.isFile()) return lib;
             } catch (Exception e) {
