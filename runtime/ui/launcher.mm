@@ -56,6 +56,7 @@ extern "C" {
 #include "build_cache.h"
 #include "game_addresses.h"
 #include "gamelib.h"
+#include "gamelib_reload.h"
 #include "iosexport.h"
 #include "romfs_build.h"
 #ifdef __ANDROID__
@@ -562,11 +563,12 @@ static void start_background_prep(void) {
     pthread_create(&th, NULL, [](void *) -> void * { prepare_shaders(true); g_bg_prep = false; return NULL; }, NULL);
     pthread_detach(th);
 }
-// Before the game files change (setup, delete): the background preparation stops reading them
+// Before the game files change (setup, delete): the background preparation stops reading them, and the game code a game
+// played before this start screen loaded is let go of (PLAY then restarts the app: play_restart)
 static void stop_background_prep(void) {
-    if (!g_bg_prep) return;
-    g_prep_skip = 1;
+    if (g_bg_prep) g_prep_skip = 1;
     while (g_bg_prep) SDL_Delay(5);
+    gamelib_unload();
 }
 
 static float extract_progress(void) {
@@ -2037,10 +2039,17 @@ static void driver_rows(void) {
 #endif
 
 static bool g_files_deleted;  // set here: the start screen goes back to setting the game files up
+static int g_delete_back = -1;  // the frame B / Esc closed the System tab's delete question (Settings stays open)
+// "Delete game files" and its question swap rows: the row just drawn takes the keyboard's / controller's cursor, which
+// was on a row that went away (the next A / Enter did nothing). The mouse and touch light up no row.
+static void swapped_row_focus(void) {
+    if (ImGui::GetCurrentContext()->NavCursorVisible) opt_focus_item();
+}
 // Settings > System, as the other tabs: option rows on the left, the selected row's description on the right
 static void prelaunch_tab(float sc) {
     static double gb = -1;
     static bool confirm_delete;
+    static bool to_cancel, to_delete;  // the question opened / closed: the cursor on Cancel / Delete game files
     if (gb < 0) gb = rt_game_files_size(g_root.c_str()) / 1e9;
     char gbs[32];
     snprintf(gbs, sizeof gbs, "%.1f GB", gb);
@@ -2062,10 +2071,13 @@ static void prelaunch_tab(float sc) {
 #endif
     static bool shot_del = getenv("LARECOMP_LAUNCHER_SHOT") && strstr(getenv("LARECOMP_LAUNCHER_SHOT"), ":askdelete");
     if (shot_del) confirm_delete = true, shot_del = false;  // (test: :askdelete)
+    if (confirm_delete && opt_pressed_back() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
+        confirm_delete = false, to_delete = true, g_delete_back = ImGui::GetFrameCount();
     if (!confirm_delete) {
         if (opt_action("Delete game files", gbs, "Frees up the space LAS Recomp's copy of the game files uses. Your saves, "
                        "seeds and settings stay.", true))
-            confirm_delete = true;
+            confirm_delete = to_cancel = true;
+        if (to_delete) to_delete = false, swapped_row_focus();
     } else {
         std::string d = L("Deletes the extracted game files now.");
         if (rt_dev_mode()) {  // (a source checkout: the files are the project's own extracted/)
@@ -2083,8 +2095,10 @@ static void prelaunch_tab(float sc) {
             set_job(ok ? LN("Game files deleted.") : LN("Couldn't delete the game files. They aren't in LAS Recomp's data folder."),
                     !ok);
             g_files_deleted = true, gb = -1, confirm_delete = false;
+            to_delete = check_game_files(g_root).empty();  // (nothing deleted: still this page)
         }
-        if (opt_action("Cancel", "", "Keeps the game files.", true)) confirm_delete = false;
+        if (opt_action("Cancel", "", "Keeps the game files.", true)) confirm_delete = false, to_delete = true;
+        if (to_cancel) to_cancel = false, swapped_row_focus();
     }
 #if LARECOMP_IOSEXPORT
     {  // the iOS export's page opens from here (runtime/ui/ios_export_ui.mm)
@@ -2146,6 +2160,28 @@ static void load_fonts(void) {
         g_font_title = io.Fonts->AddFontFromFileTTF(p, 92 * (b2 ? 2.3f : 1), NULL, title_ranges);
     }
     if (!g_font_menu) g_font_small = g_font_menu = g_font_title = io.Fonts->AddFontDefault();
+}
+
+static bool g_autoplay;  // (PLAY on the first start screen)
+extern "C" void launcher_autoplay(void) { g_autoplay = true; }
+// PLAY after the game files changed under a process that already ran a game: the app starts itself again and plays the
+// same choice (seed: "" vanilla; LARECOMP_RESTART_PLAY: runtime/main.c). Returns only when it couldn't.
+static void play_restart(SDL_Window *win, const std::string &seed) {
+    fprintf(stderr, "[launcher] PLAY: the game files changed since the last game: restarting to play\n");
+    snprintf(g_settings.rando_seed, sizeof g_settings.rando_seed, "%s", seed.c_str());
+    if (!seed.empty()) snprintf(g_settings.rando_last, sizeof g_settings.rando_last, "%s", seed.c_str());
+    settings_save();
+    setenv("LARECOMP_RESTART_PLAY", "1", 1);  // (Android: LASRecompActivity.restartApp hands it on)
+#ifdef _WIN32
+    SDL_HideWindow(win);  // (this process waits for the new one, which has its own)
+#endif
+    rt_paths_restart();
+    unsetenv("LARECOMP_RESTART_PLAY");
+#ifdef _WIN32
+    SDL_ShowWindow(win);
+#endif
+    (void)win;
+    set_job(LN("Couldn't restart LAS Recomp. Start it again to play."), true);
 }
 
 extern "C" void launcher_run(const char *root) {
@@ -2263,6 +2299,8 @@ extern "C" void launcher_run(const char *root) {
     static int runs;  // (test: =once - only the first time, so a "Title screen" reboot lands on the start screen)
     const char *ap = getenv("LARECOMP_LAUNCHER_AUTOPLAY");
     if (ap && status.empty() && !(runs && !strcmp(ap, "once"))) play = true;  // (test: PLAY at once)
+    if (g_autoplay && status.empty()) play = true;  // (the preparation's bar, then PLAY)
+    g_autoplay = false;
     if (getenv("LARECOMP_LAUNCHER_PREPARE") && status.empty() && !runs) {  // (test) the setup's shader preparation
         g_busy = true;                                                      // alone, then PLAY with AUTOPLAY
         page = SETUP, play = false;
@@ -2367,6 +2405,11 @@ extern "C" void launcher_run(const char *root) {
         if (g_prep_wait && !g_bg_prep) {
             g_prep_wait = false, play = true;
             fprintf(stderr, "[launcher] shader preparation %s: playing\n", g_prep_skip ? "skipped" : "done");
+        }
+        if (play && gamelib_needs_restart(g_root.c_str())) {  // (set up again since the last game: Return to Launcher)
+            play = false;
+            play_restart(win, start_seed);  // (back here: it failed)
+            page = SETUP;
         }
         if (play) break;
         menu_apply_window_requests(win);  // (the Video tab's Fullscreen)
@@ -2813,7 +2856,8 @@ extern "C" void launcher_run(const char *root) {
                 } else menu_tabs_draw(sc, g_font_small, g_font_menu, false, prelaunch_tab);
                 int cap_dev;
                 bind_capture_active(&cap_dev, NULL, NULL);
-                if (!popup && !typing && cap_dev < 0 && !controls_ui_took_back() && !rando_tab_took_back() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+                if (!popup && !typing && cap_dev < 0 && !controls_ui_took_back() && !rando_tab_took_back() &&
+                    g_delete_back != ImGui::GetFrameCount() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                     (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
                     back = true;
                 ImGui::PopFont();
@@ -2904,12 +2948,26 @@ extern "C" void launcher_run(const char *root) {
                 if (!job.empty()) ex_d += "\n\n" + shown(job) + (job_hint.empty() ? "" : ".\n" + shown(job_hint));
 
                 // the controller's cursor starts on the first row (not the X), a few frames while the window lays out
+                static bool to_cancel;  // (the delete question opened: the cursor on Cancel)
                 static int seen_frame = -10, focus_first;  // (not drawn last frame: the window has just opened)
                 if (seen_frame != ImGui::GetFrameCount() - 1) focus_first = 4;
                 seen_frame = ImGui::GetFrameCount();
                 auto first_row = [&] {
                     if (focus_first > 0 && focus_first--) ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
                 };
+                // Up / Down: the next / previous row in order (opt_nav_step), and this frame's rows recorded afresh
+                // (opt_frame_reset: they piled up a few per frame while the page was open), as the Mods page does
+                {
+                    bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+                    bool down = !popup && !typing && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) ||
+                                                      ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown) ||
+                                                      ImGui::IsKeyPressed(ImGuiKey_DownArrow));
+                    bool up = !popup && !typing && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp) ||
+                                                    ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp) ||
+                                                    ImGui::IsKeyPressed(ImGuiKey_UpArrow));
+                    if ((down || up) && opt_nav_step(down ? 1 : -1)) ImGui::NavMoveRequestCancel();
+                    opt_frame_reset();
+                }
                 opt_begin(ios_page ? "##ios" : "##files", sc, !ios_page && !ready);  // (before the setup: the example folder on the right)
 #if LARECOMP_IOSEXPORT
                 if (ios_page) {
@@ -2949,7 +3007,7 @@ extern "C" void launcher_run(const char *root) {
                     if (!g_confirm_delete) {
                         if (opt_action("Delete game files", gb, "Frees up the space LAS Recomp's copy of the game files "
                                        "uses. Your saves, seeds and settings stay.", true))
-                            g_confirm_delete = true;
+                            g_confirm_delete = to_cancel = true;
                         first_row();
                     } else {
                         if (opt_action("Yes, delete them", gb, "Deletes the extracted game files now.", true)) {
@@ -2959,10 +3017,11 @@ extern "C" void launcher_run(const char *root) {
                             status = check_game_files(g_root);
                             if (ok) set_job(LN("Game files deleted."));
                             else set_job(LN("Couldn't delete the game files. They aren't in LAS Recomp's data folder."), true);
-                            if (!status.empty()) g_bg = 0;
-                            g_confirm_delete = false, files_gb = -1;
+                            if (!status.empty()) g_files_deleted = true;  // (the background goes next frame: this one draws it)
+                            g_confirm_delete = false, files_gb = -1, focus_first = 1;
                         }
-                        if (opt_action("Cancel", "", "Keeps the game files.", true)) g_confirm_delete = false;
+                        if (opt_action("Cancel", "", "Keeps the game files.", true)) g_confirm_delete = false, focus_first = 1;
+                        if (to_cancel) to_cancel = false, swapped_row_focus();
                     }
                 }
 #ifdef __ANDROID__
@@ -3028,7 +3087,7 @@ extern "C" void launcher_run(const char *root) {
                 }
                 if (g_confirm_delete && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
                                          ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
-                    g_confirm_delete = false;  // (B / Esc: back out of the question first)
+                    g_confirm_delete = false, focus_first = 1;  // (B / Esc: back out of the question first)
                 else if (!busy && !typing && g_df == DF_NONE && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
                                                                  ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
                     back = true;

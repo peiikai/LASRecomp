@@ -105,7 +105,13 @@ __attribute__((constructor(101))) static void reserve_guest_space(void) {
     else if (plat_reserve_guest(GUEST_LO, GUEST_HI)) { g_guest_reserved = true; return; }
 #endif
     else setenv("LARECOMP_REEXEC_WHY", "", 0);  // (the platform may have said what holds the range; else nothing more)
-    if (PLAT_IOS) return;  // (no re-exec there: the start screen and the seed generator still run; the game can't)
+    // (no re-exec on iOS or Android: the start screen and the seed generator still run, and boot() says why the game
+    //  can't. On Android plat_exec can't restart the app this early - the activity isn't set up while libmain loads -
+    //  so it went on to exit(1) before the log was open: the app closed on a black screen with nothing to read)
+#ifdef __ANDROID__
+    return;
+#endif
+    if (PLAT_IOS) return;
     const char *tries = getenv("LARECOMP_REEXEC");
     int n = tries ? atoi(tries) : 0;
     if (n >= 20) {
@@ -366,6 +372,16 @@ int main(int argc, char **argv) {
 #else
     if (build_ios) { fprintf(stderr, "the iOS export isn't in this build of LAS Recomp\n"); return 1; }
 #endif
+    // LARECOMP_RESTART_PLAY (set by the start screen, launcher.mm play_restart): PLAY was pressed, and this process is
+    // the restart it needed. The start screen's test setup / delete isn't repeated.
+    if (getenv("LARECOMP_RESTART_PLAY")) {
+        unsetenv("LARECOMP_RESTART_PLAY"), unsetenv("LARECOMP_LAUNCHER_SETUP"), unsetenv("LARECOMP_LAUNCHER_DELETE");
+        if (!no_launcher) {
+            extern void launcher_autoplay(void);
+            LOG("[main] restarted to play\n");
+            skip_launcher = false, launcher_autoplay();
+        }
+    }
     for (bool title = !skip_launcher;;) {
         if (title && no_launcher) {
             fprintf(stderr, "[main] LARECOMP_NO_LAUNCHER is set: not showing the start screen - exiting\n");
