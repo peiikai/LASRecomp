@@ -101,6 +101,9 @@ VkRenderPass vk_window_render_pass(void);  // (without dynamic rendering, for Im
 VkViewport vk_sc_viewport(float x, float y, float w, float h);
 void vk_log_memory(const char *why);  // (device.c: per-heap budget and use, at start and on allocation failures)
 extern VkG g_vk;
+const char *vk_gpu_name(void);  // device.c: the GPU's name as its driver gives it, "" before one is picked
+const char *vk_driver_info(void);
+const char *vk_driver_package(void);  // android_driver.c: the driver package in use, "" with the phone's own
 
 // ---- submissions (exec.c)
 // Work is recorded into the current command buffer; uploads go into a separate one that runs first.

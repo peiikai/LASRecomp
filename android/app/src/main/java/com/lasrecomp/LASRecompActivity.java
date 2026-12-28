@@ -55,6 +55,9 @@ public class LASRecompActivity extends SDLActivity {
             Os.setenv("LARECOMP_ANDROID_SD_DIR", sd, true);
             File driver = customDriver();  // (runtime/nvn/vulkan/android_driver.c: none = the system's)
             Os.setenv("LARECOMP_VK_DRIVER", driver != null ? driver.getAbsolutePath() : "", true);
+            String[] pkg = driverPackage(driver);  // (shown by the Vulkan driver row and the FPS overlay)
+            Os.setenv("LARECOMP_VK_DRIVER_NAME", pkg[0], true);
+            Os.setenv("LARECOMP_VK_DRIVER_AUTHOR", pkg[1], true);
             // (the system's driver: no package start to check - a start check left from one, e.g. after "Use the
             // phone's own driver", would ask wrongly once the same package is back)
             if (driver == null) new File(getFilesDir(), "driver_start_check").delete();
@@ -360,6 +363,34 @@ public class LASRecompActivity extends SDLActivity {
         if (lib != null) try (OutputStream o = new FileOutputStream(stamp)) { o.write(id.getBytes()); }
         Log.i(TAG, "Vulkan driver: " + f.getName() + " -> " + lib);
         return lib;
+    }
+
+    // What the package calls itself and who made it, to tell several Turnip builds apart (their GPU name is the same):
+    // meta.json's name ("Turnip v26.3.0-R6") and author; without a name the .zip's own, less its extension
+    // (customDriver's folder). A bare .so has none: "" (vk_driver_package then shows what the driver says). Both "" for
+    // the phone's own driver.
+    private static String[] driverPackage(File lib) {
+        if (lib == null) return new String[] {"", ""};
+        String name = "", author = "";
+        File meta = new File(lib.getParentFile(), "meta.json");
+        if (meta.isFile()) {
+            try {  // (Files: InputStream.readAllBytes needs Android 13)
+                org.json.JSONObject j = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(meta.toPath())));
+                name = shortText(j.optString("name", ""));
+                author = shortText(j.optString("author", ""));
+            } catch (Exception e) {
+                Log.w(TAG, "driver package meta.json: " + e);
+            }
+        }
+        String file = lib.getParentFile().getName();
+        if (name.isEmpty() && !lib.getName().equals(file + ".so")) name = shortText(file);
+        return new String[] {name, author};
+    }
+
+    // One line of at most 48 characters, without what the menus' fonts can't draw (emoji)
+    private static String shortText(String s) {
+        s = s.replaceAll("[\\p{Cntrl}\\x{10000}-\\x{10FFFF}]", " ").trim().replaceAll(" +", " ");
+        return s.length() <= 48 ? s : s.substring(0, 45) + "...";
     }
 
     // The driver in a package: meta.json's libraryName (adrenotools packages), else the library named like a Vulkan
