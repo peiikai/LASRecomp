@@ -19,15 +19,13 @@ import android.util.Log;
 // runs in the background). Started by LASRecompActivity whenever it's in front (only a visible app may start one),
 // ended with it. Nothing runs in here: it only keeps the process alive.
 // The setup (copying the game files, building the game code, preparing shaders) does go on in the background, on its own
-// thread. With the screen off a phone on battery puts the CPU to sleep, which stopped it until the screen came back on
-// (issue #1182): a wake lock is held while it runs.
+// thread. Nothing kept the phone awake for it: with the screen off on battery the CPU may sleep, and the setup with it
+// (issue #1182). A wake lock is held while it runs.
 // From Nycolazs's LASRecomp-Android-Plus via mamcjr's LASRecompAndroid (both MIT).
 public class PlayService extends Service {
     private static final String CHANNEL = "play";
     private static final int ID = 4201;
     private static final long SETUP_MAX_MS = 2 * 60 * 60 * 1000L;  // (a cap: well past the slowest phone's setup)
-    private static PlayService self;
-    private static boolean setup;
     private static PowerManager.WakeLock awake;
 
     static void start(Context c) {
@@ -40,7 +38,6 @@ public class PlayService extends Service {
 
     // The setup runs (on) or has ended, from its own thread
     static synchronized void setup(Context c, boolean on) {
-        setup = on;
         try {
             if (on) {
                 if (awake == null) {
@@ -51,9 +48,8 @@ public class PlayService extends Service {
             } else if (awake != null) {
                 awake.release();
             }
-            if (self != null) self.show();
         } catch (Exception e) {  // (the setup runs on, only not with the screen off)
-            Log.w("LASRecomp", "play service setup: " + e);
+            Log.w("LASRecomp", "setup wake lock: " + e);
         }
     }
 
@@ -68,13 +64,22 @@ public class PlayService extends Service {
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Game session", NotificationManager.IMPORTANCE_MIN);
         ch.setShowBadge(false);
         getSystemService(NotificationManager.class).createNotificationChannel(ch);
-        synchronized (PlayService.class) { self = this; }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        Intent open = new Intent(this, LASRecompActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent pi = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_media_pause)
+            .setContentTitle("LAS Recomp is open")
+            .setContentText("The game waits paused where you left it.")
+            .setOngoing(true)
+            .setContentIntent(pi)
+            .build();
         try {
-            synchronized (PlayService.class) { show(); }
+            if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            else startForeground(ID, n);
         } catch (Exception e) {
             Log.w("LASRecomp", "play service foreground: " + e);
             stopSelf();
@@ -82,23 +87,8 @@ public class PlayService extends Service {
         return START_NOT_STICKY;  // (the game lives in the app's process: nothing to restart without it)
     }
 
-    private void show() {
-        Intent open = new Intent(this, LASRecompActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent pi = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_media_pause)
-            .setContentTitle("LAS Recomp is open")
-            .setContentText(setup ? "Setting up the game. You can use other apps meanwhile." : "The game waits paused where you left it.")
-            .setOngoing(true)
-            .setContentIntent(pi)
-            .build();
-        if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        else startForeground(ID, n);
-    }
-
     @Override
     public void onDestroy() {
-        synchronized (PlayService.class) { if (self == this) self = null; }
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
