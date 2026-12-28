@@ -365,16 +365,23 @@ void input_load_user_mappings(void) {
 // LARECOMP_PAD_TYPE=xbox|playstation|nintendo pretends one is attached (tests).
 // By SDL's own face-button labels for the type: the bottom button reads B on Nintendo pads, A on Xbox-style ones,
 // Cross on PlayStation ones.
-int input_family_of_type(int type) {
-    switch (SDL_GetGamepadButtonLabelForType((SDL_GamepadType)type, SDL_GAMEPAD_BUTTON_SOUTH)) {
+static int family_of_label(SDL_GamepadButtonLabel south) {
+    switch (south) {
     case SDL_GAMEPAD_BUTTON_LABEL_B: return 0;
     case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return 2;
     default: return 1;
     }
 }
+// An open controller's own labels: SDL has no type for a SNES controller or most 8BitDo ones ("standard", labelled like
+// an Xbox one), but its mapping says how that controller's buttons are labelled. Not open yet: its type's.
+int input_family_of_id(SDL_JoystickID id) {
+    SDL_Gamepad *g = SDL_GetGamepadFromID(id);
+    return family_of_label(g ? SDL_GetGamepadButtonLabel(g, SDL_GAMEPAD_BUTTON_SOUTH)
+                             : SDL_GetGamepadButtonLabelForType(SDL_GetGamepadTypeForID(id), SDL_GAMEPAD_BUTTON_SOUTH));
+}
 static _Atomic int pad_family;
 static void note_family(void) {
-    int f = pad ? input_family_of_type(SDL_GetGamepadType(pad)) : 0;
+    int f = pad ? input_family_of_id(SDL_GetGamepadID(pad)) : 0;
     if (f != pad_family) LOG("[input] button prompts: %s controller\n", f == 1 ? "Xbox" : f == 2 ? "PlayStation" : "Nintendo");
     pad_family = f;
 }
@@ -399,7 +406,7 @@ int input_menu_family(SDL_JoystickID which) {
     default: break;
     }
     if (getenv("LARECOMP_PAD_TYPE")) return input_pad_family();
-    if (which && SDL_IsGamepad(which)) return input_family_of_type(SDL_GetGamepadTypeForID(which));
+    if (which && SDL_IsGamepad(which)) return input_family_of_id(which);
     return bind_label_family();
 }
 

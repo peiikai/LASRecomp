@@ -70,7 +70,8 @@ const char *bind_input_name(int slot);         // "A", "D-pad Up", "Left stick U
 const char *bind_pad_label(int host, int fam); // controller button in the pad family's own words (fam: input_pad_family)
 const char *bind_key_label(int scancode);
 int bind_label_family(void);                   // the connected controller's family (also on the start screen)
-int input_family_of_type(int sdl_gamepad_type); // runtime/hle/input.c: 0 Nintendo, 1 Xbox (or labelled like one), 2 PS
+int input_family_of_id(uint32_t sdl_joystick_id); // runtime/hle/input.c: 0 Nintendo, 1 Xbox (or labelled like one), 2 PS
+uint32_t input_active_pad(void);               // runtime/hle/input.c: the controller the game reads (0: none yet)
 int input_menu_family(uint32_t sdl_joystick_id); // runtime/hle/input.c: our menus' button words for that pad (0: any)
 void bind_reset(int dev);
 bool bind_is_default(int dev);
