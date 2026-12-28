@@ -1002,6 +1002,9 @@ static void ask_popup(float scale) {
     if (!ImGui::BeginPopupModal("##ask", NULL, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                                    ImGuiWindowFlags_NoMove))
         return;
+    // (the bar draws its own cursor, so ImGui's is hidden here: the button it starts on wasn't lit, and Enter / the
+    // controller's press did nothing until a direction was pressed)
+    if (ImGui::IsWindowAppearing()) ImGui::SetNavCursorVisible(true);
     if (g_ask == BAR_WARP || g_ask == BAR_EDITOR || g_ask == BAR_CHEATS) {  // (no save loaded: page_open)
         const char *note = L("Load a save first.");
         ImGui::TextUnformatted(note);
