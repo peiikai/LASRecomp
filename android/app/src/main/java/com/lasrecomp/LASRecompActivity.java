@@ -80,6 +80,12 @@ public class LASRecompActivity extends SDLActivity {
         setWindowStyle(true);  // (SDL's immersive full screen: no status or navigation bar)
     }
 
+    // A whole small file as text. InputStream.readAllBytes() is API 33 and minSdk is 30: before Android 13 it throws
+    // NoSuchMethodError, which the IOException catches don't see, and the app closes at start (#1016)
+    private static String readText(File f) throws IOException {
+        return new String(java.nio.file.Files.readAllBytes(f.toPath()));
+    }
+
     // The game code builder's files (assets/gen.zip: Python's standard library, the bindings, the generator, zig's lib/,
     // the headers) into <internal files>/gen, once per install or update, on a thread of its own: tens of thousands of
     // files. gen/.ready marks it done (runtime/gamebuild.c waits for it).
@@ -91,8 +97,8 @@ public class LASRecompActivity extends SDLActivity {
         } catch (Exception e) {
             stamp = "?";
         }
-        try (InputStream in = new java.io.FileInputStream(ready)) {
-            if (new String(in.readAllBytes()).equals(stamp)) return;
+        try {
+            if (readText(ready).equals(stamp)) return;
         } catch (IOException e) {
             // (not unpacked yet, or from another install)
         }
@@ -333,8 +339,8 @@ public class LASRecompActivity extends SDLActivity {
         File stamp = new File(dir, ".source");
         String id = f.length() + ":" + f.lastModified();
         File lib = findLib(dir);
-        try (InputStream in = new java.io.FileInputStream(stamp)) {
-            if (lib != null && id.equals(new String(in.readAllBytes()))) return lib;
+        try {
+            if (lib != null && id.equals(readText(stamp))) return lib;
         } catch (IOException e) {
             // (not unpacked yet)
         }
@@ -367,8 +373,8 @@ public class LASRecompActivity extends SDLActivity {
     private static File findLib(File dir) {
         File meta = new File(dir, "meta.json");
         if (meta.isFile()) {
-            try (InputStream in = new java.io.FileInputStream(meta)) {
-                String name = new org.json.JSONObject(new String(in.readAllBytes())).optString("libraryName", "");
+            try {
+                String name = new org.json.JSONObject(readText(meta)).optString("libraryName", "");
                 File lib = new File(dir, new File(name).getName());
                 if (!name.isEmpty() && lib.isFile()) return lib;
             } catch (Exception e) {
