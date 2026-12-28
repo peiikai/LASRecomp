@@ -57,7 +57,8 @@ static const struct { const char *name, *flag, *done; } kTrade[] = {
 static int g_trade_flag[14], g_trade_done[14];  // -1 = not in the seed's flags.tsv (older seeds: no "done" flags)
 static int g_trade_loaded;
 
-RT_ON_RESET(inventory_overlay_reset) { g_trade_loaded = 0; g_items_frame = 0, g_items_obj = 0; }  // (the next seed's flags.tsv)
+static std::atomic<uint64_t> g_file_sel{0}, g_file_list_frame{0};  // the file select, the last frame its list took input
+RT_ON_RESET(inventory_overlay_reset) { g_trade_loaded = 0; g_items_frame = 0, g_items_obj = 0, g_file_sel = 0, g_file_list_frame = 0; }  // (the next seed's flags.tsv)
 
 static void load_trade_flags(void) {
     g_trade_loaded = 1;
@@ -160,11 +161,25 @@ extern "C" uint32_t rt_items_nav_pick(uint32_t next) {
 // (game thread) the file select, after its list moved the cursor or not: the file a tap asked for instead. Moved: the
 // game's own change of file then runs (the old file at cursor + 1).
 extern "C" int rt_file_nav_pick(uint64_t cursor, int moved) {
+    g_file_sel = cursor - 0x159b0, g_file_list_frame = renderer_present_count();
     int file = g_file_jump.take();
     if (file < 0) return moved;
     ST8(cursor, (uint8_t)file);
     LOG("[files] tap: cursor to file %d\n", file);
     return LD8(cursor) != LD8(cursor + 1);
+}
+
+// mobile/touch_controls.mm: the file select's list takes input (no question open)
+extern "C" bool file_select_list_shown(void) {
+    uint64_t f = g_file_list_frame;
+    return f && renderer_present_count() - f <= 2;
+}
+// ... and its "delete this file?" is up, the one that wants X + L + R held for 3 seconds: the file select's state
+// machine (+0x80: its owner +0x40, the current state +0xd) is in 0x11, which only its menu's Delete leads to. The same
+// in every game version, and nothing a language pack or mod changes.
+extern "C" bool file_select_delete_shown(void) {
+    uint64_t o = g_file_sel;
+    return o && LD64(o + 0xc0) == o && LD8(o + 0x8d) == 0x11;
 }
 
 static bool companion_card(void) {
