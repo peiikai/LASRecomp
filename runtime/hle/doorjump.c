@@ -185,7 +185,8 @@ static uint64_t find_player(uint64_t frame) {
     uint64_t ra[64], rs[64];
     int nr = kernel_data_regions(ra, rs, 64), n = 0;
     for (int r = 0; r < nr; r++)
-        for (uint64_t k = 0; k + 0x100 <= rs[r]; k += 16)
+        for (uint64_t a = ra[r], run, e = ra[r] + rs[r]; a < e && (a = plat_backed_run(a, e, &run)) < e; a = run)
+        for (uint64_t k = (a - ra[r] + 15) & ~15ull; k + 0x100 <= rs[r] && ra[r] + k < run; k += 16)  // (backed runs only: peiikai/ReTri#244)
             if (LD64(ra[r] + k) == GA(PLAYER_COLLISION_VT) && is_player_collision(ra[r] + k)) {
                 const float *p = (const float *)(uintptr_t)(ra[r] + k + 0x80);
                 if (ENV("LARECOMP_DOORJUMP_LOG"))

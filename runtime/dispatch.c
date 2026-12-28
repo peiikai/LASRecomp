@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "gamelib.h"
+#include "gamelib_reload.h"
 #include "hle.h"
 
 typedef struct { const uint64_t *addrs; const GuestFn *fns; uint64_t count, lo, hi; } FnTable;
@@ -133,6 +134,9 @@ void dispatch_init(void) {  // (after gamelib_load)
     tables[1] = (FnTable){g->sdk_addrs, g->sdk_fns, ns, g->sdk_addrs[0], g->sdk_addrs[ns - 1]};
 #endif
 }
+
+// (before the library is unloaded: gamelib_unload. No guest thread is left then)
+void dispatch_clear(void) { memset(tables, 0, sizeof tables); }
 
 GuestFn dispatch_lookup(uint64_t addr) {
     for (int t = 0; t < 2; t++) {
