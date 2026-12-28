@@ -13,8 +13,10 @@
 // Submissions in flight (exec.c's ring of Sub slots; the recorder's descriptor pools follow them). A frame is ~10
 // submissions with the render thread (LARECOMP_CHUNK_PASSES) plus the window's; with the game's frame fence waited
 // one frame late (exec.c overlap_on) two frames are queued, so 8 slots would have had sub() wait for the GPU on
-// every slot reuse within the frame. 24: two frames and a margin.
-#define VK_SUBS 24
+// every slot reuse within the frame. 24: two frames and a margin. In stereoscopic 3D a frame's submissions stay in use
+// until it was drawn a second time (exec.c vk_free_seq), and that takes a few more: twice as many slots then.
+#define VK_SUBS_2D 24
+#define VK_SUBS (2 * VK_SUBS_2D)
 
 // ---- start / mode (exec.c vk_exec_init, before any command)
 void rec_init(bool prof);
@@ -132,5 +134,26 @@ void rec_CmdResolveImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkIm
 void rec_CmdCopyBufferToImage(VkCommandBuffer cb, VkBuffer src, VkImage dst, VkImageLayout dl, uint32_t n, const VkBufferImageCopy *r);
 void rec_CmdCopyImageToBuffer(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkBuffer dst, uint32_t n, const VkBufferImageCopy *r);
 void rec_CmdExecuteCommands(VkCommandBuffer cb, uint32_t n, const VkCommandBuffer *cbs);  // (secondaries, ended, of a pool of the caller's)
+void rec_CmdCall(VkCommandBuffer cb, void (*fn)(VkCommandBuffer cb, const void *data), const void *data, uint32_t size);  // (data: copied)
 void rec_CmdResetQueryPool(VkCommandBuffer cb, VkQueryPool pool, uint32_t first, uint32_t n);
 void rec_CmdWriteTimestamp2(VkCommandBuffer cb, VkPipelineStageFlags2 stage, VkQueryPool pool, uint32_t query);
+
+// ---- the tape: the frame's commands again, for the right eye (record.c; stereoscopic 3D, ../stereo.c). T only.
+void rec_tape_begin(void);                 // from here on, the commands of rec_tape_cb's command buffer are kept
+void rec_tape_end(void);                   // (the tape stays playable until the next begin)
+bool rec_tape_on(void);
+void rec_tape_cb(VkCommandBuffer main);    // the submission's main command buffer (its upload buffer's commands aren't kept)
+void rec_tape_pause(bool paused);          // commands that are not the scene's
+void rec_tape_drop(const char *why);       // this frame can't be drawn twice: it is flat
+// The last bind's / push's version for the right eye
+void rec_tape_eye_sets(uint32_t n, const VkDescriptorSet *sets, uint32_t ndyn, const uint32_t *dyn);
+void rec_tape_eye_push(uint32_t size, const void *data);
+void rec_note_view(VkImageView v, VkImage img);  // (textures.c) a view of one of the game's images was made
+// At the frame's end: what the right eye needs. false: nothing differs between the eyes.
+bool rec_tape_plan(uint64_t frame);
+typedef struct { size_t at, barrier, compute[6]; uint32_t unit; int passes; } RecTapePos;
+// Plays the planned commands from *at into cb, up to `passes` passes (0: all). true: there are more, for a new
+// command buffer (cb must be outside a render pass; it is again afterwards).
+bool rec_tape_play(VkCommandBuffer cb, RecTapePos *at, int passes);
+typedef struct { uint32_t passes, passes_played, draws, draws_played, dispatches, dispatches_played, copies, copies_played; } RecTapeStats;
+void rec_tape_stats(RecTapeStats *out);

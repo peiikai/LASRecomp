@@ -59,6 +59,7 @@ The game draws through NVN, the Switch's GPU API, with shaders compiled for the 
 6. **Output** (`output_scale.c`, `pace.c`): resolution and dynamic resolution, the upscalers (MetalFX on Mac,
    AMD FSR 1 on Windows and Linux), SMAA, and frame pacing, including the game's own drop to 30 fps when frames
    don't fit 60. Frame Generation (`interp.c`, off by default) adds images between the game's frames.
+   Stereoscopic 3D (`stereo.c`, Vulkan, off by default) draws each frame for two eyes: [stereo-3d.md](stereo-3d.md).
 
 Per-GPU defaults in the Vulkan backend are listed in [vulkan-gpu-defaults.md](vulkan-gpu-defaults.md).
 

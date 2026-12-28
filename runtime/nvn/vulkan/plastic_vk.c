@@ -141,6 +141,11 @@ void vk_plastic_bg(void *scene, const float uv[4]) {
     vk_frame_resume();
 }
 
+// (stereoscopic 3D: the menu drawn into both halves of the window, menu.mm draw_part) the part of the image the whole
+// UI goes into from now on; w 0: all of it
+static float part_x, part_y, part_w, part_h;
+void vk_plastic_part(float x, float y, float w, float h) { part_x = x, part_y = y, part_w = w, part_h = h; }
+
 // One piece, recorded straight into ImGui's command buffer (from its draw callback, on ImGui's thread): push: the
 // piece and the frame's values (112 bytes); x, y, w, h: its clip rect; vw, vh: the window image's size
 void vk_plastic_draw(VkCommandBuffer cb, const void *push, uint32_t size, int x, int y, uint32_t w, uint32_t h, float vw,
@@ -156,6 +161,11 @@ void vk_plastic_draw(VkCommandBuffer cb, const void *push, uint32_t size, int x,
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, piece_layout, 0, 1, &piece_set, 0, NULL);
     VkViewport vp = vk_sc_viewport(0, 0, vw, vh);  // (the swapchain's pre-rotation: device.c; the turn itself is f1.w below)
     VkRect2D sc = vk_sc_rect(x, y, w, h);
+    if (part_w > 0) {
+        float kx = part_w / vw, ky = part_h / vh;
+        vp = (VkViewport){part_x, part_y, part_w, part_h, 0, 1};
+        sc = (VkRect2D){{(int32_t)(part_x + x * kx), (int32_t)(part_y + y * ky)}, {(uint32_t)(w * kx + 0.999f), (uint32_t)(h * ky + 0.999f)}};
+    }
     vkCmdSetViewport(cb, 0, 1, &vp);
     vkCmdSetScissor(cb, 0, 1, &sc);
     float pc[28];  // (runtime/ui/plastic.mm: 7 vec4; f1.w, its last float, unused there, carries the quarter turns)

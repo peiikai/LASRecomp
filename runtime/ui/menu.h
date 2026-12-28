@@ -16,6 +16,7 @@ typedef union SDL_Event SDL_Event;
 // Main (UI) thread: returns true if the event was consumed by the menu (the game must not see it).
 bool menu_handle_event(const SDL_Event *e);
 bool menu_is_open(void);
+bool menu_covers_game(void);  // (the live preview of a setting doesn't: the game shows behind its panel)
 // Any thread: a save failed (runtime/services/fs.c) - the menu opens with a notice naming the save folder.
 void menu_save_failed(const char *folder);
 // Main thread: apply window requests (fullscreen) made from the menu.

@@ -167,6 +167,10 @@ GetMoreRam. More on the iOS app is there too.
 - Optional run timer, with LiveSplit support.
 - Discord Rich Presence: shows "Playing ReAwakening" on your Discord profile. On by default; turn it off in
   Settings > Interface > Enable Discord Rich Presence. It only talks to the Discord app on your computer.
+- **3D display** (Windows and Linux): stereoscopic 3D from two real camera views. Side by side and Over-under are for 3D
+  TVs, projectors and headsets; LeiaSR is for Acer SpatialLabs and Samsung Odyssey 3D screens, with their own software
+  installed. It takes about twice the GPU work. Auto convergence keeps the depth comfortable through camera moves and
+  cutscenes. If you see ghosting, lower **3D depth**. More in [docs/stereo-3d.md](docs/stereo-3d.md).
 
 ## Building from source
 

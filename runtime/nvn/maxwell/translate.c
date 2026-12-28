@@ -964,15 +964,25 @@ static void emit_tex(Ctx *c, uint64_t w, bool bindless) {
 // half as far out, and the lighting changed along a hard vertical line where a light's tiles ended (the floor
 // right of it lighter, MarthaUkuku at 2/3 of the window). The two column steps (pc 0x198: tile x, 0x1a8: tile x +
 // 1) are scaled by aspect * height / width, which is 1 at 16:9: the original shader's result there.
+// Nor does it know a projection with a horizontal shift, which the two eyes of stereoscopic 3D have (nvn/stereo.c): the
+// torches' light ended along the tiles' edges. It runs once for both eyes, with the game's own camera, so a tile is
+// widened by what either eye sees beyond that camera through it (pc 0x218: its left edge, 0x228: the right one), which
+// is found in the projection's shift term: 0 in the game's, and nothing changes. A light too many in a tile is only work.
 static void light_tiles_fix(Ctx *c, const uint64_t *code, size_t end, uint32_t pc) {
     static const uint64_t sig[][2] = {{0x188, 0x5c68100000970309ull}, {0x198, 0x5c68100000d7030dull},
-                                      {0x1a8, 0x5c6810000087030bull}, {0x1b0, 0x5c68100000470303ull}};
-    if (c->stage != STAGE_COMPUTE || (pc != 0x198 && pc != 0x1a8) || end <= 0x1b0 / 8) return;
+                                      {0x1a8, 0x5c6810000087030bull}, {0x1b0, 0x5c68100000470303ull},
+                                      {0x218, 0x4c58301006f70d15ull}, {0x228, 0x4c58301006f70b11ull}};
+    if (c->stage != STAGE_COMPUTE || (pc != 0x198 && pc != 0x1a8 && pc != 0x218 && pc != 0x228) || end <= 0x228 / 8) return;
     for (size_t i = 0; i < sizeof sig / sizeof sig[0]; i++)
         if (code[sig[i][0] / 8] != sig[i][1]) return;
-    int d = (int)(code[pc / 8] & 0xff);  // (the destination: r13 / r11)
+    int d = (int)(code[pc / 8] & 0xff);  // (the destination: r13 / r11, then r21 / r17)
     char a[48], h[48], w[48];
     cbuf_ref(c, 4, 0x1bc, NULL, a);  // camera aspect
+    if (pc >= 0x218) {
+        cbuf_ref(c, 4, 0x178, NULL, w);  // the projection's horizontal shift
+        sp(&c->body, "    r%d = as_type<uint>(as_type<float>(r%d) %c as_type<float>(%s) * as_type<float>(%s));\n", d, d, pc == 0x218 ? '-' : '+', w, a);
+        return;
+    }
     cbuf_ref(c, 4, 0x1c4, NULL, h);  // target height
     cbuf_ref(c, 4, 0x1c0, NULL, w);  // target width
     sp(&c->body, "    r%d = as_type<uint>(as_type<float>(r%d) * (as_type<float>(%s) * as_type<float>(%s) / as_type<float>(%s)));\n", d, d, a, h, w);  // (GLSL: as_type is rewritten)

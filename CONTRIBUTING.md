@@ -178,6 +178,9 @@ and the cases it must leave alone. It needs a C compiler and SPIRV-Tools.
 Linux soft page write tracking (mprotect + fault handler) against writer threads and a querying thread. It needs 4K
 pages: Linux, or macOS with `-arch x86_64` (Rosetta).
 
+`tools/test_stereo.c` (build line at its top) checks which uniform blocks get a camera for each eye in 3D
+(`runtime/nvn/stereo.c`) and which must stay as they are, without a GPU.
+
 `tools/test_vk_zero_binding.c` (build line at its top) checks where the Vulkan backend puts the constant stream of
 unbound vertex attributes on drivers that allow only 16 vertex input bindings, without a GPU.
 

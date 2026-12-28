@@ -146,6 +146,10 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
           build/test-soft-tracking
+      - name: Stereoscopic 3D cameras (scene cameras split, look-alikes left alone)
+        run: |
+          clang -O1 -Iruntime tools/test_stereo.c -lm -o build/test-stereo
+          build/test-stereo
       - name: Settings regression tests
         run: python3 tools/test_settings.py
       - name: AVX-512 loops against the plain ones (the plain ones alone when the runner has no AVX-512)
@@ -668,6 +672,10 @@ jobs:
         run: python3 tools/test_save.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Stereoscopic 3D cameras (scene cameras split, look-alikes left alone)
+        run: |
+          clang -O1 -Iruntime tools/test_stereo.c -lm -o build/test-stereo.exe
+          build/test-stereo
       - name: Arabic text regression tests
         run: python3 tools/test_arabic.py
       - name: Game-files delete guard (junctions, outside the data folder)

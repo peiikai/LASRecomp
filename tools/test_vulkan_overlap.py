@@ -198,6 +198,8 @@ static uint64_t vk_pending_seq(void) { return pending; }
 static uint64_t renderer_issued_seq(void) { return issued; }
 static const char *wait_why;
 static void vk_wait_seq(uint64_t seq) { assert(seq <= issued); waited = seq; completed = seq; }
+static uint64_t vk_free_seq(void) { return completed; }  // (no stereoscopic 3D: a frame is drawn once)
+static void vk_wait_free(uint64_t seq, const char *what) { (void)what; vk_wait_seq(seq); }
 static int pool_flags = 4;  // CPU_CACHED
 int nvn_pool_flags_at(uint64_t addr) { (void)addr; return pool_flags; }
 static uint64_t frame = 10;

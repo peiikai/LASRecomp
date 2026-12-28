@@ -20,20 +20,29 @@ float widescreen_factor(void) { return g_wide; }
 // shows (Mysterious Woods fog ring: a hard-edged oval at 32:9, a stray cloud piece at the far left). Their draws
 // get a viewport widened by the widescreen factor (centred), so they cover the window as they cover 16:9.
 // Identified by fragment shader hash (both backends hash the shader code the same way).
+#define DUNGEON_DARKNESS 0xc42e882c08c5e5ebull
+static const uint64_t k_camera_mesh[] = {
+    0xffad3b2d795231a7ull,  // Mysterious Woods fog ring (Field 06C...; found 2026-10-09 by skipping shaders)
+    0xd66b33b13b2eac29ull,  // Mysterious Woods haze layer
+    0x1372d4fe34dd4bb4ull,  // Mysterious Woods light-shaft boxes (their sides: vertical streaks at the far left)
+};
 float widescreen_effect_stretch(uint64_t fs_hash) {
-    static const uint64_t k[] = {
-        0xffad3b2d795231a7ull,  // Mysterious Woods fog ring (Field 06C...; found 2026-10-09 by skipping shaders)
-        0xd66b33b13b2eac29ull,  // Mysterious Woods haze layer
-        0x1372d4fe34dd4bb4ull,  // Mysterious Woods light-shaft boxes (their sides: vertical streaks at the far left)
-    };
     if (g_wide <= 1.0f) return 1.0f;
-    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++)
-        if (k[i] == fs_hash) return g_wide;
+    for (size_t i = 0; i < sizeof k_camera_mesh / sizeof k_camera_mesh[0]; i++)
+        if (k_camera_mesh[i] == fs_hash) return g_wide;
     // dungeon darkness around the camera: a hard-edged dark oval once a room shows wider than 16:9 (boxed rooms
     // keep the original vignette)
     extern bool g_room_wide;
-    if (fs_hash == 0xc42e882c08c5e5ebull && g_room_wide) return g_wide;
+    if (fs_hash == DUNGEON_DARKNESS && g_room_wide) return g_wide;
     return 1.0f;
+}
+// Stereoscopic 3D: they fit the view of the game's own camera. Seen from an eye beside it the ring stood off centre, its
+// edge across the picture's corners, another one in each eye. Both eyes get them as the game's camera sees them.
+bool widescreen_camera_mesh(uint64_t fs_hash) {
+    if (fs_hash == DUNGEON_DARKNESS) return true;
+    for (size_t i = 0; i < sizeof k_camera_mesh / sizeof k_camera_mesh[0]; i++)
+        if (k_camera_mesh[i] == fs_hash) return true;
+    return false;
 }
 
 // Untextured quads drawn with a full-screen viewport are taken for fades and flashes and fill the window
