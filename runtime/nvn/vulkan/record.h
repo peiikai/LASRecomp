@@ -46,6 +46,10 @@ void rec_UpdateDescriptorSets(uint32_t n, const VkWriteDescriptorSet *w);
 // ---- waits (any thread)
 uint64_t rec_submitted(void);          // the latest submission handed to the driver (the timeline value it signals)
 void rec_wait_submitted(uint64_t seq); // until the driver has submission seq (seq must have been passed to rec_QueueSubmit2)
+// Submissions counted with fences instead of g_vk.timeline (vk_fence_seq.h): the timeline is not signalled then
+bool rec_fences(void);
+uint64_t rec_fences_done(void);        // the latest submission the GPU finished; never blocks
+VkResult rec_fences_wait(uint64_t seq, uint64_t timeout_ns);  // (seq: rec_submitted() reached it)
 void rec_wait_presents(uint64_t n);    // until the recorder made n presents (rec_presents_queued() counts them)
 uint64_t rec_presents_queued(void);
 // Everything queued so far is recorded and submitted (the translating thread): before vkDeviceWaitIdle, before

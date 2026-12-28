@@ -28,6 +28,7 @@ void android_on_driver(void (*done)(const char *result));
 // A Vulkan driver error that stops the app: the activity's dialog (another driver package, or the phone's own, then a
 // restart). Blocks until it closes; false when it couldn't be shown.
 bool android_driver_error_dialog(const char *text);
+void android_driver_dialog_retry(bool on);  // (the dialog's Close as "Try again": the start check)
 
 // The start screen's update check: GET url (GitHub's JSON API, with that User-Agent) into the file out. Blocks; false
 // on any failure (the file is then gone).

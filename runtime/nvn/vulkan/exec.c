@@ -94,6 +94,7 @@ static uint64_t submit_seq;  // last handed to the recorder (= submitted, with t
 static pthread_mutex_t seq_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool in_pass;
 static int passes_in_sub;  // render passes in the submission being recorded (LARECOMP_CHUNK_PASSES, begin_pass)
+static bool ring_split_due;  // the submission being recorded holds RING_SPLIT_CHUNKS of the transient ring (ring_split)
 
 // CPU / GPU overlap (as renderer.m: the Metal backend, metal-overlap). The game's frame loop submits a frame, presents
 // it, and at once waits on that frame's fence (every SyncWait is on the newest submission), so it builds frame N+1
@@ -171,6 +172,7 @@ static uint64_t cq_last_ticks;                   // two submissions
 static uint64_t snap_ring_end(void);             // (snap_storage: the copies' ring after the game's heap, for gmem_heap_size)
 
 uint64_t vk_completed_seq(void) {
+    if (rec_fences()) return rec_fences_done();
     uint64_t v = 0;
     VK_CHECK(vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &v));
     return v;
@@ -210,7 +212,7 @@ void vk_wait_seq(uint64_t seq) {
     uint64_t t0 = SDL_GetTicksNS();
     extern void rq_watch(const char *what, uint64_t arg);
     rq_watch("vkWaitSemaphores (GPU submission)", seq);
-    VkResult r = vkWaitSemaphores(g_vk.dev, &wi, 10ull * 1000000000ull);
+    VkResult r = rec_fences() ? rec_fences_wait(seq, 10ull * 1000000000ull) : vkWaitSemaphores(g_vk.dev, &wi, 10ull * 1000000000ull);
     rq_watch(NULL, 0);
     uint64_t waited = SDL_GetTicksNS() - t0;  // (the game thread's fence waits and the render thread's: atomic sums)
     __atomic_fetch_add(&stat_wait_ns, waited, __ATOMIC_RELAXED);
@@ -618,10 +620,11 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
                                      .value = submit_seq + 1, .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT},
                                     {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = signal,
                                      .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT}};
+    const uint32_t tl = rec_fences();  // (counted with fences: without the timeline)
     VkSemaphoreSubmitInfo wt = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = wait,
                                 .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT};
     VkSubmitInfo2 si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = (uint32_t)n, .pCommandBufferInfos = cbs,
-                        .signalSemaphoreInfoCount = signal ? 2 : 1, .pSignalSemaphoreInfos = sig,
+                        .signalSemaphoreInfoCount = (signal ? 2 : 1) - tl, .pSignalSemaphoreInfos = sig + tl,
                         .waitSemaphoreInfoCount = wait ? 1 : 0, .pWaitSemaphoreInfos = &wt};
     dl_note("submit %llu", (unsigned long long)submit_seq + 1);
     rec_QueueSubmit2(&si, submit_seq + 1);  // (the recorder: in order with the commands; its vkQueueSubmit2 time is in RecStats)
@@ -631,6 +634,7 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     pthread_mutex_unlock(&seq_lock);
     if (g_vk.cb_early_reset) cb_early_reset(s);
     passes_in_sub = 0;
+    ring_split_due = false;
     stat_flushes++;
     cum_submits++;
     gmir_writeback();  // (the readbacks already done)
@@ -747,12 +751,30 @@ VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
 // submission that allocated from it has completed. Without resizable BAR the device-local host-visible memory is a
 // small window (256 MB on a GTX 1060): once it's full, later chunks go to system memory (issue #45: it stopped the
 // game with "out of device memory").
-#define CHUNK_SIZE (64ull << 20)
+// LARECOMP_VK_RING_CHUNK_MB=<MB> (test, with LARECOMP_VK_RING_CHUNKS): smaller chunks, so a scene's ordinary uploads
+// fill a capped ring as a big upload burst fills a PC's whole memory (peiikai/ReTri#274)
+static uint64_t ring_chunk_size(void) {
+    static uint64_t size;
+    if (!size) { const char *e = getenv("LARECOMP_VK_RING_CHUNK_MB"); size = (uint64_t)(e && atoi(e) > 0 ? atoi(e) : 64) << 20; }
+    return size;
+}
+#define CHUNK_SIZE ring_chunk_size()
+// A chunk comes free only once every submission that used it is done, so one submission may not hold more of the ring
+// than the ring can ever have. peiikai/ReTri#274 (GTX 950M, 7.8 GB of RAM, Windows): the heap import left room for 7
+// chunks in all, one submission's draws filled all 7 with textures as each was first bound (vk_tex), nothing could come
+// free, and the game stopped with "out of memory". Here opening the map does it: one submission binds 53 new textures,
+// 367 MB once their ASTC is decoded to RGBA8 for a desktop GPU (6 chunks).
+// A submission that has taken this many chunks ends at the next draw, dispatch or upload (ring_split), so it holds at
+// most these plus what one draw adds, and its chunks come free once the GPU has run it.
+#define RING_SPLIT_CHUNKS 2
 typedef struct { VkBuffer buf; VmaAllocation mem; uint8_t *ptr; uint64_t size, used, seq; } Chunk;
 static Chunk *chunks;
 static int nchunks, active = -1;
 
 static int new_chunk(uint64_t size) {
+    static int cap = -1;  // LARECOMP_VK_RING_CHUNKS=<n> (test): no more than n chunks, as on a PC whose memory holds no more
+    if (cap < 0) { const char *e = getenv("LARECOMP_VK_RING_CHUNKS"); cap = e ? atoi(e) : 0; }
+    if (cap > 0 && nchunks >= cap) return -1;
     chunks = realloc(chunks, (nchunks + 1) * sizeof *chunks);
     Chunk *c = &chunks[nchunks];
     memset(c, 0, sizeof *c);
@@ -800,8 +822,11 @@ static int new_chunk(uint64_t size) {
         r = vmaCreateBuffer(g_vk.vma, &bi, &ai, &c->buf, &c->mem, &info);
     }
     if (r != VK_SUCCESS) {  // (system memory too: vk_transient waits for a chunk to come free instead - issue #45)
-        LOG("[vk] transient ring: no memory for chunk %d (%llu MB, error %d)\n", nchunks, (unsigned long long)(size >> 20), r);
-        vk_log_memory("ring chunk failed");
+        static int nlog;
+        if (nlog++ < 3) {
+            LOG("[vk] transient ring: no memory for chunk %d (%llu MB, error %d)\n", nchunks, (unsigned long long)(size >> 20), r);
+            vk_log_memory("ring chunk failed");
+        }
         return -1;
     }
     c->ptr = info.pMappedData;
@@ -836,22 +861,32 @@ VkSpan vk_transient(uint64_t size, uint64_t align) {
     int pick = -1;
     for (int i = 0; i < nchunks; i++)
         if (i != active && chunks[i].seq <= done && chunks[i].size >= size) { pick = i; break; }
-    if (pick < 0) pick = new_chunk(size > CHUNK_SIZE ? size : CHUNK_SIZE);
-    if (pick < 0) {  // no memory for another chunk (a GTX 1060 with 6 GB: issue #45): wait for the work already submitted,
-        // which frees the chunks only it used, and take one of those (the recording in progress keeps its own)
-        vk_wait_seq(submit_seq);
-        done = vk_completed_seq();
+    static bool ring_full;  // (a chunk couldn't be made: from then on a submitted one is waited for first)
+    if (pick < 0 && !ring_full && (pick = new_chunk(size > CHUNK_SIZE ? size : CHUNK_SIZE)) < 0) ring_full = true;
+    if (pick < 0) {  // no memory for another chunk (a GTX 1060 with 6 GB: issue #45): wait for the oldest submitted
+        // chunk to come free and take it (the recording in progress keeps its own: ring_split hands them over in time)
+        uint64_t oldest = 0;
         for (int i = 0; i < nchunks; i++)
-            if (i != active && chunks[i].seq <= done && chunks[i].size >= size) { pick = i; break; }
-        if (pick < 0) FATAL("the graphics card ran out of memory for uploads (%llu MB needed, %d chunks in use)\n",
-                            (unsigned long long)(size >> 20), nchunks);
-        static int nlog;
-        if (nlog++ < 5) LOG("[vk] transient ring: reused chunk %d after waiting for the GPU\n", pick);
+            if (i != active && chunks[i].seq < pending && chunks[i].size >= size && (pick < 0 || chunks[i].seq < oldest))
+                pick = i, oldest = chunks[i].seq;
+        if (pick >= 0) {
+            wait_why = "transient ring full";
+            vk_wait_seq(oldest);
+            static int nlog;
+            if (nlog++ < 5) LOG("[vk] transient ring: reused chunk %d after waiting for the GPU\n", pick);
+        } else if ((pick = new_chunk(size > CHUNK_SIZE ? size : CHUNK_SIZE)) < 0) {  // (none submitted: memory may have come free)
+            FATAL("the graphics card ran out of memory for uploads (%llu MB needed, %d chunks in use)\n",
+                  (unsigned long long)(size >> 20), nchunks);
+        }
     }
     active = pick;
     chunks[pick].used = size;
     chunks[pick].seq = pending;
     stat_upload_bytes += size;
+    int held = 0;  // (the chunks this submission holds now: ring_split, at the next draw, dispatch or upload)
+    for (int i = 0; i < nchunks; i++)
+        if (chunks[i].seq == pending) held++;
+    if (held >= RING_SPLIT_CHUNKS) ring_split_due = true;
     return (VkSpan){chunks[pick].buf, 0, chunks[pick].ptr};
 }
 
@@ -880,6 +915,19 @@ VkSpan vk_transient_copy(const void *data, uint64_t size, uint64_t align) {
     VkSpan s = vk_transient(size ? size : 16, align);
     if (size) memcpy(s.ptr, data, size);
     return s;
+}
+
+// (ring split) The submission being recorded holds RING_SPLIT_CHUNKS of the transient ring: submitted here, before
+// anything of the next draw, dispatch or upload is recorded, as begin_pass's chunk submit (a pass in progress ends, and
+// the draw opens it again).
+static void ring_split(void) {
+    if (!ring_split_due) return;
+    uint64_t was = vk_pending_seq();
+    renderer_submit();
+    if (vk_pending_seq() == was) return;  // (nothing recorded yet: no submission; the next one clears the flag)
+    static int nlog;
+    if (nlog++ < 5) LOG("[vk] transient ring: submission %llu holds %d chunks: submitted early\n", (unsigned long long)was,
+                        RING_SPLIT_CHUNKS);
 }
 
 // Per-draw constants that usually repeat the previous draw's (scale table, tint, driver constants): reuse that copy
@@ -1350,6 +1398,9 @@ static void st_defaults(void) {
 }
 
 static VkPipeline pipe_resolve(void *obj, bool wait);
+// Depth-only draws without a fragment shader (pipe_ci_fill): set in vk_exec_init
+static bool depth_no_fs;
+
 void vk_exec_init(void) {
     prof = getenv("LARECOMP_VK_PROF") != NULL;
     if (prof) prof_up_ns = 0;
@@ -1373,12 +1424,21 @@ void vk_exec_init(void) {
     LOG("[vk] shader branch stacks as %s (%s)\n", maxwell_glsl_stack_vars ? "variables" : "arrays",
         sa ? "LARECOMP_VK_STACK_ARRAYS" : "default for this GPU");
     // Structured shaders (static branch stacks + goto elimination instead of the pc-loop, translate.c) by default where
-    // they were measured: Mali (Arm's driver, Mesa's PanVK) and Adreno (Turnip). LARECOMP_VK_STATIC_STACKS=1
-    // LARECOMP_VK_STRUCTURE=1 turn them on elsewhere, =0 off anywhere.
-    maxwell_glsl_structured = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143;  // (Arm, Qualcomm)
-    const char *se = getenv("LARECOMP_VK_STRUCTURE");
-    LOG("[vk] structured shaders %s (%s)\n", (se ? atoi(se) != 0 : maxwell_glsl_structured) ? "on" : "off",
-        se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU");
+    // they were measured: Mali (Arm's driver, Mesa's PanVK), Adreno (Turnip), NVIDIA, Intel and AMD. The pc-loop keeps
+    // every guest register live across the whole shader: ReTri #210's UHD Graphics (i3-1215U, Windows driver 101.7088)
+    // needed 20-45 ms of GPU time per frame at half resolution with it, and ReTri has had them on NVIDIA since its #197.
+    // AMD: ReTri's testers (#137, #149) ran them without problems (GPU time 1.49 -> 1.42 ms on one card); on develop
+    // first to bake while ReTri ships them in a release.
+    // LARECOMP_VK_STATIC_STACKS=1 LARECOMP_VK_STRUCTURE=1 turn them on elsewhere, =0 off anywhere.
+    maxwell_glsl_structured = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143 ||
+                              g_vk.props.vendorID == 0x10DE || g_vk.props.vendorID == 0x8086 ||
+                              g_vk.props.vendorID == 0x1002;  // (Arm, Qualcomm, NVIDIA, Intel, AMD)
+    // (Structuring needs both: translate.c only structures shaders whose stacks were made static.)
+    const char *se = getenv("LARECOMP_VK_STRUCTURE"), *sse = getenv("LARECOMP_VK_STATIC_STACKS");
+    const bool st_on = se ? atoi(se) != 0 : maxwell_glsl_structured, ss_on = sse ? atoi(sse) != 0 : maxwell_glsl_structured;
+    LOG("[vk] structured shaders %s (structure %s by %s, static stacks %s by %s)\n", st_on && ss_on ? "on" : "off",
+        st_on ? "on" : "off", se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU", ss_on ? "on" : "off",
+        sse ? "LARECOMP_VK_STATIC_STACKS" : "default for this GPU");
     // c1 inlined and the hot constant buffer words as push constants by default on Mali and Adreno. Mesa's PanVK reads
     // constant buffers from memory every time. Turnip loads them into its constant file in a per-draw preamble, which
     // push constants shorten (the field's main lit pass on an Adreno 643: 7.52 -> 6.66 ms, preamble 386 -> 304
@@ -1405,6 +1465,19 @@ void vk_exec_init(void) {
             maxwell_glsl_quad_deriv ? "through derivatives" : "as subgroup shuffles", qe ? "LARECOMP_VK_QUAD_DERIV" :
             frag ? "the driver has them in fragment shaders" : "the driver has no subgroups in fragment shaders",
             sgp.supportedStages, sgp.supportedOperations);
+        // (translate.c quad_lod) the LOD of discarding shaders' samples from the quad's live pixels: needs ballots too.
+        // Off by default on Adreno and Mali until it has run on one (#1022: tested on RADV, NVIDIA and Metal); a ballot
+        // and three shuffles in every shader whose pixels can leave early, and shuffles in fragment shaders already
+        // hung Turnip on the 6xx. LARECOMP_VK_QUAD_LOD=1 / =0 overrides.
+        const char *ql = getenv("LARECOMP_VK_QUAD_LOD");
+        bool ql_gpu = g_vk.props.vendorID != 0x5143 && g_vk.props.vendorID != 0x13B5;  // (Qualcomm, Arm)
+        bool ql_ok = frag && (sgp.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT);
+        maxwell_glsl_quad_lod = ql_ok && (ql ? atoi(ql) != 0 : ql_gpu);
+        LOG("[vk] discarding shaders' sample LOD from the quad's live pixels: %s\n",
+            getenv("LARECOMP_NO_QUAD_LOD") ? "off (LARECOMP_NO_QUAD_LOD)" :
+            !ql_ok || maxwell_glsl_quad_deriv ? "off (no fragment ballots / shuffles)" :
+            ql ? (maxwell_glsl_quad_lod ? "on (LARECOMP_VK_QUAD_LOD)" : "off (LARECOMP_VK_QUAD_LOD)") :
+            maxwell_glsl_quad_lod ? "on" : "off (default for this GPU: not yet tested)");
     }
     {   // the HSV recolour behind a specialization constant (shader.h maxwell_glsl_tint_branch), by default on Adreno and
         // Mali: unused, its code still cost Turnip 40% of the house's lit pass (720p, Adreno 650: 8.3 -> 5.0 ms without
@@ -1433,6 +1506,15 @@ void vk_exec_init(void) {
     maxwell_glsl_fast_minmax = fm && atoi(fm) != 0;
 #endif
     LOG("[vk] fast min / max %s (%s)\n", maxwell_glsl_fast_minmax ? "on" : "off", fm ? "LARECOMP_VK_FAST_MINMAX" : "default here");
+    // A pipeline with no colour target gets no fragment shader when its shader only writes colour (the depth pre-pass
+    // and shadow draws; Vulkan allows it, and the colour it wrote was unused: validation's ShaderOutputNotConsumed).
+    // Default on AMD's own driver: 25.8.1 on Windows, RX 5700 XT, ran smoother with it and hung less often (#1014; the
+    // hangs on skinned models are not fixed by it). RADV is untested and has not had those hangs. Turning it on or off
+    // rebuilds the depth-only pipelines once. LARECOMP_VK_DEPTH_NO_FS=1 / =0 overrides.
+    const char *dn = getenv("LARECOMP_VK_DEPTH_NO_FS");
+    depth_no_fs = dn ? atoi(dn) != 0 : g_vk.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY;
+    LOG("[vk] depth-only draws without a fragment shader %s (%s)\n", depth_no_fs ? "on" : "off",
+        dn ? "LARECOMP_VK_DEPTH_NO_FS" : "default for this GPU");
     // The command buffers of every slot, from the pool, before the recorder thread exists: from then on the pool and
     // the buffers are the recorder's (begun, recorded, ended and submitted in packet order)
     for (int i = 0; i < SUBS; i++) {
@@ -1457,6 +1539,15 @@ void renderer_texture_mark_presented(NvnTexture *t);
 uint64_t renderer_present_count(void);
 void renderer_save_texture_tex(TexBackend *b, const char *path);
 static float pass_sx = 1, pass_sy = 1;
+// Sharp UI (textures.c tex_out; as renderer.m): the window-size image the scene's composite was just drawn into, at
+// the render scale (cut_sx, cut_sy) in its top-left part, waiting for sharp_ui_cut()
+static NvnTexture *cut_tex;
+static float cut_sx, cut_sy;
+static bool cut_draw;  // the current draw is the composite: drawn at the render scale
+static void sharp_ui_cut(void);
+bool renderer_texture_out(NvnTexture *t);  // textures.c
+static TexBackend *sharp_ui_depth(NvnTexture *d, TexBackend *db, NvnTexture *c, uint32_t w, uint32_t h);
+void renderer_get_scale(float *sx, float *sy);
 static float vp_sx = 1, vp_sy = 1, vp_ox = 0, vp_oy = 0;
 static float tex_sc[2][64][2];
 static float tex_fr[2][64][2];  // per bound texture slot: the part of the texture the contents occupy (Dynamic)
@@ -1647,6 +1738,14 @@ static void begin_pass(void) {
         renderer_mark_gpu_owned(st.rt.depth);
         VkImageView v = vk_view(st.rt.depth, &st.rt.dview, st.rt.has_dview, true, TEXTYPE_2D);
         TexBackend *b = st.rt.depth->backend;
+        // sharp UI: a window-size image with the scene's depth (the HUD's passes) gets a window-size copy of it - the
+        // render area has to fit every attachment
+        bool dbase = !st.rt.has_dview || !(st.rt.dview.setmask & 1) || st.rt.dview.base_level == 0;  // (level 0 views too)
+        if (v && w && pass_ncolor && st.rt.color[0] && renderer_texture_out(st.rt.color[0]) && b && b->width != w && dbase) {
+            TexBackend *pb = sharp_ui_depth(st.rt.depth, b, st.rt.color[0], w, minh);
+            static const VkComponentMapping id = {0};
+            if (pb) b = pb, v = vk_image_view(pb, VK_IMAGE_VIEW_TYPE_2D, pb->format, 0, 1, 0, 1, id, pb->aspect);
+        }
         if (v && renderer_format_is_depth(st.rt.depth->format)) {
             VkRenderingAttachmentInfo a = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = v,
                                            .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
@@ -1890,6 +1989,9 @@ static VkPipeline clear_pipeline(int index, int kind, uint32_t mask, bool depth,
 
 static void clear(int index, int kind, const void *color, uint32_t mask, bool depth, float dval, bool stencil, uint32_t sval,
                   uint32_t smask) {
+    if (cut_tex)
+        for (int i = 0; i < st.rt.ncolor; i++)
+            if (st.rt.color[i] == cut_tex) { sharp_ui_cut(); break; }
     begin_pass();
     VkCommandBuffer cb = vk_cmd();
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
@@ -2668,6 +2770,8 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
                                            .pInputAssemblyState = &c->ia, .pViewportState = &c->vs, .pRasterizationState = &c->rs,
                                            .pMultisampleState = &c->ms, .pDepthStencilState = &c->ds, .pColorBlendState = &c->cb,
                                            .pDynamicState = &c->dy, .layout = k->prog->layout};
+    const ShaderInfo *fi = k->prog->fi;
+    if (depth_no_fs && !k->ncolor && !k->a2c && fi && !fi->writes_depth && !fi->uses_discard && !fi->uses_gmem_store) c->pi.stageCount = 1;
 }
 
 static void build_pipeline(void *arg) {
@@ -3109,7 +3213,7 @@ static VkSpan rscale_dedupe(int sg, const float rs[66][4], int nt) {
 #define SNAP_HALF (8ull << 20)
 #define SNAP_RING (2 * SNAP_HALF)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
-typedef struct { uint64_t addr, size, copy, pristine, hash, frame, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage)
+typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage; seq: its last bind's submission)
 static RangeState rs_tab[512];
 static uint64_t rs_store_frame[512];  // (watch: the frame of the previous CPU write seen on a range's own pages)
 static int nrs;
@@ -3253,6 +3357,18 @@ static uint64_t ring_take(uint64_t need) {
 // what it was copied from right behind it, and a remake merges: a byte the GPU changed (copy != pristine) that the
 // CPU didn't (original == pristine) keeps the GPU's value; everything else is the original's, the CPU's write winning
 // where both changed (its write is the later one, as in place). Draw-only copies have no GPU state and no image.
+// The merge rule, per 4-byte word (the GPU's stores are words): a word the GPU changed (copy c != pristine p) that the
+// CPU didn't touch (original o == pristine) takes the GPU's word; any CPU change keeps the CPU's whole word. Per byte,
+// a word both changed in different bytes came out half one, half the other - a value neither wrote, and its pristine
+// image the CPU's word, so a later write-back took it for the GPU's (ReTri #152: trees jumping, grass flashing; the
+// review of #1131's write-back). Bytes taken.
+static uint64_t rs_merge_words(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {
+    uint64_t n = 0, i = 0;
+    for (; i + 4 <= size; i += 4)
+        if (memcmp(c + i, p + i, 4) && !memcmp(o + i, p + i, 4)) { memcpy(o + i, c + i, 4); n += 4; }
+    for (; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    return n;
+}
 // A copy of e's range in the ring: its guest address, or 0 when none can be made now
 static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     bool keep = e->cs_bound;
@@ -3262,10 +3378,13 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     uint8_t *dst = (uint8_t *)(uintptr_t)at;
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
     memcpy(dst, src, e->size);
+    // (one read of the original: the pristine image is taken from it before the merge. Read again after it, a store
+    // the game made in between left the copy's old word looking like the GPU's, and the write-back put it over the
+    // CPU's newer one - the review of #1137)
+    if (keep) memcpy(dst + e->size, dst, e->size);
     if (keep && old && old_p) {
-        const uint8_t *oc = (const uint8_t *)(uintptr_t)old, *op = (const uint8_t *)(uintptr_t)old_p;
-        uint64_t kept = 0;
-        for (uint64_t i = 0; i < e->size; i++) if (oc[i] != op[i] && src[i] == op[i]) { dst[i] = oc[i]; kept++; }
+        // (dst holds the original: a word the GPU changed in the old copy that the CPU didn't takes the GPU's word)
+        uint64_t kept = rs_merge_words(dst, (const uint8_t *)(uintptr_t)old, (const uint8_t *)(uintptr_t)old_p, e->size);
         if (kept) {
             static int n;
             extern uint64_t renderer_exec_frame(void);
@@ -3276,18 +3395,65 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     }
     heap_clean(at, e->size);  // (with the GPU's kept bytes in)
     e->copy = at;
-    if (keep) { e->pristine = at + e->size; memcpy((void *)(uintptr_t)e->pristine, src, e->size); }
-    else e->pristine = 0;
+    e->pristine = keep ? at + e->size : 0;
     e->hash = h, e->gen = snap_gen;
     stat_snap_bytes += e->size;
     stat_snap_copies++;
     return e->copy;
 }
+// A copy a compute dispatch binds holds the GPU's writes into the game's memory, and only the copy does: the original
+// keeps what the CPU last put there. Dropped as it was (its entry evicted from a full table), the range's next use
+// took the original again, and the GPU-kept data went back to what it was when the copy was first made (#1131: an
+// evicted copy of BowWow's 1552-byte teeth / eyes output held 1123 bytes of the GPU's, with the table cut to 64
+// entries; cut to 32 the whole of Moriblin Cave lost its lighting). So an evicted copy's GPU bytes go back into the
+// original first, by rs_copy_make's rule (rs_merge_words, per 4-byte word). That needs the GPU done with the copy (e->seq, the submission of its last bind): waited for when `wait`
+// and already queued; otherwise false, and the copy is kept. Unbound for 10 s: dropped without a write-back - the
+// game may have freed the range and put other data there (ReTri #152: the GPU's words landed in the new data and a
+// long play corrupted the game's memory). Same as ReTri's rs_write_back (#152).
+static bool rs_write_back(RangeState *e, bool wait, const char *why, uint64_t f) {
+    if (!e->copy || !e->pristine) return true;  // (no GPU state: in place, or a draw-only copy)
+    if (e->seq > vk_completed_seq()) {
+        if (!wait || e->seq > renderer_issued_seq()) return false;
+        wait_why = "storage snapshot write-back";
+        vk_wait_seq(e->seq);
+    }
+    if (f - e->frame > 600 || e->level != rs_level_gen) return true;  // (or bound before a level change: freed with it)
+    if (heap_noncoherent()) plat_cache_op(e->copy, e->size * 2, true);  // (the GPU's writes, not stale CPU lines)
+    uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
+    const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy, *p = (const uint8_t *)(uintptr_t)e->pristine;
+    uint64_t n = rs_merge_words(o, c, p, e->size);
+    if (n) {
+        heap_clean(e->addr, e->size);
+        static int logged;
+        if (logged++ < 20 || getenv("LARECOMP_LOG_BINDS"))
+            LOG("[snap] %llx+%llu %s: %llu bytes of the GPU's written back (frame %llu)\n", (unsigned long long)e->addr,
+                (unsigned long long)e->size, why, (unsigned long long)n, (unsigned long long)f);
+    }
+    return true;
+}
+// The table-full victim: the entry bound longest ago, never one bound this frame - but a copied range (RS_COPY) only
+// when every other entry was bound in the last 600 frames. Its "copied for good" is learned: made again, it starts in
+// place, and its CPU rewrites race the dispatches reading it until the watch copies it again. Over a long play the
+// table fills with per-object ranges of objects long gone (#1131: 22000 evictions in two hours, 2300 of them small
+// per-object ranges in Moriblin Cave alone), and ranges in use were evicted and learned again. Never one bound this
+// frame: its binders so far took its copy or the original, and the range made again later in the frame gave the rest
+// another one. Same as ReTri's rs_victim (#152).
+static int rs_victim(uint64_t f) {
+    int k = -1, c = -1;
+    for (int i = 0; i < nrs; i++) {
+        if (rs_tab[i].frame >= f) continue;
+        if (k < 0 || rs_tab[i].frame < rs_tab[k].frame) k = i;
+        if (rs_tab[i].mode != RS_COPY && (c < 0 || rs_tab[i].frame < rs_tab[c].frame)) c = i;
+    }
+    return c >= 0 && f - rs_tab[c].frame > 600 ? c : k;
+}
 static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of entries unbound for 10 s go back to the ring
     static uint64_t last;
     if (f - last < 600) return;
     last = f;
-    for (int i = 0; i < nrs; i++) if (rs_tab[i].copy && f - rs_tab[i].frame > 600) rs_tab[i].copy = rs_tab[i].pristine = 0;
+    for (int i = 0; i < nrs; i++)
+        if (rs_tab[i].copy && f - rs_tab[i].frame > 600 && rs_write_back(&rs_tab[i], false, "released (unused)", f))
+            rs_tab[i].copy = rs_tab[i].pristine = 0;
 }
 // Write watch (compute-only ranges; renderer.m cf98fff / c3580a8). The CPU's rewrite of a range can't be seen in its
 // bytes (the light lists are rewritten with the same bytes while the view stands still, and the race is the GPU reading
@@ -3525,15 +3691,23 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     uint64_t c;
     if (!e) {
         int k = nrs;
-        if (nrs == 512) {  // table full: the entry bound longest ago makes room (never the whole table at once)
-            k = 0;
-            for (int i = 1; i < nrs; i++) if (rs_tab[i].frame < rs_tab[k].frame) k = i;
+        if (nrs == 512) {  // table full: an entry bound long ago makes room (never the whole table at once; rs_victim)
+            // (every range bound this frame, or the victim's copy still being recorded: in place this once, unrecorded,
+            // like every other binder of it this frame; its GPU bytes go back into the original first: rs_write_back)
+            k = rs_victim(f);
+            if (k < 0 || !rs_write_back(&rs_tab[k], true, "evicted", f)) {
+                static int logged;
+                if (logged++ < 20) LOG("[snap] %llx+%llu in place this once: the table is full (%s) (%s bind, frame %llu)\n", (unsigned long long)addr,
+                                       (unsigned long long)size, k < 0 ? "every range bound this frame" : "the oldest's copy still being recorded",
+                                       cs_slot ? "compute" : "draw", (unsigned long long)f);
+                return addr;
+            }
             rs_log(&rs_tab[k], "evicted (table full, bound longest ago)", cs_slot, f);
         } else nrs++;
         e = &rs_tab[k];
         memset(e, 0, sizeof *e);
         rs_store_frame[e - rs_tab] = 0;
-        e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f;
+        e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f, e->seq = vk_pending_seq();
         e->cs_bound = cs_slot;
         if (cs_slot) e->wclass = wclass_bit(snap_slot_class);
         if (!cs_slot) e->mode = RS_COPY, e->draw_bound = true;  // a draw's storage read: copied for good (see above)
@@ -3555,6 +3729,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         return c;
     }
     if (cs_slot) e->cs_bound = true; else e->draw_bound = true;
+    e->seq = vk_pending_seq();  // (rs_write_back: the GPU is done with the copy once this submission is)
     if (e->frame == f) {  // (bound again this frame)
         if (cs_slot) e->wclass |= wclass_bit(snap_slot_class);
         if (e->mode == RS_PLACE && cs_slot) return addr;
@@ -6177,7 +6352,13 @@ static void prep_job_run(void *a) {
     free(j);
     prep_pending--;
 }
+// At most PREP_IN_FLIGHT jobs queued or running (as Metal's g_prep_slots): enough to keep every worker busy, while
+// the translating thread waits for room. Unbounded, the whole list was queued within the first minutes (a record is up
+// to two jobs), so the start screen's bar (records done - jobs pending) sat at 0% until the queue nearly drained, and a
+// Skip left thousands of builds in the worker queue ahead of the game's own: a black screen at boot (issue #1145).
+enum { PREP_IN_FLIGHT = 32 };
 static void prep_job(void (*fn)(void *), void *arg) {
+    while (atomic_load(&prep_pending) >= PREP_IN_FLIGHT) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
     PrepJob *j = malloc(sizeof *j);
     j->fn = fn, j->arg = arg;
     prep_pending++;
@@ -6348,7 +6529,7 @@ static bool gpl_probe_one(const PipeKey *k, uint32_t nonce, double t[7]) {
         switch (i) {
         case 0: pi.pVertexInputState = c.pi.pVertexInputState; pi.pInputAssemblyState = &c.ia; break;
         case 1: pi.stageCount = 1; pi.pStages = &c.stages[0]; pi.pViewportState = &c.vs; pi.pRasterizationState = &c.rs; break;
-        case 2: pi.stageCount = 1; pi.pStages = &c.stages[1]; pi.pDepthStencilState = &c.ds; pi.pMultisampleState = &c.ms; break;
+        case 2: pi.stageCount = c.pi.stageCount - 1; pi.pStages = &c.stages[1]; pi.pDepthStencilState = &c.ds; pi.pMultisampleState = &c.ms; break;
         case 3: pi.pColorBlendState = &c.cb; pi.pMultisampleState = &c.ms; break;
         }
         t0 = SDL_GetTicksNS();
@@ -6433,6 +6614,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
             LOG("\n");
         }
     }
+    ring_split();  // (before anything of this dispatch is recorded)
     st_cs_stores = cp->si->uses_gmem_store;
     snap_apply(5, 0xFFFF);  // (overlap) every bound slot: the probe / copy decision per range, before gfast and the sets read the table
     vk_end_pass();
@@ -6660,6 +6842,7 @@ static void weather_encode(void) {
     if (why) return;
     float wsx, wsy, dsx, dsy;
     renderer_texture_scale(win, &wsx, &wsy);
+    if (win == cut_tex) wsx = cut_sx, wsy = cut_sy;  // (sharp UI: over the composite, at the render scale)
     renderer_texture_scale(dep, &dsx, &dsy);
     TexBackend *cb_ = vk_tex(win, true), *db = vk_tex(dep, true);
     VkImageView cv = vk_view(win, &st.rt.cview[0], st.rt.has_cview[0], true, TEXTYPE_2D);
@@ -6916,8 +7099,9 @@ static void draw(CmdRec *r, bool indexed) {
     PROF_T0();
     static bool hud_bars;  // (the scene composite was drawn, its bars not cleared yet)
     extern bool hud_corners_active(void);
+    if (hud_bars && cut_tex && st.rt.ncolor && st.rt.color[0] == cut_tex) sharp_ui_cut();
     if (hud_bars && hud_bars_clear()) hud_bars = false;
-    wx_composite = wx_mirror = pause_backdrop = false;
+    wx_composite = wx_mirror = pause_backdrop = cut_draw = false;
     draw_(r, indexed);
     hud_bars = (hud_bars || wx_composite || pause_backdrop) && hud_corners_active();
     if (wx_composite) weather_encode();
@@ -6935,6 +7119,7 @@ static void draw_(CmdRec *r, bool indexed) {
     for (int i = 0; i < st.rt.ncolor; i++) if (st.rt.color[i]) fkey.rt_kind[i] = (uint8_t)rt_kind(st.rt.color[i]->format);
     Prog *pr = get_program(st.program, &vkey, &fkey);
     if (!pr || atomic_load(&pr->state) != 1) { SKIP(!pr ? SK_NO_STAGES : atomic_load(&pr->state) == 2 ? SK_PROG_FAILED : SK_PROG_BUILDING); return; }
+    ring_split();  // (before anything of this draw is recorded)
     g_mirror_w = 0;
     extern float renderer_ao_blur_scale(NvnTexture *t);
     g_ao_taps = pr->fi->uses_ao_taps && st.rt.ncolor ? renderer_ao_blur_scale(st.rt.color[0]) : 0;
@@ -6970,6 +7155,20 @@ static void draw_(CmdRec *r, bool indexed) {
                 mirror_layout_fill((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size);
         }
         wx_composite = composite;
+        // sharp UI: anything after the composite that draws into its image or reads it comes after the cut
+        if (cut_tex && !composite) {
+            bool touches = false;
+            for (int i = 0; i < st.rt.ncolor && !touches; i++) touches = st.rt.color[i] == cut_tex;
+            for (int i = 0; i < pr->fi->ntex && i < 64 && !touches; i++) touches = shader_texture_object(1, &pr->fi->tex[i]) == cut_tex;
+            for (int i = 0; i < pr->vi->ntex && i < 64 && !touches; i++) touches = shader_texture_object(0, &pr->vi->tex[i]) == cut_tex;
+            if (touches) sharp_ui_cut();
+        }
+        cut_draw = composite && renderer_texture_out(st.rt.color[0]);
+        if (cut_draw) {
+            if (cut_tex && cut_tex != st.rt.color[0]) sharp_ui_cut();  // (another image's composite: that one first)
+            cut_tex = st.rt.color[0];
+            renderer_get_scale(&cut_sx, &cut_sy);
+        }
         if (mirror_draw(composite)) {
             vkey.flip_x = fkey.flip_x = true;
             wx_mirror = true;
@@ -7390,6 +7589,7 @@ static void draw_(CmdRec *r, bool indexed) {
         ndyn = 0;
         vset = stage_set(pr, pr->set_layout[0], 0, 0, pr->vi, NULL, NULL, 0, 0, 0, NULL, dyn, &ndyn);
     }
+    if (cut_draw) { vp_sx = cut_sx; vp_sy = cut_sy; vp_ox = vp_oy = 0; }  // (sharp UI: the composite at the render scale)
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);
         float k = hud_u ? hud_k : widescreen_effect_stretch(g_cur_fs_hash);
@@ -7645,6 +7845,7 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
     if (!t || !src) return;
     alias_before_write(t, 0, "upload");
     vk_end_pass();
+    ring_split();
     const FormatInfo *fi;
     int32_t rg[6];
     int level;
@@ -7685,6 +7886,7 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
 static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     NvnTexture *t = (NvnTexture *)(uintptr_t)src->tex;
     if (!t || !dst || dst < HEAP_BASE) return;
+    if (t == cut_tex) sharp_ui_cut();
     t = alias_read(t);
     vk_end_pass();
     const FormatInfo *fi;
@@ -7830,11 +8032,15 @@ static void depth_blit_via_color(VkCommandBuffer cb, TexBackend *s, TexBackend *
 
 static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy,
                                 int sw, int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh);
+static bool depth_copy_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy, int sw,
+                            int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh, bool sten_export);
 static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t flags) {
     snap_reason = "tex2tex"; snapshots_invalidate(NULL);
     NvnTexture *st_ = (NvnTexture *)(uintptr_t)src->tex, *dt = (NvnTexture *)(uintptr_t)dst->tex;
     if (!st_ || !dt) return;
+    if (cut_tex && (st_ == cut_tex || dt == cut_tex)) sharp_ui_cut();
     vk_end_pass();
+    ring_split();  // (the source may upload through the ring: a list of copies alone can fill it)
     if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each copy its own submission, waited on)
     gp_mark(vk_cmd(), "copy texture %ux%u -> %ux%u", st_->width, st_->height, dt->width, dt->height);
     dl_note("copy texture %ux%u f%#x -> %ux%u f%#x (%p -> %p)", st_->width, st_->height, st_->format, dt->width, dt->height,
@@ -8138,9 +8344,11 @@ static void post_layout_init(void) {  // (post passes and depth_upsample_draw: u
 
 // kind: 0 a plain post pass; 1 SMAA edges also writing stencil 1 where they draw, 2 SMAA weights only where the
 // stencil is 1 (g_vk.smaa_stencil; dsfmt: the stencil format)
-static VkPipeline post_pipeline_kind(const char *fs, int kind, VkFormat dsfmt) {
-    static struct { const char *fs; int kind; VkFormat f; VkPipeline p; } cache[16];
-    for (int i = 0; i < 16; i++) if (cache[i].p && cache[i].fs == fs && cache[i].kind == kind && cache[i].f == dsfmt) return cache[i].p;
+// cfmt: the colour attachment's format (post images: RGBA8; sharp UI writes the game's image through its raw view)
+static VkPipeline post_pipeline_kind(const char *fs, int kind, VkFormat dsfmt, VkFormat cfmt) {
+    static struct { const char *fs; int kind; VkFormat f, c; VkPipeline p; } cache[24];
+    for (int i = 0; i < 24; i++)
+        if (cache[i].p && cache[i].fs == fs && cache[i].kind == kind && cache[i].f == dsfmt && cache[i].c == cfmt) return cache[i].p;
     post_layout_init();
     VkPipelineShaderStageCreateInfo stages[2] = {
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -8162,7 +8370,7 @@ static VkPipeline post_pipeline_kind(const char *fs, int kind, VkFormat dsfmt) {
     uint32_t ndyn = 2;
     fullscreen_vertex_dyn(dyn, &ndyn, 3);
     VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = ndyn, .pDynamicStates = dyn};
-    VkFormat fmt = VK_FORMAT_R8G8B8A8_UNORM;
+    VkFormat fmt = cfmt;
     VkPipelineRenderingCreateInfo ri = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1,
                                         .pColorAttachmentFormats = &fmt};
     VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -8180,14 +8388,16 @@ static VkPipeline post_pipeline_kind(const char *fs, int kind, VkFormat dsfmt) {
                                        .pColorBlendState = &cb, .pDynamicState = &dy, .layout = post_layout};
     VkPipeline p;
     VK_CHECK(vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p));
-    for (int i = 0; i < 16; i++) if (!cache[i].p) { cache[i].fs = fs; cache[i].kind = kind; cache[i].f = dsfmt; cache[i].p = p; break; }
+    for (int i = 0; i < 24; i++)
+        if (!cache[i].p) { cache[i].fs = fs; cache[i].kind = kind; cache[i].f = dsfmt; cache[i].c = cfmt; cache[i].p = p; break; }
     return p;
 }
 
 // Post image `i` at w x h (RGBA8, kept until the size changes). 0, 1: SMAA edges / weights, 2: SMAA output,
-// 3, 4: FSR EASU / RCAS.
+// 3, 4: FSR EASU / RCAS; 5-9 the same for sharp UI's cut (sharp_ui_cut: 8 the upscale, 9 the sharpen).
+enum { POST_CUT_BASE = 5 };
 static TexBackend *post_image(int i, uint32_t w, uint32_t h) {
-    static TexBackend img[5];
+    static TexBackend img[10];
     TexBackend *d = &img[i];
     if (d->image && (d->width != w || d->height != h)) {
         vk_views_forget(d);
@@ -8285,15 +8495,20 @@ static void post_pass(VkCommandBuffer cb, const char *fs, const VkImageView *src
     post_pass_ex(cb, fs, srcs, n, dst, pc, clear, NULL, 0);
 }
 // sten / kind (g_vk.smaa_stencil): kind 1 clears sten and writes 1 where the pass draws, kind 2 draws only there
+// (sharp UI) post_dst_view / post_dst_fmt: draw into this view (a game image's raw view) instead of dst's own
+static VkImageView post_dst_view;
+static VkFormat post_dst_fmt;
 static void post_pass_ex(VkCommandBuffer cb, const char *fs, const VkImageView *srcs, int n, TexBackend *dst, const float pc[8],
                          bool clear, TexBackend *sten, int kind) {
     if (!sten) kind = 0;
     uint32_t aw = post_area_w && post_area_w < dst->width ? post_area_w : dst->width;
     uint32_t ah = post_area_h && post_area_h < dst->height ? post_area_h : dst->height;
     // (before the rendering begins: created inside it, the NVIDIA driver crashed)
-    VkPipeline pipe = post_pipeline_kind(fs, kind, sten ? sten->format : VK_FORMAT_UNDEFINED);
+    VkPipeline pipe = post_pipeline_kind(fs, kind, sten ? sten->format : VK_FORMAT_UNDEFINED,
+                                         post_dst_view ? post_dst_fmt : VK_FORMAT_R8G8B8A8_UNORM);
     vk_full_barrier(cb);
-    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = post_view(dst),
+    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                    .imageView = post_dst_view ? post_dst_view : post_view(dst),
                                     .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
                                     .loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                     .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
@@ -8338,15 +8553,22 @@ static void post_pass_ex(VkCommandBuffer cb, const char *fs, const VkImageView *
 // (a depth-only pass crashed the UHD 630's driver). False: the copy falls back to the nearest paths.
 static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy,
                                 int sw, int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh) {
+    return depth_copy_draw(cb, s, d, slv, sly, sx, sy, sw, sh, dlv, dly, dx, dy, dw, dh, false);
+}
+// sten_export (sharp UI, g_vk.stencil_export): nearest depth and the stencil too (dsup.frag), else bilinear depth only
+static bool depth_copy_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy, int sw,
+                            int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh, bool sten_export) {
     if (s->samples != 1 || d->samples != 1 || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return false;
-    static VkPipeline pipes[4];
-    static VkFormat fmts[4];
+    static VkPipeline pipes[8];
+    static VkFormat fmts[8];
+    static bool exps[8];
     VkFormat df = d->format;
     bool sten = (d->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    sten_export = sten_export && sten && (s->aspect & VK_IMAGE_ASPECT_STENCIL_BIT);
     VkPipeline pipe = VK_NULL_HANDLE;
     int slot = -1;
-    for (int i = 0; i < 4; i++) {
-        if (pipes[i] && fmts[i] == df) { pipe = pipes[i]; break; }
+    for (int i = 0; i < 8; i++) {
+        if (pipes[i] && fmts[i] == df && exps[i] == sten_export) { pipe = pipes[i]; break; }
         if (!pipes[i] && slot < 0) slot = i;
     }
     if (!pipe) {  // (before the rendering begins, as post_pass_ex)
@@ -8356,7 +8578,7 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
             {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
              .module = vk_builtin_shader("post.vert"), .pName = "main"},
             {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-             .module = vk_builtin_shader("depthup.frag"), .pName = "main"}};
+             .module = vk_builtin_shader(sten_export ? "dsup.frag" : "depthup.frag"), .pName = "main"}};
         VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
                                                      .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
@@ -8372,6 +8594,13 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
         VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
                                                     .depthTestEnable = VK_TRUE, .depthWriteEnable = VK_TRUE,
                                                     .depthCompareOp = VK_COMPARE_OP_ALWAYS};
+        if (sten_export) {  // (the shader's value replaces the stencil: stencil export)
+            VkStencilOpState so = {.failOp = VK_STENCIL_OP_REPLACE, .passOp = VK_STENCIL_OP_REPLACE,
+                                   .depthFailOp = VK_STENCIL_OP_REPLACE, .compareOp = VK_COMPARE_OP_ALWAYS,
+                                   .compareMask = 0xFF, .writeMask = 0xFF};
+            ds.stencilTestEnable = VK_TRUE;
+            ds.front = ds.back = so;
+        }
         VkDynamicState dyn[3] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
         uint32_t ndyn = 2;
         fullscreen_vertex_dyn(dyn, &ndyn, 3);
@@ -8387,8 +8616,9 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
                                            .pDepthStencilState = &ds, .pColorBlendState = &cbs, .pDynamicState = &dy,
                                            .layout = post_layout};
         if (vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pipe) != VK_SUCCESS) return false;
-        pipes[slot] = pipe; fmts[slot] = df;
-        LOG("[vk] upsampling depth copies interpolate (format %d)\n", df);
+        pipes[slot] = pipe; fmts[slot] = df; exps[slot] = sten_export;
+        LOG("[vk] %s (format %d)\n", sten_export ? "sharp UI: depth and stencil copies by stencil export"
+                                                  : "upsampling depth copies interpolate", df);
     }
     static const VkComponentMapping id = {0};
     VkImageView src = vk_image_view(s, VK_IMAGE_VIEW_TYPE_2D, s->format, slv, 1, sly, 1, id, VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -8408,10 +8638,16 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
                           .pStencilAttachment = sten ? &da : NULL};
     rec_CmdBeginRendering(cb, &ri);
     VkDescriptorSet set = vk_alloc_set(post_set_layout);
-    VkDescriptorImageInfo ii = {vk_default_sampler(false), src, VK_IMAGE_LAYOUT_GENERAL};
-    VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 0, .descriptorCount = 1,
-                              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
-    rec_UpdateDescriptorSets(1, &w);
+    VkImageView ssrc = sten_export ? vk_image_view(s, VK_IMAGE_VIEW_TYPE_2D, s->format, slv, 1, sly, 1, id, VK_IMAGE_ASPECT_STENCIL_BIT)
+                                   : VK_NULL_HANDLE;
+    VkDescriptorImageInfo ii[2] = {{vk_default_sampler(false), src, VK_IMAGE_LAYOUT_GENERAL},
+                                   {vk_default_sampler(false), ssrc, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet w[2];
+    for (int i = 0; i < 2; i++)
+        w[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = (uint32_t)i,
+                                      .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                      .pImageInfo = &ii[i]};
+    rec_UpdateDescriptorSets(sten_export ? 2 : 1, w);
     rec_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
     rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, post_layout, 0, 1, &set, 0, NULL);
     VkViewport vp = {(float)dx, (float)dy, (float)dw, (float)dh, 0, 1};
@@ -8436,7 +8672,7 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
 static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, float fx, float fy, double ow_d, double oh_d, bool *upscaled,
                                 bool rcas_present, bool *rcas_done) {
     VkImageView v = raw_view(b);
-    bool smaa = g_settings.antialias == AA_SMAA;
+    bool smaa = g_settings.antialias == AA_SMAA && !b->out;  // (sharp UI: done before its UI, sharp_ui_cut)
     uint32_t ow = (uint32_t)lround(ow_d), oh = (uint32_t)lround(oh_d);
     if (ow > 16384) ow = 16384;
     if (oh > 16384) oh = 16384;
@@ -8496,6 +8732,137 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, float fx, flo
     }
     return v;
 }
+
+// Sharp UI, the cut (as renderer.m sharp_ui_cut): the composite in the top-left part of cut_tex (render scale) ->
+// SMAA over that part -> AMD FSR 1 (EASU, RCAS) or a bilinear scale to the whole image -> back into the image through
+// its raw view. The UI is then drawn over it at the window's size; the present shows the image 1:1.
+static void sharp_ui_cut(void) {
+    NvnTexture *t = cut_tex;
+    cut_tex = NULL;
+    if (!t || !renderer_texture_out(t)) return;
+    TexBackend *b = vk_tex(t, true);
+    if (!b || !b->image || b->aspect != VK_IMAGE_ASPECT_COLOR_BIT) return;
+    uint32_t cw = (uint32_t)lroundf(t->width * cut_sx), ch = (uint32_t)lroundf(t->height * cut_sy);
+    cw = cw < 1 ? 1 : cw > b->width ? b->width : cw;
+    ch = ch < 1 ? 1 : ch > b->height ? b->height : ch;
+    // Not enlarged after all (Dynamic at its top, 1.0): drawn at its size. post_process skips SMAA for a window-size
+    // image, so with SMAA on the cut still anti-aliases it in place.
+    bool same = cw == b->width && ch == b->height;
+    if (same && g_settings.antialias != AA_SMAA) return;
+    static uint64_t nlog;
+    if (!same && (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI")))
+        LOG("[sharp-ui] frame %llu cut %ux%u -> %ux%u\n", (unsigned long long)renderer_exec_frame(), cw, ch, b->width, b->height);
+    vk_end_pass();
+    VkCommandBuffer cb = vk_cmd();
+    VkImageView v = raw_view(b);
+    float w = (float)b->width, h = (float)b->height;
+    if (g_settings.antialias == AA_SMAA) {  // (as post_process, over the composite's part and 64 pixels past it)
+        float m[8] = {1.0f / w, 1.0f / h, w, h};
+        TexBackend *edges = post_image(POST_CUT_BASE + 0, b->width, b->height);
+        TexBackend *weights = post_image(POST_CUT_BASE + 1, b->width, b->height);
+        TexBackend *out = post_image(POST_CUT_BASE + 2, b->width, b->height);
+        post_area_w = cw + 64, post_area_h = ch + 64;
+        TexBackend *sten = g_vk.smaa_stencil ? smaa_stencil_image(cb, b->width, b->height) : NULL;
+        VkImageView in[3] = {v};
+        post_pass_ex(cb, "smaa_edge.frag", in, 1, edges, m, true, sten, 1);
+        VkImageView wi[3] = {post_view(edges), smaa_lut(0), smaa_lut(1)};
+        post_pass_ex(cb, "smaa_weight.frag", wi, 3, weights, m, true, sten, 2);
+        VkImageView bi[3] = {v, post_view(weights)};
+        post_pass(cb, "smaa_blend.frag", bi, 2, out, m, false);
+        post_area_w = post_area_h = 0;
+        v = post_view(out);
+    }
+    TexBackend *up = same ? NULL : post_image(POST_CUT_BASE + 3, b->width, b->height);
+    if (same) {  // (SMAA alone: copied back below)
+    } else if (g_settings.upscaler == UPSCALE_FSR1) {
+        float iw = (float)cw, ih = (float)ch;
+        float pe[8] = {iw / w, ih / h, 0.5f * iw / w - 0.5f, 0.5f * ih / h - 0.5f, iw, ih};
+        VkImageView ei[3] = {v};
+        post_pass(cb, "easu.frag", ei, 1, up, pe, false);
+        TexBackend *r = post_image(POST_CUT_BASE + 4, b->width, b->height);
+        float pr[8] = {exp2f(-0.2f), 0, 0, 0, w, h};  // (sharpness 0.2 stops: AMD's default, as post_process)
+        VkImageView ri_[3] = {post_view(up)};
+        post_pass(cb, "rcas.frag", ri_, 1, r, pr, false);
+        up = r;
+    } else {
+        // (b.xy: the last texel centre of the composite's part, so the bilinear taps never reach past it)
+        float ps[8] = {(float)cw / b->width / w, (float)ch / b->height / h, 0, 0, (cw - 0.5f) / w, (ch - 0.5f) / h};
+        VkImageView si[3] = {v};
+        post_pass(cb, "scale.frag", si, 1, up, ps, false);
+    }
+    VkFormat raw = b->format == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_R8G8B8A8_UNORM
+                 : b->format == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM : b->format;
+    post_dst_view = raw_view(b), post_dst_fmt = raw;
+    float pc[8] = {1.0f / w, 1.0f / h};
+    VkImageView ci[3] = {up ? post_view(up) : v};
+    post_pass(cb, "scale.frag", ci, 1, b, pc, false);
+    post_dst_view = VK_NULL_HANDLE;
+    vk_full_barrier(cb);
+}
+// Sharp UI: the scene's depth / stencil (db, render scale) as a w x h copy for a pass into the window-size image c,
+// made once a frame: a nearest blit where the format can be blitted (NVIDIA), else a draw with stencil export (AMD,
+// Mesa), else the depth alone with the stencil cleared (logged). The UI's depth tests and writes go to the copy.
+static TexBackend *sharp_ui_depth(NvnTexture *d, TexBackend *db, NvnTexture *c, uint32_t w, uint32_t h) {
+    static TexBackend ds;
+    static NvnTexture *ds_src;
+    static uint64_t ds_frame;
+    // (the render thread's frame, as metal.m: an in-between's replay has its own, so its scene depth is copied once)
+    uint64_t frame = renderer_exec_frame();
+    if (db->samples != 1 || db->levels < 1) return NULL;
+    if (ds.image && ds_src == d && ds_frame == frame && ds.width == w && ds.height == h && ds.format == db->format)
+        return &ds;
+    if (ds.image && (ds.width != w || ds.height != h || ds.format != db->format)) {
+        vk_views_forget(&ds);
+        vk_defer_image(ds.image, ds.mem);
+        ds.image = VK_NULL_HANDLE, ds.mem = VK_NULL_HANDLE;
+    }
+    VkCommandBuffer cb = vk_cmd();
+    if (!ds.image) {
+        VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = db->format,
+                                .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                                .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        if (vmaCreateImage(g_vk.vma, &ci, &ai, &ds.image, &ds.mem, NULL) != VK_SUCCESS) { ds.image = VK_NULL_HANDLE; return NULL; }
+        ds.format = db->format; ds.width = w; ds.height = h; ds.depth = 1; ds.layers = 1; ds.levels = 1; ds.samples = 1;
+        ds.aspect = db->aspect; ds.base_type = VK_IMAGE_VIEW_TYPE_2D; ds.gpu_owned = true;
+        vk_image_init_layout(cb, ds.image, ds.aspect);
+    }
+    ds_src = d, ds_frame = frame;
+    float dsx, dsy, csx, csy;
+    renderer_texture_scale(d, &dsx, &dsy);
+    renderer_texture_scale(c, &csx, &csy);
+    int sw = (int)lroundf(w * dsx / csx), sh = (int)lroundf(h * dsy / csy);  // (the depth's texels under the window)
+    if (sw > (int)db->width) sw = (int)db->width;
+    if (sh > (int)db->height) sh = (int)db->height;
+    if (sw < 1 || sh < 1) return NULL;
+    bool sten = (db->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    static int logged = -1;
+    int how = depth_blit_ok(db->format) ? 0 : sten && g_vk.stencil_export ? 1 : 2;
+    if (how != logged) {
+        logged = how;
+        LOG("[sharp-ui] the HUD's depth: %s\n", how == 0 ? "blit" : how == 1 ? "stencil export" : "depth only, stencil cleared");
+    }
+    vk_full_barrier(cb);
+    if (how == 0) {
+        VkImageBlit bl = {.srcSubresource = {db->aspect, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
+                          .dstSubresource = {ds.aspect, 0, 0, 1}, .dstOffsets = {{0, 0, 0}, {(int)w, (int)h, 1}}};
+        rec_CmdBlitImage(cb, db->image, VK_IMAGE_LAYOUT_GENERAL, ds.image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
+    } else {
+        if (how == 2 && sten) {
+            VkClearDepthStencilValue z = {1.0f, 0};
+            VkImageSubresourceRange r = {VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+            rec_CmdClearDepthStencilImage(cb, ds.image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &r);
+            vk_full_barrier(cb);
+        }
+        if (!depth_copy_draw(cb, db, &ds, 0, 0, 0, 0, sw, sh, 0, 0, 0, 0, (int)w, (int)h, how == 1)) return NULL;
+    }
+    vk_full_barrier(cb);
+    return &ds;
+}
+void vk_sharp_ui_flush(void) { if (cut_tex) sharp_ui_cut(); }  // (device.c: at the present)
+void vk_sharp_ui_forget(NvnTexture *t) { if (t == cut_tex) cut_tex = NULL; }  // (textures.c: the texture went away)
 
 // The game image as drawn into the window this frame (its view, the uv rect shown): NULL until vk_present_draw
 // (device.c vk_frame_begin clears it)
@@ -8858,6 +9225,7 @@ void renderer_interp_replay(void) {
     iv_rp = 0;
     interp_replay_begin();
     for (uint32_t i = 0; i < n; i++) exec_list(h[i], 0);
+    if (cut_tex) sharp_ui_cut();  // (a composite with nothing drawn over it)
     vk_end_pass();
     renderer_submit();
     interp_replay_end();

@@ -189,6 +189,14 @@ static float g_al_x = 1, g_al_y = 1;   // the allocation scale: the size of scal
 void renderer_get_scale(float *sx, float *sy) { *sx = g_rs_x; *sy = g_rs_y; }
 void renderer_set_scale(float sx, float sy) { g_rs_x = sx; g_rs_y = sy; }
 void renderer_set_alloc_scale(float ax, float ay) { g_al_x = ax; g_al_y = ay; }
+// Sharp UI: presented images at the window's size while the game image is enlarged (metal.m renderer_set_out_scale)
+static float g_out_x, g_out_y;
+void renderer_set_out_scale(float ox, float oy) { g_out_x = ox; g_out_y = oy; }
+static bool tex_out(const TexBackend *b) { return b->scalable && b->presented && !b->shadow && !b->ao && g_out_x > 0; }
+bool renderer_texture_out(NvnTexture *t) {
+    TexBackend *b = t ? (TexBackend *)t->backend : NULL;
+    return b && b->out;
+}
 // The tap scale of the ambient occlusion's own blurs: see metal.m renderer_ao_blur_scale.
 float renderer_ao_blur_scale(NvnTexture *t) {
     TexBackend *b = t ? (TexBackend *)t->backend : NULL;
@@ -225,8 +233,14 @@ static bool tex_scalable(const NvnTexture *t) {
 }
 // The scale a scalable texture is allocated and drawn at: the ambient occlusion's own, else the frame's
 // (the AO: uniform, by the height's)
-static float tex_alloc_x(const TexBackend *b) { if (b->shadow) return output_scale_shadow(); return b->ao ? output_scale_ao(g_al_y) : g_al_x; }
-static float tex_alloc_y(const TexBackend *b) { if (b->shadow) return output_scale_shadow(); return b->ao ? output_scale_ao(g_al_y) : g_al_y; }
+static float tex_alloc_x(const TexBackend *b) {
+    if (b->shadow) return output_scale_shadow();
+    return tex_out(b) ? g_out_x : b->ao ? output_scale_ao(g_al_y) : g_al_x;
+}
+static float tex_alloc_y(const TexBackend *b) {
+    if (b->shadow) return output_scale_shadow();
+    return tex_out(b) ? g_out_y : b->ao ? output_scale_ao(g_al_y) : g_al_y;
+}
 
 bool renderer_texture_first_write(NvnTexture *t) {
     TexBackend *b = t ? (TexBackend *)t->backend : NULL;
@@ -379,10 +393,11 @@ static void tex_count(TexBackend *b, int d) {
 
 static void create_image(NvnTexture *t, TexBackend *b) {
     VkFmt mf = fmt_of(t->format);
+    b->out = tex_out(b);
     b->ax = b->scalable ? tex_alloc_x(b) : 1;
     b->ay = b->scalable ? tex_alloc_y(b) : 1;
-    b->sx = b->scalable ? (b->ao || b->shadow ? b->ax : g_rs_x) : 1;
-    b->sy = b->scalable ? (b->ao || b->shadow ? b->ay : g_rs_y) : 1;
+    b->sx = b->scalable ? (b->ao || b->shadow || b->out ? b->ax : g_rs_x) : 1;
+    b->sy = b->scalable ? (b->ao || b->shadow || b->out ? b->ay : g_rs_y) : 1;
     uint32_t tw = t->width ? t->width : 1, th = t->height ? t->height : 1;
     if (b->scalable) {
         tw = (uint32_t)lroundf(tw * b->ax); th = (uint32_t)lroundf(th * b->ay);
@@ -571,7 +586,7 @@ static void live_remove(TexBackend *b) {
 static TexBackend *tex_backend(NvnTexture *t) {
     TexBackend *b = t->backend;
     if (b) {
-        if (b->scalable && (b->ax != tex_alloc_x(b) || b->ay != tex_alloc_y(b))) {  // output resolution changed: reallocate
+        if (b->scalable && (b->ax != tex_alloc_x(b) || b->ay != tex_alloc_y(b) || b->out != tex_out(b))) {  // output resolution changed: reallocate
             destroy_image(b);
             create_image(t, b);
         }
@@ -590,6 +605,8 @@ static TexBackend *tex_backend(NvnTexture *t) {
 
 void backend_texture_destroyed(NvnTexture *t) {
     TexBackend *b = t->backend;
+    extern void vk_sharp_ui_forget(NvnTexture *t);
+    vk_sharp_ui_forget(t);  // (exec.c: sharp UI's pending cut)
     extern void interp_texture_destroyed(void);
     interp_texture_destroyed();  // (frame interpolation: a texture the frame may have drawn with went away)
     if (b) {
@@ -812,7 +829,7 @@ TexBackend *vk_tex(NvnTexture *t, bool for_render) {
 void renderer_mark_gpu_owned(NvnTexture *t) {
     TexBackend *b = tex_backend(t);
     b->gpu_owned = true;
-    if (b->scalable && !b->ao && !b->shadow) { b->sx = g_rs_x; b->sy = g_rs_y; }
+    if (b->scalable && !b->ao && !b->shadow && !b->out) { b->sx = g_rs_x; b->sy = g_rs_y; }
 }
 bool renderer_is_gpu_owned(NvnTexture *t) { return tex_backend(t)->gpu_owned; }
 void backend_pool_written(uint64_t addr, uint64_t size) { (void)addr; (void)size; }

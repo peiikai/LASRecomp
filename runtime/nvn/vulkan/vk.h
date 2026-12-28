@@ -26,6 +26,7 @@
 void vk_device_fault_report(void);
 #ifdef __ANDROID__
 void vk_android_load(void);  // android_driver.c: the Vulkan driver (a custom one through libadrenotools, or the system's)
+void vk_android_start_ok(const char *why);  // android_driver.c: no silent end of the driver package's start (the start check)
 #endif
 #define VK_CHECK(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) { if (r_ == VK_ERROR_DEVICE_LOST) vk_device_fault_report(); \
     FATAL("%s failed: %d (%s:%d)\n", #x, r_, __FILE__, __LINE__); } } while (0)
@@ -70,6 +71,7 @@ typedef struct {
     // on by default on integrated GPUs only (device.c; LARECOMP_VK_LEAN_USAGE / LARECOMP_VK_SMAA_STENCIL /
     // LARECOMP_NO_FRAME_CLEAR =0 / =1 override):
     bool lean_usage;      // colour images list their view formats instead of a bare MUTABLE_FORMAT (textures.c create_image)
+    bool stencil_export;  // VK_EXT_shader_stencil_export (exec.c sharp_ui_depth)
     bool smaa_stencil;    // SMAA's weights pass only where the edge pass found edges (exec.c post_process)
     bool no_frame_clear;  // scene targets not cleared at their first use in each frame (textures.c renderer_texture_frame_fresh)
     // window
@@ -128,6 +130,7 @@ typedef struct TexBackend {
     bool scalable, presented;
     bool ao;             // (scalable) the game's ambient occlusion: at its own scale (textures.c tex_ao)
     bool shadow;         // (scalable) the game's shadow map: at its own scale (textures.c tex_shadow)
+    bool out;            // (scalable) a presented image at the window's size: sharp UI (textures.c tex_out)
     uint64_t touched_frame, frame_cleared;
     uint32_t level_gen;
     float sx, sy;        // the scale the contents were drawn at (scalable textures)

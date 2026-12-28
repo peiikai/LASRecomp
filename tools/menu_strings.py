@@ -127,6 +127,7 @@ CALL = re.compile(r'\b(LN|L_line|L|opt_[a-z_]+)\s*\(')
 
 def source_keys():
     files = sorted(glob.glob(os.path.join(ROOT, 'runtime', 'ui', '*.mm')) + glob.glob(os.path.join(ROOT, 'runtime', 'ui', '*.h')) +
+                   glob.glob(os.path.join(ROOT, 'runtime', 'ui', 'mobile', '*.mm')) +
                    glob.glob(os.path.join(ROOT, 'runtime', '*.c')) + glob.glob(os.path.join(ROOT, 'runtime', 'hle', '*.c')))
     for f in files:
         name = os.path.relpath(f, ROOT)

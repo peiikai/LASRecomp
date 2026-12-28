@@ -361,6 +361,15 @@ void renderer_texture_scale(NvnTexture *t, float *sx, float *sy);
 void renderer_texture_fraction(NvnTexture *t, float *fx, float *fy);  // (metal.m: the part the contents occupy)
 void renderer_get_scale(float *sx, float *sy);
 static float pass_sx = 1, pass_sy = 1;  // allocation scale of the current pass's attachments
+// Sharp UI (metal.m renderer_set_out_scale): the window-size image the scene's composite was just drawn into, at the
+// render scale (cut_sx, cut_sy) in its top-left part; sharp_ui_cut() upscales it into the whole image before anything
+// else draws into it or reads it (the HUD, text, menus: drawn at the window's size)
+static NvnTexture *cut_tex;
+static float cut_sx, cut_sy;
+static bool cut_draw;  // the current draw is the composite: drawn at the render scale
+static void sharp_ui_cut(void);
+bool renderer_texture_out(NvnTexture *t);  // metal.m
+static id<MTLTexture> sharp_ui_depth(NvnTexture *d, id<MTLTexture> dt, NvnTexture *c, NSUInteger w, NSUInteger h);
 static int pass_rt_w, pass_rt_h;        // the current pass's render area (0: its attachments' whole size)
 bool renderer_texture_presented(NvnTexture *t);
 // Widescreen UI: 2D draws into the swapchain image use a centred 16:9 region (uniform scale) instead of
@@ -474,7 +483,11 @@ static void td_flush_targets(const RtState *rt) {
     td_flush(rt->depth);
 }
 
-void renderer_texture_will_read(NvnTexture *t) { td_flush(t); }  // (metal.m: the presented image)
+void renderer_sharp_ui_flush(void) { if (cut_tex) sharp_ui_cut(); }  // (metal.m: at the present, before the tape closes)
+void renderer_texture_will_read(NvnTexture *t) {  // (metal.m: the presented image)
+    if (cut_tex) sharp_ui_cut();  // (a composite with nothing drawn over it)
+    td_flush(t);
+}
 static void end_pass(void) {
     if (!td_defer_on() && !opening_pass) td_flush_targets(&st.rt);  // (off mode: as before, the clear gets its pass now)
     if (enc) {
@@ -635,6 +648,7 @@ static void drain_gone(void) {
     for (int i = 0; i < n; i++) {
         if (local[i].mtl) views_forget(local[i].mtl);
         if (local[i].nvn) {
+            if (local[i].nvn == cut_tex) cut_tex = NULL;
             td_forget(local[i].nvn);
             if (g_snap_copies) [g_snap_copies removeObjectForKey:[NSValue valueWithPointer:local[i].nvn]];
             for (int k = 0; k < 8; k++) if (snap_tex[k] == local[i].nvn) { snap_tex[k] = NULL; snap_ok[k] = false; }
@@ -994,6 +1008,10 @@ static void begin_pass(void) {
     if (st.rt.depth) {
         renderer_mark_gpu_owned(st.rt.depth);
         id<MTLTexture> tex = view_texture(st.rt.depth, &st.rt.dview, st.rt.has_dview, true, nil);
+        // sharp UI: a window-size image with the scene's depth (the HUD's passes) gets a window-size copy of it - a pass
+        // only covers its smallest attachment
+        if (w && tex && (NSUInteger)w != tex.width && st.rt.ncolor && renderer_texture_out(st.rt.color[0]))
+            tex = sharp_ui_depth(st.rt.depth, tex, st.rt.color[0], (NSUInteger)w, (NSUInteger)h);
         TexDefer *e = td_pending ? td_get(st.rt.depth, false) : NULL;
         bool has_d = renderer_format_is_depth(st.rt.depth->format) && st.rt.depth->format != 0x31;
         bool has_s = renderer_format_has_stencil(st.rt.depth->format);
@@ -1183,6 +1201,9 @@ static bool record_clear(int index, int kind, const void *color, uint32_t mask, 
 
 static void clear(int index, int kind, const void *color, uint32_t mask, bool depth, float dval, bool stencil,
                   uint32_t sval, uint32_t smask) {
+    if (cut_tex)
+        for (int i = 0; i < st.rt.ncolor; i++)
+            if (st.rt.color[i] == cut_tex) { sharp_ui_cut(); break; }
     if (record_clear(index, kind, color, mask, depth, dval, stencil, sval, smask)) return;
     begin_pass();
     if (g_debug_frame) {
@@ -2448,7 +2469,7 @@ static void bind_textures(int stage, ShaderInfo *si) {
 // LARECOMP_OVERLAP_SNAP=0: off (everything in place).
 #define SNAP_RING (16u << 20)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
-typedef struct { uint64_t addr, size, copy, pristine, hash, frame; uint32_t gen, level; uint8_t mode; bool cs_bound, draw_bound; } RangeState;
+typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq; uint32_t gen, level; uint8_t mode; bool cs_bound, draw_bound; } RangeState;  // (seq: its last bind's submission, rs_write_back)
 static RangeState rs_tab[512];
 static int nrs;
 static uint64_t snap_ring_base, snap_ring_off;
@@ -2515,6 +2536,17 @@ static uint64_t ring_take(uint64_t need, const RangeState *skip) {
 // what it was copied from right behind it, and a remake merges: a byte the GPU changed (copy != pristine) that the
 // CPU didn't (original == pristine) keeps the GPU's value; everything else is the original's, the CPU's write winning
 // where both changed (its write is the later one, as in place). Draw-only copies have no GPU state and no image.
+// The merge rule, per 4-byte word (the GPU's stores are words): a word the GPU changed (copy c != pristine p) that the
+// CPU didn't touch (original o == pristine) takes the GPU's word; any CPU change keeps the CPU's whole word. Per byte,
+// a word both changed in different bytes came out half one, half the other - a value neither wrote, and its pristine
+// image the CPU's word, so a later write-back took it for the GPU's (ReTri #152; the review of #1131). Bytes taken.
+static uint64_t rs_merge_words(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {
+    uint64_t n = 0, i = 0;
+    for (; i + 4 <= size; i += 4)
+        if (memcmp(c + i, p + i, 4) && !memcmp(o + i, p + i, 4)) { memcpy(o + i, c + i, 4); n += 4; }
+    for (; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    return n;
+}
 static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     bool keep = e->cs_bound;
     uint64_t need = (e->size * (keep ? 2 : 1) + 255) & ~255ull;
@@ -2528,23 +2560,76 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     uint8_t *dst = (uint8_t *)(uintptr_t)at;
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
     memcpy(dst, src, e->size);
+    // (one read of the original: the pristine image is taken from it before the merge. Read again after it, a store
+    // the game made in between left the copy's old word looking like the GPU's, and the write-back put it over the
+    // CPU's newer one - the review of #1137)
+    if (keep) memcpy(dst + e->size, dst, e->size);
     if (keep && old && old_p) {
-        const uint8_t *a = (const uint8_t *)(uintptr_t)old, *b = (const uint8_t *)(uintptr_t)old_p;
-        uint64_t kept = 0;
-        for (uint64_t i = 0; i < e->size; i++) if (a[i] != b[i] && src[i] == b[i]) { dst[i] = a[i]; kept++; }
+        uint64_t kept = rs_merge_words(dst, (const uint8_t *)(uintptr_t)old, (const uint8_t *)(uintptr_t)old_p, e->size);
         if (kept) { static int n; if (n++ < 20 || ENV("LARECOMP_LOG_BINDS")) LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame()); }
     }
     e->copy = at;
-    if (keep) { e->pristine = at + e->size; memcpy((void *)(uintptr_t)e->pristine, src, e->size); }
-    else e->pristine = 0;
+    e->pristine = keep ? at + e->size : 0;
     e->hash = h, e->gen = snap_gen;
     return e->copy;
+}
+// A copy a compute dispatch binds holds the GPU's writes into the game's memory, and only the copy does: the original
+// keeps what the CPU last put there. Dropped as it was (its entry evicted from a full table), the range's next use
+// took the original again, and the GPU-kept data went back to what it was when the copy was first made (#1131: on
+// Vulkan an evicted copy of BowWow's 1552-byte teeth / eyes output held 1123 bytes of the GPU's, with the table cut to
+// 64 entries; vulkan/exec.c has the same). So an evicted copy's GPU bytes go back into the original first
+// (rs_merge_words). That needs the GPU done with the copy (e->seq, the submission of its last bind): waited for when
+// `wait` and already committed; otherwise false, and the copy is kept. Unbound for 10 s: dropped without a write-back -
+// the game may have freed the range and put other data there (ReTri #152: a long play corrupted the game's memory).
+static bool rs_seq_done(uint64_t seq, bool wait) {  // (false: still being recorded, or not done and not waited for)
+    pthread_mutex_lock(&cb_lock);
+    bool recorded = seq <= submit_seq;
+    id<MTLCommandBuffer> c = recorded && submit_seq - seq < CB_HIST ? cb_hist[seq % CB_HIST] : nil;  // (older: long done)
+    pthread_mutex_unlock(&cb_lock);
+    if (!recorded) return false;
+    if (!c || c.status >= MTLCommandBufferStatusCompleted) return true;
+    if (!wait) return false;
+    [c waitUntilCompleted];
+    return true;
+}
+static volatile uint64_t rs_wb_lo, rs_wb_hi;  // (rs_write_back's store into an evicted range: not the CPU's, renderer_watch_fault)
+static bool rs_write_back(RangeState *e, bool wait, const char *why, uint64_t f) {
+    if (!e->copy || !e->pristine) return true;  // (no GPU state: in place, or a draw-only copy)
+    if (!rs_seq_done(e->seq, wait)) return false;
+    if (f - e->frame > 600 || e->level != rs_level_gen) return true;  // (or bound before a level change: freed with it)
+    // (the store can fault on a page the watch armed for a page-mate: the handler only opens the page for a store in
+    // [rs_wb_lo, rs_wb_hi). Counted as the CPU's, it marked the victim and, through rs_rewrites, its page-mates, which
+    // could copy a GPU output beside it - BowWow's spikes, see renderer_watch_fault)
+    rs_wb_lo = e->addr, rs_wb_hi = e->addr + e->size;
+    uint64_t n = rs_merge_words((uint8_t *)(uintptr_t)e->addr, (const uint8_t *)(uintptr_t)e->copy, (const uint8_t *)(uintptr_t)e->pristine, e->size);
+    rs_wb_lo = rs_wb_hi = 0;
+    if (n) {
+        static int logged;
+        if (logged++ < 20 || ENV("LARECOMP_LOG_BINDS"))
+            LOG("[snap] %llx+%llu %s: %llu bytes of the GPU's written back (frame %llu)\n", (unsigned long long)e->addr,
+                (unsigned long long)e->size, why, (unsigned long long)n, (unsigned long long)f);
+    }
+    return true;
+}
+// The table-full victim: the entry bound longest ago, never one bound this frame - but a copied range (RS_COPY) only
+// when every other entry was bound in the last 600 frames: its "copied for good" is learned, and made again it starts
+// in place and races the CPU's rewrites until the watch copies it again (vulkan/exec.c rs_victim, ReTri #152).
+static int rs_victim(uint64_t f) {
+    int k = -1, c = -1;
+    for (int i = 0; i < nrs; i++) {
+        if (rs_tab[i].frame >= f) continue;
+        if (k < 0 || rs_tab[i].frame < rs_tab[k].frame) k = i;
+        if (rs_tab[i].mode != RS_COPY && (c < 0 || rs_tab[i].frame < rs_tab[c].frame)) c = i;
+    }
+    return c >= 0 && f - rs_tab[c].frame > 600 ? c : k;
 }
 static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of entries unbound for 10 s go back to the ring
     static uint64_t last;
     if (f - last < 600) return;
     last = f;
-    for (int i = 0; i < nrs; i++) if (rs_tab[i].copy && f - rs_tab[i].frame > 600) rs_tab[i].copy = rs_tab[i].pristine = 0;
+    for (int i = 0; i < nrs; i++)
+        if (rs_tab[i].copy && f - rs_tab[i].frame > 600 && rs_write_back(&rs_tab[i], false, "released (unused)", f))
+            rs_tab[i].copy = rs_tab[i].pristine = 0;
 }
 // Write watch (compute-only ranges). The CPU's rewrite of a range can't be seen in its bytes (the light lists are
 // rewritten with the same bytes while the view stands still, and the race is the GPU reading them mid-rewrite), so it
@@ -2631,6 +2716,7 @@ bool renderer_watch_fault(uint64_t fa) {
     // only by a range already copied for stores of its own (rs_rewrites: the big list, rewritten every frame, a
     // frame or two before its neighbours). LARECOMP_LOG_BINDS: "[snap] ... never inside" shows what this marked by
     // neighbourhood.
+    if (fa >= rs_wb_lo && fa < rs_wb_hi) return true;  // (rs_write_back's own store: the page opened, nothing marked)
     int x = -1;
     for (int k = 0; k < nrs; k++) if (fa >= rs_tab[k].addr && fa < rs_tab[k].addr + rs_tab[k].size) { x = k; break; }
     if (x >= 0) {
@@ -2686,9 +2772,17 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     RangeState *e = NULL;
     for (int i = 0; i < nrs; i++) if (rs_tab[i].addr == addr && rs_tab[i].size == size) { e = &rs_tab[i]; break; }
     if (!e) {
-        if (nrs == 512) {  // table full: the entry bound longest ago makes room (never the whole table at once)
-            int k = 0;
-            for (int i = 1; i < nrs; i++) if (rs_tab[i].frame < rs_tab[k].frame) k = i;
+        if (nrs == 512) {  // table full: an entry bound long ago makes room (never the whole table at once; rs_victim)
+            // (every range bound this frame, or the victim's copy still being recorded: in place this once, unrecorded;
+            // its GPU bytes go back into the original first: rs_write_back)
+            int k = rs_victim(f);
+            if (k < 0 || !rs_write_back(&rs_tab[k], true, "evicted", f)) {
+                static int logged;
+                if (logged++ < 20) LOG("[snap] %llx+%llu in place this once: the table is full (%s) (%s bind, frame %llu)\n", (unsigned long long)addr,
+                                       (unsigned long long)size, k < 0 ? "every range bound this frame" : "the oldest's copy still being recorded",
+                                       cs_slot ? "compute" : "draw", (unsigned long long)f);
+                return addr;
+            }
             rs_log(&rs_tab[k], "evicted (table full, bound longest ago)", cs_slot, f);
             rs_tab[k].copy = rs_tab[k].pristine = 0;
             e = &rs_tab[k];
@@ -2697,7 +2791,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         // (stamped with this frame: a second binder in the probe frame - the exposure dispatch and the draws read the
         // list the first dispatch wrote - must share the copy, not rehash an original the CPU hasn't had a frame to
         // touch and settle it in place for good; that left the race on the beach at 4x on an M6)
-        e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f;
+        e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f, e->seq = submit_seq + 1;
         e->cs_bound = cs_slot;
         rs_cpu_wrote[e - rs_tab] = 0, rs_store_frame[e - rs_tab] = 0, rs_hit_inside[e - rs_tab] = 0;
         rs_rewrites[e - rs_tab] = 0;
@@ -2719,6 +2813,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         return rs_copy_make(e, range_hash(addr, size));  // the probe frame
     }
     if (cs_slot) e->cs_bound = true; else e->draw_bound = true;
+    e->seq = submit_seq + 1;  // (rs_write_back: the GPU is done with the copy once this submission is)
     if (e->mode != RS_COPY && rs_cpu_wrote[e - rs_tab]) {  // a CPU store hit its page since the last bind
         int k = (int)(e - rs_tab);
         int inside = rs_cpu_wrote[k] == 2;
@@ -4274,6 +4369,20 @@ static void draw_one(CmdRec *r, bool indexed) {
                 mirror_layout_fill((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size);
         }
         wx_composite = composite;
+        // sharp UI: anything after the composite that draws into its image or reads it comes after the cut
+        if (cut_tex && !composite) {
+            bool touches = false;
+            for (int i = 0; i < st.rt.ncolor && !touches; i++) touches = st.rt.color[i] == cut_tex;
+            for (int i = 0; i < pr->fi->ntex && i < 64 && !touches; i++) touches = shader_texture_object(1, &pr->fi->tex[i]) == cut_tex;
+            for (int i = 0; i < pr->vi->ntex && i < 64 && !touches; i++) touches = shader_texture_object(0, &pr->vi->tex[i]) == cut_tex;
+            if (touches) sharp_ui_cut();
+        }
+        cut_draw = composite && renderer_texture_out(st.rt.color[0]);
+        if (cut_draw) {
+            if (cut_tex && cut_tex != st.rt.color[0]) sharp_ui_cut();  // (another image's composite: that one first)
+            cut_tex = st.rt.color[0];
+            renderer_get_scale(&cut_sx, &cut_sy);
+        }
         if (mirror_draw(composite)) {  // (the vertex flip mirrors a composite drawn with uvs, the fragment one a
             vkey.flip_x = fkey.flip_x = true;  // composite reading pixel positions; get_program keys on vkey)
             wx_mirror = true;
@@ -4713,6 +4822,7 @@ static void draw_one(CmdRec *r, bool indexed) {
             if (!hud_u) hud_u = hud_corners_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
         }
     }
+    if (cut_draw) { vp_sx = cut_sx; vp_sy = cut_sy; vp_ox = vp_oy = 0; }  // (sharp UI: the composite at the render scale)
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);
         float k = hud_u ? hud_k : widescreen_effect_stretch(g_cur_fs_hash);
@@ -5371,6 +5481,7 @@ static void weather_encode(void) {
     if (why) return;
     float wsx, wsy, dsx, dsy;
     renderer_texture_scale(win, &wsx, &wsy);
+    if (win == cut_tex) wsx = cut_sx, wsy = cut_sy;  // (sharp UI: over the composite, at the render scale)
     renderer_texture_scale(dep, &dsx, &dsy);
     id<MTLTexture> dt = renderer_texture(dep, nil, true);
     if (!dt) return;
@@ -5563,6 +5674,170 @@ static bool hud_bars_clear(void) {  // (false: not at the window's image yet, e.
     return true;
 }
 
+// Sharp UI, the cut: the composite in the top-left part of cut_tex (render scale) is anti-aliased and upscaled into the
+// whole image (metal.m renderer_cut_post: SMAA, MetalFX), or scaled bilinearly (Bilinear, or no MetalFX). The UI is
+// then drawn over it at the window's size; the present shows the image 1:1. One block on the tape: the frame
+// interpolation's replays make the same cut after their composite.
+static void draw_copy(id<MTLTexture> s, int sx0, int sy0, int sw, int sh, id<MTLTexture> d, int dx0, int dy0, int dw, int dh,
+                      bool linear, bool mirror_y);
+id<MTLTexture> renderer_cut_post(id<MTLCommandBuffer> cb, id<MTLTexture> in, NSUInteger w, NSUInteger h, id<MTLTexture> *aa);
+id<MTLTexture> renderer_cut_smaa(id<MTLCommandBuffer> cb, id<MTLTexture> in);
+id<MTLTexture> renderer_raw_view(id<MTLTexture> t);
+static void sharp_ui_cut(void) {
+    NvnTexture *t = cut_tex;
+    cut_tex = NULL;
+    if (!t || !renderer_texture_out(t)) return;
+    td_flush(t);
+    end_pass();
+    st.rt_dirty = true;
+    id<MTLTexture> img = renderer_raw_view(renderer_texture(t, nil, true));
+    if (!img) return;
+    NSUInteger cw = (NSUInteger)lroundf(t->width * cut_sx), ch = (NSUInteger)lroundf(t->height * cut_sy);
+    cw = cw < 1 ? 1 : cw > img.width ? img.width : cw;
+    ch = ch < 1 ? 1 : ch > img.height ? img.height : ch;
+    // Not enlarged after all (Dynamic at its top, 1.0): drawn at its size. The present skips SMAA for a window-size
+    // image, so with SMAA on the cut still anti-aliases it in place.
+    bool same = cw == img.width && ch == img.height;
+    if (same && g_settings.antialias != AA_SMAA) return;
+    static uint64_t nlog;
+    if (!same && (nlog++ < 3 || getenv("LARECOMP_LOG_SHARP_UI")))
+        LOG("[sharp-ui] frame %llu cut %lux%lu -> %lux%lu\n", (unsigned long long)renderer_exec_frame(), (unsigned long)cw,
+            (unsigned long)ch, (unsigned long)img.width, (unsigned long)img.height);
+    void (^cut)(void) = ^{
+        static id<MTLTexture> lo;  // the composite on its own (the post passes can't read and write one image)
+        if (!lo || lo.width != cw || lo.height != ch || lo.pixelFormat != img.pixelFormat) {
+            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:img.pixelFormat width:cw
+                                                                                          height:ch mipmapped:NO];
+            td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            td.storageMode = MTLStorageModePrivate;
+            lo = [dev newTextureWithDescriptor:td];
+        }
+        id<MTLBlitCommandEncoder> bl = [cb() blitCommandEncoder];
+        [bl copyFromTexture:img sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(cw, ch, 1)
+                  toTexture:lo destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [bl endEncoding];
+        id<MTLTexture> aa = lo;
+        id<MTLTexture> up = nil;
+        if (same) aa = renderer_cut_smaa(cb(), lo);
+        else up = renderer_cut_post(cb(), lo, img.width, img.height, &aa);
+        if (up) {
+            bl = [cb() blitCommandEncoder];
+            [bl copyFromTexture:up sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                     sourceSize:MTLSizeMake(img.width, img.height, 1) toTexture:img destinationSlice:0 destinationLevel:0
+              destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [bl endEncoding];
+        } else {
+            tape_mute++;  // (inside this block's tape entry)
+            draw_copy(aa, 0, 0, (int)cw, (int)ch, img, 0, 0, (int)img.width, (int)img.height, true, false);
+            tape_mute--;
+        }
+        stat_passes++;
+    };
+    cut();
+    tape_block(cut);
+}
+
+// Sharp UI: the scene's depth / stencil (dt, render scale) as a w x h copy for a pass into the window-size image c,
+// made once a frame (nearest texels, the stencil through stencil export). The UI's depth tests and writes go to the
+// copy; the game's own depth image keeps the scene's.
+static id<MTLTexture> sharp_ui_depth(NvnTexture *d, id<MTLTexture> dt, NvnTexture *c, NSUInteger w, NSUInteger h) {
+    static id<MTLTexture> ds;
+    static NvnTexture *ds_src;
+    static uint64_t ds_frame;
+    static id<MTLRenderPipelineState> pipe[4];  // depth, stencil, both (by has_d | has_s << 1)
+    static id<MTLDepthStencilState> dss;
+    static id<MTLLibrary> lib;
+    uint64_t frame = renderer_exec_frame();
+    MTLPixelFormat pf = dt.pixelFormat;
+    if (ds && ds_src == d && ds_frame == frame && ds.width == w && ds.height == h && ds.pixelFormat == pf) return ds;
+    bool has_d = pf != MTLPixelFormatStencil8, has_s = pf == MTLPixelFormatStencil8 || pf == MTLPixelFormatDepth32Float_Stencil8;
+    int k = (has_d ? 1 : 0) | (has_s ? 2 : 0);
+    if (!lib) {
+        NSError *err = nil;
+        lib = TIMED_COMPILE([dev newLibraryWithSource:@(
+            "#include <metal_stdlib>\nusing namespace metal;\n"
+            "vertex float4 vs(uint vid [[vertex_id]]) {\n"
+            "  float2 p = float2((vid << 1) & 2, vid & 2); return float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1); }\n"
+            "struct D { float d [[depth(any)]]; };\n"
+            "struct S { uint s [[stencil]]; };\n"
+            "struct DS { float d [[depth(any)]]; uint s [[stencil]]; };\n"
+            "fragment D fs_d(float4 p [[position]], depth2d<float> td [[texture(0)]], constant float2 &k [[buffer(0)]]) {\n"
+            "  D o; o.d = td.read(uint2(p.xy * k)); return o; }\n"
+            "fragment S fs_s(float4 p [[position]], texture2d<uint> ts [[texture(1)]], constant float2 &k [[buffer(0)]]) {\n"
+            "  S o; o.s = ts.read(uint2(p.xy * k)).r; return o; }\n"
+            "fragment DS fs_ds(float4 p [[position]], depth2d<float> td [[texture(0)]], texture2d<uint> ts [[texture(1)]],\n"
+            "                  constant float2 &k [[buffer(0)]]) {\n"
+            "  DS o; uint2 q = uint2(p.xy * k); o.d = td.read(q); o.s = ts.read(q).r; return o; }\n") options:nil error:&err]);
+        if (!lib) { LOG("[sharp-ui] depth copy shaders: %s\n", err.localizedDescription.UTF8String); return dt; }
+    }
+    if (!pipe[k] || pipe[k].label.integerValue != (NSInteger)pf) {
+        MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
+        pd.vertexFunction = [lib newFunctionWithName:@"vs"];
+        pd.fragmentFunction = [lib newFunctionWithName:k == 3 ? @"fs_ds" : k == 2 ? @"fs_s" : @"fs_d"];
+        if (has_d) pd.depthAttachmentPixelFormat = pf;
+        if (has_s) pd.stencilAttachmentPixelFormat = pf;
+        pd.label = [NSString stringWithFormat:@"%ld", (long)pf];
+        NSError *err = nil;
+        pipe[k] = TIMED_COMPILE([dev newRenderPipelineStateWithDescriptor:pd error:&err]);
+        if (!pipe[k]) { LOG("[sharp-ui] depth copy pipeline: %s\n", err.localizedDescription.UTF8String); return dt; }
+    }
+    if (!dss) {
+        MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
+        dd.depthCompareFunction = MTLCompareFunctionAlways;
+        dd.depthWriteEnabled = YES;
+        MTLStencilDescriptor *sd = [MTLStencilDescriptor new];
+        sd.stencilCompareFunction = MTLCompareFunctionAlways;
+        sd.depthStencilPassOperation = MTLStencilOperationReplace;  // (the shader's value: stencil export)
+        sd.writeMask = 0xFF;
+        dd.frontFaceStencil = dd.backFaceStencil = sd;
+        dss = [dev newDepthStencilStateWithDescriptor:dd];
+    }
+    if (!ds || ds.width != w || ds.height != h || ds.pixelFormat != pf) {
+        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:pf width:w height:h mipmapped:NO];
+        td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        td.storageMode = MTLStorageModePrivate;
+        ds = [dev newTextureWithDescriptor:td];
+        if (!ds) return dt;
+    }
+    ds_src = d, ds_frame = frame;
+    float dsx, dsy, csx, csy;
+    renderer_texture_scale(d, &dsx, &dsy);
+    renderer_texture_scale(c, &csx, &csy);
+    float kx = dsx / csx, ky = dsy / csy;  // (window pixels -> the depth's texels)
+    id<MTLTexture> sv = !has_s ? nil : pf == MTLPixelFormatStencil8 ? dt
+                      : [dt newTextureViewWithPixelFormat:MTLPixelFormatX32_Stencil8];
+    id<MTLTexture> out = ds, src = dt;
+    id<MTLRenderPipelineState> p = pipe[k];
+    id<MTLDepthStencilState> st_ = dss;
+    void (^copy)(void) = ^{
+        MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+        if (has_d) {
+            rp.depthAttachment.texture = out;
+            rp.depthAttachment.loadAction = MTLLoadActionDontCare;
+            rp.depthAttachment.storeAction = MTLStoreActionStore;
+        }
+        if (has_s) {
+            rp.stencilAttachment.texture = out;
+            rp.stencilAttachment.loadAction = MTLLoadActionDontCare;
+            rp.stencilAttachment.storeAction = MTLStoreActionStore;
+        }
+        rp.renderTargetWidth = out.width, rp.renderTargetHeight = out.height;
+        id<MTLRenderCommandEncoder> e = [cb() renderCommandEncoderWithDescriptor:rp];
+        [e setRenderPipelineState:p];
+        [e setDepthStencilState:st_];
+        float kk[2] = {kx, ky};
+        [e setFragmentBytes:kk length:sizeof kk atIndex:0];
+        if (has_d) [e setFragmentTexture:src atIndex:0];
+        if (has_s) [e setFragmentTexture:sv atIndex:1];
+        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [e endEncoding];
+        stat_passes++;
+    };
+    copy();
+    tape_block(copy);
+    return ds;
+}
+
 static void draw(CmdRec *r, bool indexed) {
     {   // Shadows Off (output_scale_shadow_off): nothing is drawn into the game's shadow map
         NvnTexture *d = st.rt.depth;
@@ -5571,8 +5846,9 @@ static void draw(CmdRec *r, bool indexed) {
     }
     static bool hud_bars;  // (the scene composite was drawn, its bars not cleared yet)
     extern bool hud_corners_active(void);
+    if (hud_bars && cut_tex && st.rt.ncolor && st.rt.color[0] == cut_tex) sharp_ui_cut();
     if (hud_bars && hud_bars_clear()) hud_bars = false;
-    wx_composite = wx_mirror = pause_backdrop = false;
+    wx_composite = wx_mirror = pause_backdrop = cut_draw = false;
     draw_one(r, indexed);
     hud_bars = (hud_bars || wx_composite || pause_backdrop) && hud_corners_active();
     if (wx_composite) weather_encode();
@@ -5715,6 +5991,7 @@ static void draw_copy(id<MTLTexture> s, int sx0, int sy0, int sw, int sh, id<MTL
 static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     NvnTexture *t = (NvnTexture *)(uintptr_t)src->tex;
     if (!t || !dst || dst < HEAP_BASE) return;
+    if (t == cut_tex) sharp_ui_cut();
     td_flush(t);
     end_pass();
     const FormatInfo *fi;
@@ -5760,6 +6037,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     snap_reason = "tex2tex"; snapshots_invalidate(NULL);
     NvnTexture *st_ = (NvnTexture *)(uintptr_t)src->tex, *dt = (NvnTexture *)(uintptr_t)dst->tex;
     if (!st_ || !dt) return;
+    if (cut_tex && (st_ == cut_tex || dt == cut_tex)) sharp_ui_cut();
     td_flush(st_); td_flush(dt);  // (recorded clears happen before the copy)
     end_pass();
     id<MTLTexture> s = sampled_texture(st_, &src->view, src->has_view, TEXTYPE_2D);
@@ -6361,6 +6639,7 @@ void renderer_interp_replay(void) {
     interp_replay_begin();
     @autoreleasepool {
         for (uint32_t i = 0; i < n; i++) exec_list(h[i], 0);
+        if (cut_tex) sharp_ui_cut();  // (a composite with nothing drawn over it)
         renderer_submit();
     }
     interp_replay_end();

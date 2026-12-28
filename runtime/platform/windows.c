@@ -24,11 +24,18 @@ void rt_crash_explain(char *out, size_t n, const char *log_path);  // runtime/cr
 #endif
 
 // ---- guest address space
-// The window is reserved up front and committed per region (plat_commit from the loader / kernel). Anything
-// the guest touches outside a committed region is committed on its first access by the exception handler
-// below, so the window behaves like macOS's all-RW reservation. The OS itself (ReadFile into a guest buffer)
-// does not fault: such buffers must be inside committed regions.
+// The window is reserved up front and committed per region (plat_commit from the loader / kernel), except the game's
+// heap. Anything the guest touches outside a committed region is committed on its first access by the exception
+// handler below, so the window behaves like macOS's all-RW reservation. The OS itself (ReadFile into a guest buffer)
+// and a kernel driver pinning guest pages (a host-pointer import) do not fault: plat_os_write / _begin commit such a
+// range first, and so do pread / pwrite below.
+// The heap is not committed when the game sets it up (peiikai/ReTri#244): the game asks for 3.2 GB, and committing
+// all of it charged that much against the system's commit limit (RAM + page file) whether the game used it or not.
+// With other programs open, a 16 GB laptop with a fixed 9 GB page file ran out of commit after hours of play; the
+// desktop compositor then failed to allocate, crashed, and the GPU timed out (device lost). Its pages are committed
+// in 64 KB chunks as they are first touched, like the rest of the window.
 static uint64_t g_lo, g_hi;
+static uint64_t g_commit_failed, g_commit_error;  // (first-touch commits refused, and the last error: plat_commit_stats)
 #define COMMIT_CHUNK 0x10000ull
 
 static bool lazy_commit(uint64_t a) {
@@ -41,7 +48,11 @@ static bool lazy_commit(uint64_t a) {
     if (mi.State == MEM_COMMIT) return (mi.Protect & 0xFF) == PAGE_READWRITE && !(mi.Protect & PAGE_GUARD);
     if (mi.State != MEM_RESERVE) return false;
     uint64_t base = a & ~(COMMIT_CHUNK - 1);
-    return VirtualAlloc((void *)(uintptr_t)base, COMMIT_CHUNK, MEM_COMMIT, PAGE_READWRITE) != NULL;
+    if (VirtualAlloc((void *)(uintptr_t)base, COMMIT_CHUNK, MEM_COMMIT, PAGE_READWRITE)) return true;
+    // (out of commit, most likely: counted for the log's commit line - nothing that can block in an exception handler)
+    g_commit_error = GetLastError();
+    __atomic_fetch_add(&g_commit_failed, 1, __ATOMIC_RELAXED);
+    return false;
 }
 
 static bool g_report_crashes;
@@ -120,6 +131,68 @@ void plat_commit(uint64_t addr, uint64_t size) {
     if (!VirtualAlloc((void *)(uintptr_t)a, e - a, MEM_COMMIT, PAGE_READWRITE))
         fprintf(stderr, "[plat] commit %llx+%llx failed (%lu)\n", (unsigned long long)addr,
                 (unsigned long long)size, GetLastError());
+}
+
+// The part of [addr, addr+size) inside the guest window, committed before the OS or a driver writes there
+void plat_os_write(uint64_t addr, uint64_t size) {
+    if (!size || !g_hi || addr >= g_hi || addr + size <= g_lo) return;
+    uint64_t a = addr > g_lo ? addr : g_lo, e = addr + size < g_hi ? addr + size : g_hi;
+    plat_commit(a, e - a);
+}
+void plat_os_write_begin(uint64_t addr, uint64_t size) { plat_os_write(addr, size); }
+
+void plat_decommit(uint64_t addr, uint64_t size) {
+    uint64_t a = (addr + 0xFFF) & ~0xFFFull, e = (addr + size) & ~0xFFFull;  // (whole pages inside the range only)
+    if (a < g_lo) a = g_lo;
+    if (e > g_hi) e = g_hi;
+    if (a < e && !VirtualFree((void *)(uintptr_t)a, e - a, MEM_DECOMMIT))
+        fprintf(stderr, "[plat] decommit %llx+%llx failed (%lu)\n", (unsigned long long)a, (unsigned long long)(e - a),
+                GetLastError());
+}
+
+uint64_t plat_backed_run(uint64_t a, uint64_t e, uint64_t *run_end) {
+    *run_end = e;
+    if (a >= e || a >= g_hi || e <= g_lo) return a;
+    MEMORY_BASIC_INFORMATION mi;
+    while (a < e && VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi)) {
+        uint64_t end = (uint64_t)(uintptr_t)mi.BaseAddress + mi.RegionSize;
+        if (end <= a) break;
+        if (mi.State == MEM_COMMIT) {
+            if (end < e) *run_end = end;
+            return a;
+        }
+        a = end;
+    }
+    return a < e ? a : e;
+}
+
+bool plat_commit_stats(PlatCommitStats *s, uint64_t heap_lo, uint64_t heap_hi) {
+    memset(s, 0, sizeof *s);
+    s->failed = __atomic_load_n(&g_commit_failed, __ATOMIC_RELAXED);
+    s->failed_error = g_commit_error;
+    PROCESS_MEMORY_COUNTERS_EX pm = {.cb = sizeof pm};
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pm, sizeof pm)) {
+        s->process = pm.PrivateUsage;  // (the process's commit charge)
+        s->process_peak = pm.PeakPagefileUsage;
+    }
+    PERFORMANCE_INFORMATION pi = {.cb = sizeof pi};
+    if (K32GetPerformanceInfo(&pi, sizeof pi)) {
+        s->system = (uint64_t)pi.CommitTotal * pi.PageSize;
+        s->system_limit = (uint64_t)pi.CommitLimit * pi.PageSize;
+    }
+    MEMORY_BASIC_INFORMATION mi;
+    for (uint64_t a = g_lo; a < g_hi && VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi); ) {
+        uint64_t base = (uint64_t)(uintptr_t)mi.BaseAddress, end = base + mi.RegionSize;
+        if (end <= a) break;
+        if (end > g_hi) end = g_hi;
+        if (mi.State == MEM_COMMIT) {
+            s->guest += end - base;
+            uint64_t lo = base > heap_lo ? base : heap_lo, hi = end < heap_hi ? end : heap_hi;
+            if (lo < hi) s->guest_heap += hi - lo;
+        }
+        a = end;
+    }
+    return true;
 }
 
 int plat_protect(uint64_t addr, uint64_t size, int prot) {
@@ -750,6 +823,7 @@ static ssize_t prw(int fd, void *buf, size_t n, off_t off, bool write) {
         ov.Offset = (DWORD)o;
         ov.OffsetHigh = (DWORD)(o >> 32);
         DWORD chunk = n - done > 0x40000000 ? 0x40000000 : (DWORD)(n - done), got = 0;
+        plat_os_write((uint64_t)(uintptr_t)buf + done, chunk);  // (a guest buffer: committed, or the OS refuses it)
         BOOL ok = write ? WriteFile(h, (const char *)buf + done, chunk, &got, &ov)
                         : ReadFile(h, (char *)buf + done, chunk, &got, &ov);
         if (!ok) {
