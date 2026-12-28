@@ -518,6 +518,7 @@
 {"On My iPhone", "Op mijn iPhone"},
 {"Switch fonts", "Switch-lettertypen"},
 {"Couldn't restart ReAwakening. Start it again to use the new folder.", "Kon ReAwakening niet herstarten. Start het opnieuw om de nieuwe map te gebruiken."},
+{"Couldn't restart ReAwakening. Start it again to play.", "Kon ReAwakening niet herstarten. Start het opnieuw om te spelen."},
 {"Moving your data", "Je gegevens verplaatsen"},
 {"Data folder", "Datamap"},
 {"SD card", "SD-kaart"},

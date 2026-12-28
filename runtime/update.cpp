@@ -100,7 +100,8 @@ static void restart_app(const std::string &dir, const std::string &appimage_name
 // first takes <app>/.lasrecomp-update.lock (held until it ends, or until it starts the new version: restart_app);
 // a copy that finds it held leaves the update alone. The copy that downloads and swaps takes it too (update_thread),
 // so one started during the swap doesn't restore under it. Where the lock can't be made at all (a folder it can't
-// write), nothing changes from before.
+// write), nothing changes from before. On Windows the file is opened shared and the lock is a byte range past its
+// end (LockFileEx, like flock): a sync client or a scan that has the file open is not taken for another copy.
 #ifdef _WIN32
 static HANDLE g_instance = INVALID_HANDLE_VALUE;
 #else
@@ -111,6 +112,16 @@ static pthread_mutex_t g_instance_lock = PTHREAD_MUTEX_INITIALIZER;  // (the upd
 static bool g_instance_valid(void) { return g_instance != INVALID_HANDLE_VALUE; }
 #else
 static bool g_instance_valid(void) { return g_instance >= 0; }
+#endif
+#ifdef _WIN32
+// (unlocked before the close: Windows lets go of a closed handle's locks in its own time, and the next start may be
+//  looking for it right then)
+static void instance_unlock_close(void) {
+    OVERLAPPED ov = {};
+    ov.OffsetHigh = 0x40000000;
+    UnlockFileEx(g_instance, 0, 1, 0, &ov);
+    CloseHandle(g_instance), g_instance = INVALID_HANDLE_VALUE;
+}
 #endif
 // Set when this process's own update took the lock (update_thread): the start screen leaves it alone then
 static std::atomic<bool> g_update_took_lock{false};
@@ -127,8 +138,16 @@ static bool another_copy_has_it_locked(const std::string &dir) {
     if (g_instance != INVALID_HANDLE_VALUE) return false;
     wchar_t w[1100];
     if (!MultiByteToWideChar(CP_UTF8, 0, f.c_str(), -1, w, 1100)) return false;
-    g_instance = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, NULL);
-    return g_instance == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
+    g_instance = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, NULL);
+    // (a sharing violation: an older nightly, from before LockFileEx here, holds it unshared)
+    if (g_instance == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION;
+    OVERLAPPED ov = {};
+    ov.OffsetHigh = 0x40000000;  // (a byte no reader touches: the lock blocks other locks, not reads)
+    if (LockFileEx(g_instance, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) return false;
+    bool held = GetLastError() == ERROR_LOCK_VIOLATION;
+    CloseHandle(g_instance), g_instance = INVALID_HANDLE_VALUE;
+    return held;
 #else
     if (g_instance >= 0) return false;
     g_instance = open(f.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
@@ -152,7 +171,7 @@ static bool lock_held_elsewhere(const std::string &dir) {
     else if (!mine) {
         held = another_copy_has_it_locked(dir);
 #ifdef _WIN32
-        if (g_instance != INVALID_HANDLE_VALUE) CloseHandle(g_instance), g_instance = INVALID_HANDLE_VALUE;
+        if (g_instance != INVALID_HANDLE_VALUE) instance_unlock_close();
 #else
         if (g_instance >= 0) close(g_instance), g_instance = -1;
 #endif
@@ -164,7 +183,7 @@ static bool lock_held_elsewhere(const std::string &dir) {
 static void instance_release(void) {
     pthread_mutex_lock(&g_instance_lock);
 #ifdef _WIN32
-    if (g_instance != INVALID_HANDLE_VALUE) CloseHandle(g_instance), g_instance = INVALID_HANDLE_VALUE;
+    if (g_instance != INVALID_HANDLE_VALUE) instance_unlock_close();
 #else
     if (g_instance >= 0) close(g_instance), g_instance = -1;
 #endif
@@ -237,12 +256,14 @@ int update_available(const char **why) {
     if (g_undo_pending) { if (why) *why = update_why_undo; return 0; }
     std::string dir, name;
     if (!app_location(&dir, &name, why)) return 0;
-    {   // (another copy's: it failed and couldn't put it back, or it's between its first start and the start screen)
+    {   // (another copy's: it failed and couldn't put it back, it's swapping, it's restarting into the new version
+        //  (installed), or it's between its first start and the start screen)
         UpdPaths p{dir};
         UpdJournal j;
-        if (upd_exists(p.work()) && upd_read_journal(p, &j) && (j.state == "swapping" || j.state == "started")) {
-            // (started and that copy still running: it keeps the update at its start screen, nothing to undo)
-            if (why) *why = j.state == "started" && lock_held_elsewhere(dir) ? update_why_busy : update_why_undo;
+        if (upd_exists(p.work()) && upd_read_journal(p, &j) &&
+            (j.state == "swapping" || j.state == "started" || j.state == "installed")) {
+            // (that copy still running, or the new version about to start: nothing to undo, it finishes by itself)
+            if (why) *why = j.state == "installed" || lock_held_elsewhere(dir) ? update_why_busy : update_why_undo;
             return 0;
         }
     }
@@ -456,15 +477,18 @@ static void restart_app(const std::string &dir, const std::string &appimage_name
     char exe[1100];
     std::string path = getenv("LARECOMP_UPDATE_APP") || !plat_exe_path(exe, sizeof exe) ? dir + "/lasrecomp.exe" : exe;
     std::string cmd = "\"" + path + "\"";
-    wchar_t wpath[1100], wcmd[1200];
+    wchar_t wpath[1100], wcmd[1200], wdir[1100];
     MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wpath, 1100);
     MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, wcmd, 1200);
+    // (started in the app's folder, as from Explorer: the current folder may be the data folder, where an extracted/
+    //  would put the new start in dev mode - rt_paths_restart does the same)
+    bool have_dir = MultiByteToWideChar(CP_UTF8, 0, dir.c_str(), -1, wdir, 1100) != 0;
     fresh_launch_env();
     STARTUPINFOW si = {};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi;
     // (started on its own, not waited for: this process ends now, so nothing keeps the old files open)
-    if (CreateProcessW(wpath, wcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+    if (CreateProcessW(wpath, wcmd, NULL, NULL, FALSE, 0, NULL, have_dir ? wdir : NULL, &si, &pi)) {
         CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
         end_process();
     }

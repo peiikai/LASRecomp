@@ -1070,6 +1070,9 @@ static void ask_popup(float scale) {
     if (!ImGui::BeginPopupModal("##ask", NULL, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                                    ImGuiWindowFlags_NoMove))
         return;
+    // (the bar draws its own cursor, so ImGui's is hidden here: the button it starts on wasn't lit, and Enter / the
+    // controller's press did nothing until a direction was pressed)
+    if (ImGui::IsWindowAppearing()) ImGui::SetNavCursorVisible(true);
     if (g_ask == BAR_WARP || g_ask == BAR_EDITOR || g_ask == BAR_CHEATS) {  // (no save loaded: page_open)
         const char *note = L("Load a save first.");
         ImGui::TextUnformatted(note);
@@ -2045,6 +2048,9 @@ static void fps_box(float scale) {
     ImGui::PopStyleVar(2);
 }
 
+#ifdef __ANDROID__
+extern "C" const char *vk_driver_package(void);  // runtime/nvn/vulkan/android_driver.c
+#endif
 static void perf_overlay(float scale) {
     // half as big again as the menus' scale at every size (user 2026-11-12: easier to read), as long as the box fits
     // the window's height
@@ -2132,7 +2138,11 @@ static void perf_overlay(float scale) {
     }
     char foot[256];
     snprintf(foot, sizeof foot, "%s · %s · %s", rh.gpu_name ? rh.gpu_name : "", rh.backend ? rh.backend : "", os_name);
-    float gap = small * 1.2f, w = fmaxf(250 * scale, width(small * 0.9f, foot));
+    const char *driver = "";  // (Android: the driver package in use, a line of its own over the footer)
+#ifdef __ANDROID__
+    driver = vk_driver_package();
+#endif
+    float gap = small * 1.2f, w = fmaxf(250 * scale, fmaxf(width(small * 0.9f, foot), width(small * 0.9f, driver)));
     w = fmaxf(w, width(big, fps_n) + small * 0.4f + width(small, "fps") + gap + width(small, head));
     for (int i = 0; i < nl; i++) w = fmaxf(w, width(small, lines[i].label) + gap + width(small, lines[i].value));
 
@@ -2197,6 +2207,7 @@ static void perf_overlay(float scale) {
         y += small * 1.25f;
     }
     y += 2 * scale;
+    if (*driver) text(ImVec2(p.x, y), small * 0.9f, c_dim, driver), y += small * 1.1f;
     text(ImVec2(p.x, y), small * 0.9f, c_dim, foot);
     y += small * 1.1f;
 

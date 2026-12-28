@@ -16,6 +16,8 @@
 //                       loads on both sides: no lost wake-up); T signals only when it sees `asleep`
 //   submitted           _Atomic, stored by R after vkQueueSubmit2 returns (release); anyone reads it. T's own count of
 //                       what it queued is exec.c's submit_seq (seq_lock)
+//   fences              (vk_fence_seq.h, Turnip on Android) submission n's fence: R submits with it, the fence thread
+//                       waits for and resets it before it publishes n as done, R uses it again FSEQ_RING later
 //   presents_done       _Atomic, stored by R after vkQueuePresentKHR; present_recreate: _Atomic flag R sets, T clears
 //   cv_done             R broadcasts under `mu` after each submission / present packet and whenever it catches up:
 //                       waiters for a submission, a present count, a drain or ring room sleep on it (timed, so a late
@@ -51,6 +53,7 @@
 
 #include "../../platform.h"
 #include "../rqueue.h"
+#include "vk_fence_seq.h"
 
 // ================================================================== the ring
 typedef void (*PktFn)(const void *args);
@@ -221,6 +224,15 @@ void rec_init(bool prof_on) {
         }
         pthread_attr_destroy(&attr);
     }
+    // Fences instead of the timeline on Turnip over KGSL, whose timeline polls wait for the GPU (vk_fence_seq.h)
+    const char *fe = getenv("LARECOMP_VK_FENCES");
+    bool fences = false;
+#ifdef __ANDROID__
+    fences = g_vk.driver_id == VK_DRIVER_ID_MESA_TURNIP;
+#endif
+    if (fe && *fe) fences = atoi(fe) != 0;
+    if (fences) LOG("[vk] submissions counted with %s\n", fseq_init(g_vk.dev) ? "fences (LARECOMP_VK_FENCES=0: the timeline semaphore)"
+                                                                             : "the timeline semaphore: no fences or thread");
     stats_init();
     LOG("[vk] recorder thread %s%s\n", on ? "on" : "off", on && rec_wait_pipes() ? " (draws wait for their pipelines)" :
         mali && !e ? " (Mali driver)" : "");
@@ -234,6 +246,10 @@ static void slow_wait(const char *what, uint64_t ns) {
     static _Atomic int n;
     if (atomic_fetch_add_explicit(&n, 1, memory_order_relaxed) < 20) LOG("[vk] recorder: a wait for %s took %llu ms\n", what, (unsigned long long)(ns / 1000000));
 }
+
+bool rec_fences(void) { return fseq.on; }
+uint64_t rec_fences_done(void) { return fseq_done(); }
+VkResult rec_fences_wait(uint64_t seq, uint64_t timeout_ns) { return fseq_wait(seq, timeout_ns); }
 
 uint64_t rec_submitted(void) { return atomic_load_explicit(&submitted, memory_order_acquire); }
 uint64_t rec_presents_queued(void) { return presents_queued; }
@@ -577,7 +593,7 @@ static void submit_run(const void *p) {
                         .waitSemaphoreInfoCount = a->nwait, .pWaitSemaphoreInfos = &a->wait};
     uint64_t t0 = NOW();
     rq_watch("vkQueueSubmit2", a->seq);  // (a hang dump names it)
-    VkResult r = vkQueueSubmit2(g_vk.queue, 1, &si, VK_NULL_HANDLE);
+    VkResult r = vkQueueSubmit2(g_vk.queue, 1, &si, fseq.on ? fseq_fence(a->seq) : VK_NULL_HANDLE);
     rq_watch(NULL, 0);
     uint64_t dt = NOW() - t0;
     if (prof) ADD(r_submit_ns, dt);
@@ -587,6 +603,7 @@ static void submit_run(const void *p) {
     }
     if (r == VK_ERROR_DEVICE_LOST) { extern void vk_devlost_dump(void); vk_devlost_dump(); }
     VK_CHECK(r);
+    if (fseq.on) fseq_submitted(a->seq);
     atomic_store_explicit(&submitted, a->seq, memory_order_release);
     if (on > 0) {
         pthread_mutex_lock(&mu);

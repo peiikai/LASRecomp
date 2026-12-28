@@ -53,6 +53,29 @@ static bool driver_has_gpu(PFN_vkGetInstanceProcAddr gipa) {
     return ok;
 }
 
+// Is the package's own library the one that runs? adrenotools gives a libvulkan either way: when the package's library
+// can't be loaded, its hook opens the phone's driver instead and says so only in logcat; and one with the file name of
+// the phone's driver (vulkan.adreno.so) gets the phone's, already loaded. A library that did load is mapped from its
+// file, so once an instance was made (driver_has_gpu) it is in the process's memory map. (Not told by the driver's name:
+// some packages are Qualcomm's own driver.) True when the map can't be read: the package keeps its name.
+static bool package_mapped(const char *drv) {
+    const char *file = strstr(drv, "/drivers/");  // (what comes before can be written another way: /data/data, /data/user/0)
+    if (!file) file = drv;
+    FILE *f = fopen("/proc/self/maps", "r");
+    if (!f) return true;
+    char *line = NULL;
+    size_t cap = 0;
+    bool any = false, found = false;
+    while (!found && getline(&line, &cap, f) > 0) {
+        any = true;
+        found = strstr(line, file) != NULL;
+    }
+    bool bad = ferror(f);
+    free(line);
+    fclose(f);
+    return found || !any || bad;
+}
+
 // ---- the start check (issue #1097): a driver package that ends the app at its first frames, without a crash the
 // runtime sees (a Turnip build on a Snapdragon 888 closed it right after the start screen's first frame, nothing in
 // the log; every start the same, and the Settings rows that change the driver were out of reach). A file in internal
@@ -114,8 +137,30 @@ static void start_check_begin(const char *drv) {
     if (!pthread_create(&t, NULL, start_ok_later, NULL)) pthread_detach(t);
 }
 
+// The driver package in use, always with a version to tell several apart; "" with the phone's own driver. The FPS overlay
+// (menu.mm) and the Vulkan driver row (launcher.mm) show it. Its own name (LASRecompActivity.driverPackage: "Turnip
+// v26.3.0-R6"); one without a version ("26.3") gets the driver's own after it, and without a name the GPU's comes first
+// ("Turnip Adreno (TM) 740 - Mesa 26.3.0-devel").
+const char *vk_driver_package(void) {
+    const char *used = getenv("LARECOMP_VK_DRIVER_IN_USE"), *name = getenv("LARECOMP_VK_DRIVER_NAME");
+    if (!used || !*used) return "";
+    if (!name) name = "";
+    for (const char *s = name; *s; s++)
+        if (s[0] >= '0' && s[0] <= '9' && s[1] == '.' && s[2] >= '0' && s[2] <= '9') return name;
+    if (!*name) name = vk_gpu_name();
+    const char *info = vk_driver_info();
+    int n = 0;  // (up to its details: "Mesa 26.3.0-devel (git-a995eaeda4)")
+    while (n < 40 && (unsigned char)info[n] >= ' ' && (unsigned char)info[n] < 0x7f && info[n] != '(') n++;
+    while (n && info[n - 1] == ' ') n--;
+    static char text[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE + 64];
+    if (!*name && !n) return used;  // (no device yet)
+    snprintf(text, sizeof text, "%s%s%.*s", name, *name && n ? " - " : "", n, info);
+    return text;
+}
+
 void vk_android_load(void) {
     void *lib = NULL;
+    bool package = false;  // (the package's driver runs, not the phone's own)
     const char *drv = getenv("LARECOMP_VK_DRIVER"), *hooks = getenv("LARECOMP_NATIVE_LIB_DIR");
     if (drv && *drv && hooks && *hooks) {
         start_check_begin(drv);
@@ -130,10 +175,13 @@ void vk_android_load(void) {
             LOG("[vk] driver %s: no GPU it supports here with Vulkan 1.3 (or 1.1 / 1.2 and the extensions) - using the system driver\n", drv);
             lib = NULL;  // (left loaded: a driver doesn't always unload cleanly)
         }
-        if (!lib) vk_android_start_ok("the system driver in use");  // (the system's driver after all: not the package's start)
+        package = lib && package_mapped(drv);
+        if (lib && !package)  // (lib stays: it is the phone's driver already)
+            LOG("[vk] driver %s: its library didn't load - the phone's own driver is in use\n", drv);
+        if (!package) vk_android_start_ok("the system driver in use");  // (the system's driver after all: not the package's start)
     }
     // (what is in use, for the start screen's Graphics driver row: the package's library, or "" for the system's)
-    setenv("LARECOMP_VK_DRIVER_IN_USE", lib && drv ? (strrchr(drv, '/') ? strrchr(drv, '/') + 1 : drv) : "", 1);
+    setenv("LARECOMP_VK_DRIVER_IN_USE", package ? (strrchr(drv, '/') ? strrchr(drv, '/') + 1 : drv) : "", 1);
     if (!lib) lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
     if (!lib) FATAL("no Vulkan driver: %s\n", dlerror());
     PFN_vkGetInstanceProcAddr gipa = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr");

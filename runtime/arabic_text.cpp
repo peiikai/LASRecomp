@@ -10,13 +10,16 @@
 namespace {
 
 // A message as the game's text writer reads it: UTF-16, zero-terminated. The control tags keep their place, without
-// their payload.
+// their payload. The tags that start a new page (0.4) or a choice (0.4 1.9) become a line break: the game gives each
+// page and choice to the text writer as a text of its own, so nothing joins across them.
 std::vector<u16> reader_text(const std::string &raw) {
     std::vector<u16> out;
     auto at = [&](size_t i) -> u32 { return i < raw.size() ? (u8)raw[i] : 0; };
     for (size_t i = 0; u32 b = at(i);) {
         if (b == 0x0E) {
-            out.insert(out.end(), {0x0E, 0, 0, 0});
+            u32 group = at(i + 1) | at(i + 2) << 8, type = at(i + 3) | at(i + 4) << 8;
+            if ((group == 0 && type == 4) || (group == 1 && type == 9)) out.push_back('\n');
+            else out.insert(out.end(), {0x0E, 0, 0, 0});
             i += 7 + (at(i + 5) | at(i + 6) << 8);
         } else if (b == 0x0F) {
             out.insert(out.end(), {0x0F, 0, 0});

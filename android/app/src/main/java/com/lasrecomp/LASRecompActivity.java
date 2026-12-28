@@ -55,11 +55,16 @@ public class LASRecompActivity extends SDLActivity {
             Os.setenv("LARECOMP_ANDROID_SD_DIR", sd, true);
             File driver = customDriver();  // (runtime/nvn/vulkan/android_driver.c: none = the system's)
             Os.setenv("LARECOMP_VK_DRIVER", driver != null ? driver.getAbsolutePath() : "", true);
+            String[] pkg = driverPackage(driver);  // (shown by the Vulkan driver row and the FPS overlay)
+            Os.setenv("LARECOMP_VK_DRIVER_NAME", pkg[0], true);
+            Os.setenv("LARECOMP_VK_DRIVER_AUTHOR", pkg[1], true);
             // (the system's driver: no package start to check - a start check left from one, e.g. after "Use the
             // phone's own driver", would ask wrongly once the same package is back)
             if (driver == null) new File(getFilesDir(), "driver_start_check").delete();
             // (a screen of 600 dp or more: runtime/platform/android_storage.c, read while libmain loads)
             Os.setenv("LARECOMP_ANDROID_TABLET", getResources().getConfiguration().smallestScreenWidthDp >= 600 ? "1" : "0", true);
+            // (restartApp's note, once: PLAY goes on after the restart - runtime/main.c)
+            if (new File(getFilesDir(), "restart_play").delete()) Os.setenv("LARECOMP_RESTART_PLAY", "1", true);
             // the desktop's debug and test switches (docs/debug-hooks.md) from the launch, in debuggable builds only (the
             // activity is exported: in a release build any app could start it with switches set):
             //   adb shell am start -n com.lasrecomp.android/com.lasrecomp.LASRecompActivity --es LARECOMP_LOG_SKIPS 1
@@ -80,6 +85,12 @@ public class LASRecompActivity extends SDLActivity {
         setWindowStyle(true);  // (SDL's immersive full screen: no status or navigation bar)
     }
 
+    // A whole small file as text. InputStream.readAllBytes() is API 33 and minSdk is 30: before Android 13 it throws
+    // NoSuchMethodError, which the IOException catches don't see, and the app closes at start (#1016)
+    private static String readText(File f) throws IOException {
+        return new String(java.nio.file.Files.readAllBytes(f.toPath()));
+    }
+
     // The game code builder's files (assets/gen.zip: zig's lib/, the headers) into <internal files>/gen, once per
     // install or update, on a thread of its own: thousands of files. gen/.ready marks it done (runtime/gamebuild.c waits
     // for it).
@@ -91,8 +102,8 @@ public class LASRecompActivity extends SDLActivity {
         } catch (Exception e) {
             stamp = "?";
         }
-        try (InputStream in = new java.io.FileInputStream(ready)) {
-            if (new String(in.readAllBytes()).equals(stamp)) return;
+        try {
+            if (readText(ready).equals(stamp)) return;
         } catch (IOException e) {
             // (not unpacked yet, or from another install)
         }
@@ -309,6 +320,13 @@ public class LASRecompActivity extends SDLActivity {
         // (a restart the app asked for is no silent end: the driver start check, runtime/nvn/vulkan/android_driver.c -
         // the same package picked again in its dialog would otherwise ask again at the next start)
         new File(getFilesDir(), "driver_start_check").delete();
+        // (PLAY asked for it: the new process, which doesn't get this one's environment, goes on into the game)
+        if (Os.getenv("LARECOMP_RESTART_PLAY") != null)
+            try {
+                new File(getFilesDir(), "restart_play").createNewFile();
+            } catch (IOException e) {
+                Log.e(TAG, "restart to play: " + e);  // (it stays on the start screen)
+            }
         runOnUiThread(() -> {
             Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
             if (i != null) {
@@ -333,8 +351,8 @@ public class LASRecompActivity extends SDLActivity {
         File stamp = new File(dir, ".source");
         String id = f.length() + ":" + f.lastModified();
         File lib = findLib(dir);
-        try (InputStream in = new java.io.FileInputStream(stamp)) {
-            if (lib != null && id.equals(new String(in.readAllBytes()))) return lib;
+        try {
+            if (lib != null && id.equals(readText(stamp))) return lib;
         } catch (IOException e) {
             // (not unpacked yet)
         }
@@ -362,13 +380,41 @@ public class LASRecompActivity extends SDLActivity {
         return lib;
     }
 
+    // What the package calls itself and who made it, to tell several Turnip builds apart (their GPU name is the same):
+    // meta.json's name ("Turnip v26.3.0-R6") and author; without a name the .zip's own, less its extension
+    // (customDriver's folder). A bare .so has none: "" (vk_driver_package then shows what the driver says). Both "" for
+    // the phone's own driver.
+    private static String[] driverPackage(File lib) {
+        if (lib == null) return new String[] {"", ""};
+        String name = "", author = "";
+        File meta = new File(lib.getParentFile(), "meta.json");
+        if (meta.isFile()) {
+            try {  // (Files: InputStream.readAllBytes needs Android 13)
+                org.json.JSONObject j = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(meta.toPath())));
+                name = shortText(j.optString("name", ""));
+                author = shortText(j.optString("author", ""));
+            } catch (Exception e) {
+                Log.w(TAG, "driver package meta.json: " + e);
+            }
+        }
+        String file = lib.getParentFile().getName();
+        if (name.isEmpty() && !lib.getName().equals(file + ".so")) name = shortText(file);
+        return new String[] {name, author};
+    }
+
+    // One line of at most 48 characters, without what the menus' fonts can't draw (emoji)
+    private static String shortText(String s) {
+        s = s.replaceAll("[\\p{Cntrl}\\x{10000}-\\x{10FFFF}]", " ").trim().replaceAll(" +", " ");
+        return s.length() <= 48 ? s : s.substring(0, 45) + "...";
+    }
+
     // The driver in a package: meta.json's libraryName (adrenotools packages), else the library named like a Vulkan
     // driver (vulkan.*.so, libvulkan_*.so), else the first: a package can carry helper libraries beside it
     private static File findLib(File dir) {
         File meta = new File(dir, "meta.json");
         if (meta.isFile()) {
-            try (InputStream in = new java.io.FileInputStream(meta)) {
-                String name = new org.json.JSONObject(new String(in.readAllBytes())).optString("libraryName", "");
+            try {
+                String name = new org.json.JSONObject(readText(meta)).optString("libraryName", "");
                 File lib = new File(dir, new File(name).getName());
                 if (!name.isEmpty() && lib.isFile()) return lib;
             } catch (Exception e) {

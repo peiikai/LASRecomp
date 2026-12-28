@@ -86,6 +86,7 @@ lasrecomp --play --data-dir ~/Games/LAS --no-update-check --set resolution=2
 | `LARECOMP_DATA_ROOT` | folder | Use this folder as the data folder (game files copy, settings, saves, caches). Same as `--data-dir`. |
 | `LARECOMP_NO_AUDIO` | 1 / 0 | No audio output at all (game and menu sounds). `0` keeps sound. |
 | `LARECOMP_NO_MOVIE_AUDIO` | 1 | Play movies without their audio track. |
+| `LARECOMP_AUDIO_DEVICE_CH` | channel count | Open the audio device at this many channels first, as a device that has only that many would run (for testing Output 5.1 on a stereo device). |
 | `LARECOMP_WINDOW` | `WxH` | Window size in points (default: the remembered size, else 1280x720). Also stops fullscreen. |
 | `LARECOMP_WINDOW_POS` | `x,y` | Window position. |
 | `LARECOMP_HIDDEN` | 1 | Never show the window: renders off screen without taking focus. The game also keeps running when unfocused. |
@@ -346,7 +347,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_VK_PROPS2` | 0 | Android, a driver used as Vulkan 1.0: 1.0's own queries, as on drivers without `VK_KHR_get_physical_device_properties2`, and none of the extensions that need it. |
 | `LARECOMP_VK_DYN_RENDER` | 0 | Android: Vulkan 1.0's render passes and framebuffers instead of dynamic rendering, as on drivers without it. |
 | `LARECOMP_VK_SYNC2` | 0 | Android: Vulkan 1.0's barriers and submissions instead of synchronization2, as on drivers without it. |
-| `LARECOMP_VK_TIMELINE` | 0 | Android: a fence for each submission instead of a timeline semaphore, as on drivers without them. |
+| `LARECOMP_VK_TIMELINE` | 0 | Android: a fence for each submission instead of a timeline semaphore, as on drivers without them. On Turnip add `LARECOMP_VK_FENCES=0`, or its own fences do the counting and this path isn't used. |
 | `LARECOMP_VK_MIRROR_CLAMP` | 0 | Android: samplers that mirror once and clamp use mirrored repeat, as on drivers without mirror clamp to edge. |
 | `LARECOMP_VK_EDS` | 0 | Android: depth, stencil and rasterizer state in each pipeline instead of set per draw, as on drivers without extended dynamic state. |
 | `LARECOMP_VK_PIPELINE_CACHE` | 0 | Start with an empty Vulkan pipeline cache (the saved one is written over as usual). The Android emulator hangs loading a large one. |
@@ -369,6 +370,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_VK_CPU_BC` | 1 | Decode BC textures on the CPU even where the driver lists them (tests the path used on drivers without BC4, BC5 or BC7, issue #693). |
 | `LARECOMP_VK_PRETRANSFORM` | 0 | Android: hand the system landscape window images to turn, instead of drawing them in the panel's own orientation (pre-rotation, the default). |
 | `LARECOMP_VK_RECORDER` | 0 / 1 | Record Vulkan commands on a separate thread. Default on, except on Mali. |
+| `LARECOMP_VK_FENCES` | 0 / 1 | Track finished GPU work with one fence per submission instead of a timeline semaphore. Default on for Turnip on Android, whose timeline checks can wait for the GPU. |
 | `LARECOMP_VK_PIPELINE_BINARY` | 0 / 1 | Our own pipeline binaries cache. Default on for AMD drivers only. |
 | `LARECOMP_VK_DYN_VERTEX` | 0 | Keep the vertex layout in each pipeline instead of dynamic vertex input. |
 | `LARECOMP_VK_OPT_FS` | 0 / 1 | Run spirv-opt on fragment and compute shaders. Default on for Mali. |
@@ -378,6 +380,8 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_VK_LEAN_USAGE` | 0 / 1 | Fewer image usage flags. Default on for integrated GPUs. |
 | `LARECOMP_VK_SMAA_STENCIL` | 0 / 1 | Stencil-masked SMAA. Default on for integrated GPUs. |
 | `LARECOMP_VK_RING_SYSMEM` | 1 | Put the upload ring in system memory (tests a GPU without resizable BAR). |
+| `LARECOMP_VK_RING_CHUNKS` | n | Give the upload ring no more than n 64 MB chunks (tests a PC with little memory, peiikai/ReTri#274). At least 2: with 1 the first upload that needs a second chunk stops the game. |
+| `LARECOMP_VK_RING_CHUNK_MB` | MB | Size of the upload ring's chunks (default 64). With `LARECOMP_VK_RING_CHUNKS`, ordinary loads fill a small ring. |
 | `LARECOMP_VK_GPU_TIMER` | 0 | No GPU timer. Dynamic resolution then goes by frame times. |
 | `LARECOMP_VK_COUNTER` | `cpu`, `frozen`, `legacy` | How the game's GPU timing counters are filled. |
 | `LARECOMP_VK_PROF` | 1 | Log time per present stage. |
