@@ -57,8 +57,15 @@ static_assert(__builtin_offsetof(DispBuf, count) == 0x9C, "DispBuf::count");
 static_assert(__builtin_offsetof(DispBuf, attrs) == 0xA0, "DispBuf::attrs");
 static_assert(__builtin_offsetof(DispBuf, line_height) == 0xBC, "DispBuf::line_height");
 
-struct TextBox {
-    u8 pad0[0x50];
+struct ListNode { ListNode *prev, *next; };
+
+struct TextBox {              // up to the name: any pane (nn::ui2d::Pane)
+    void* vtable;
+    ListNode link;            // 0x08 in the parent's list
+    const TextBox* parent;    // 0x18
+    ListNode kids;            // 0x20 the list's root
+    float x;                  // 0x30 centre, in the parent's units
+    u8 pad0[0x50 - 0x34];
     float width, height;      // 0x50 pane size
     u8 pad0b[0x62 - 0x58];
     u8 pane_flags;            // 0x62 bit 1: the pane has an effect (shadow, mask) and is drawn into a texture first
@@ -73,6 +80,10 @@ struct TextBox {
     u8 pad3[0x148 - 0x117];
     DispBuf* disp;            // 0x148 string buffer the TextBox prints into
 };
+static_assert(__builtin_offsetof(TextBox, link) == 0x08, "TextBox::link");
+static_assert(__builtin_offsetof(TextBox, parent) == 0x18, "TextBox::parent");
+static_assert(__builtin_offsetof(TextBox, kids) == 0x20, "TextBox::kids");
+static_assert(__builtin_offsetof(TextBox, x) == 0x30, "TextBox::x");
 static_assert(__builtin_offsetof(TextBox, width) == 0x50, "TextBox::width");
 static_assert(__builtin_offsetof(TextBox, height) == 0x54, "TextBox::height");
 static_assert(__builtin_offsetof(TextBox, pane_flags) == 0x62, "TextBox::pane_flags");
@@ -515,19 +526,33 @@ static float ink_overflow(const ThreadLog* L, const DispBuf* b, const Line& ln, 
     return room <= 0.0f ? 0.0f : over < room ? over : room;
 }
 
-// An answer to a question. Its text stays where the game puts it, "No" or "No way!": the pane is wider than its button,
-// so text moved to the pane's other edge comes out beside it, and the next question's answer there with it.
+// An answer to a question. It isn't moved as prose is, "No" or "No way!": the pane reaches past its button, so text at
+// the pane's other edge comes out beside it, and the next question's answer there with it.
 static bool is_answer(const TextBox* tb) { return !strncmp(tb->name, "T_Choice", 8); }
+
+// The button an answer is drawn on, beside it in the layout.
+static const TextBox* answer_button(const TextBox* tb) {
+    if (!tb->parent) return nullptr;
+    const ListNode* root = &tb->parent->kids;
+    for (const ListNode* n = root->next; n && n != root; n = n->next) {
+        const TextBox* p = (const TextBox*)((const u8*)n - __builtin_offsetof(TextBox, link));
+        if (!strncmp(p->name, "W_Choice", 8)) return p;
+    }
+    return nullptr;
+}
 
 static void textbox_end(Writer* w, const TextBox* tb) {
     ThreadLog* L = &current_layout();
     L->tb = 0;
     if (L->depth != 0 || !L->has_rtl || L->nlines <= 0 || !w->buf) return;
 
-    bool prose = !is_answer(tb) && (L->nlines > 1 || looks_like_prose(tb->text, tb->text_len) || is_sticky(tb));
+    bool answer = is_answer(tb);
+    bool prose = !answer && (L->nlines > 1 || looks_like_prose(tb->text, tb->text_len) || is_sticky(tb));
+    // An answer the game starts at the left of its button starts at the right, as far from the button's edge
+    const TextBox* button = answer && (tb->flags2 & 3) == 1 ? answer_button(tb) : nullptr;
     // An effect draws the pane from a texture of its own size, which cuts off what lies outside.
     bool cut_off = tb->pane_flags & 2;
-    if (!prose && !cut_off) return;
+    if (!prose && !button && !cut_off) return;
     if (prose) make_sticky(tb);
 
     float width = tb->width;
@@ -537,9 +562,11 @@ static void textbox_end(Writer* w, const TextBox* tb) {
     case 2: sum = -width; break;   // right: [-W, 0]
     default: sum = 0.0f; break;    // centre: [-W/2, W/2]
     }
+    float mirror = button ? sum + 2.0f * (button->x - tb->x) : sum;  // twice the middle of the button or pane
     for (int li = 0; li < L->nlines; ++li) {
         Line& ln = L->lines[li];
-        float dx = prose ? sum - (ln.left + ln.right) : 0.0f;
+        float dx = prose || button ? mirror - (ln.left + ln.right) : 0.0f;
+        if (button && dx < 0.0f) dx = 0.0f;  // (as long as the button: where the game puts it)
         if (cut_off) dx -= ink_overflow(L, w->buf, ln, dx, (sum - width) * 0.5f, (sum + width) * 0.5f);
         for (u32 k = ln.first; k < ln.first + ln.count; ++k)
             move_record(w->buf, L->g[k].rec, dx, false);

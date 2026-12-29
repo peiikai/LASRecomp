@@ -251,7 +251,7 @@ int main() {
     assert(attrs[0].x == 1 && attrs[1].x == 0);
     draw(wrap, 6, 5);
 
-    // The answer to a question stays where it is, whether it reads like a sentence or follows one that does
+    // The answer to a question isn't moved as prose is, whether it reads like a sentence or follows one that does
     buf.count = 0;
     strcpy(box.name, "T_Choice_00");
     const u16 shout[] = {0x628, 0x628, '!', 0};
@@ -259,6 +259,54 @@ int main() {
     assert(attrs[0].x == 2 && attrs[1].x == 1 && attrs[2].x == 0);
     draw(name, 2, kNoLimit);
     assert(attrs[0].x == 1 && attrs[1].x == 0);
+
+    // On a button, it starts as far from the right edge as the game starts it from the left one. The button's middle is
+    // half a unit left of the pane's here, so the text ends at 4 in a pane that ends at 5.
+    TextBox group = {}, other = {}, button = {};
+    strcpy(group.name, "N_Choice_00");
+    strcpy(other.name, "C_GameMain_00");
+    strcpy(button.name, "W_Choice_00");
+    box.parent = other.parent = button.parent = &group;
+    group.kids.next = &other.link;
+    other.link.next = &box.link;
+    box.link.next = &button.link;
+    button.link.next = &group.kids;
+    box.x = -3;
+    button.x = -3.5f;
+    const u16 number[] = {0x628, ' ', '1', '2', 0};
+    const u16 full[] = {0x628, 0x628, 0x628, 0x628, 0x628, 0};
+    for (int count : {0, 1}) {  // in a new box and after another question
+        buf.count = count;
+        draw(shout, 3, kNoLimit);
+        assert(attrs[0].x == 3 && attrs[1].x == 2 && attrs[2].x == 1);
+        buf.count = count;
+        draw(name, 2, kNoLimit);
+        assert(attrs[0].x == 3 && attrs[1].x == 2);
+        draw(number, 4, kNoLimit);
+        assert(attrs[0].x == 3 && attrs[2].x == 0 && attrs[3].x == 1);
+        draw(full, 5, kNoLimit);  // too long: where the game puts it
+        assert(attrs[0].x == 4 && attrs[4].x == 0);
+        draw(plain, 3, kNoLimit);
+        assert(attrs[0].x == 0 && attrs[2].x == 2);
+    }
+    std::thread([&] { draw(name, 2, kNoLimit); }).join();
+    assert(attrs[0].x == 3 && attrs[1].x == 2);
+    box.flags2 = 0;  // an answer the game centres stays centred
+    draw(shout, 3, kNoLimit);
+    assert(attrs[0].x == 2 && attrs[2].x == 0);
+    box.flags2 = 1;
+    italic = 1;  // with an effect: the ink still ends inside the pane
+    buf.line_height = 2;
+    box.pane_flags = 2;
+    button.x = -3;
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 3 && attrs[1].x == 2);
+    button.x = -3.5f;
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 3 && attrs[1].x == 2);
+    italic = 0;
+    buf.line_height = 0;
+    box.pane_flags = 0;
     strcpy(box.name, "T_Mes_00");
     draw(shout, 3, kNoLimit);
     assert(attrs[0].x == 4 && attrs[2].x == 2);
