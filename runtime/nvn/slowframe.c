@@ -11,7 +11,7 @@
 #define ADD(v, n) __atomic_fetch_add(&(v), (n), __ATOMIC_RELAXED)
 #define GET(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
 
-static uint64_t n_pipes, pipe_ns, n_hits, n_progs, prog_ns, n_tr, tr_ns, n_uploads, upload_bytes, n_hashes;
+static uint64_t n_pipes, pipe_ns, n_hits, n_progs, prog_ns, n_tr, tr_ns, n_uploads, upload_bytes, n_hashes, decode_ns;
 
 void slow_note_build(const char *what, uint64_t ns) {
     if (!strncmp(what, "pipeline", 8)) ADD(n_pipes, 1), ADD(pipe_ns, ns);
@@ -19,6 +19,7 @@ void slow_note_build(const char *what, uint64_t ns) {
 }
 void slow_note_cache_hit(void) { ADD(n_hits, 1); }
 void slow_note_upload(uint64_t bytes) { ADD(n_uploads, 1), ADD(upload_bytes, bytes); }
+void slow_note_decode(uint64_t ns) { ADD(decode_ns, ns); }
 void slow_note_full_hash(void) { ADD(n_hashes, 1); }
 ShaderInfo *slow_translate(const uint8_t *code, size_t max_size, int stage, const ShaderKey *key) {
     uint64_t t0 = plat_now_ns();
@@ -28,7 +29,7 @@ ShaderInfo *slow_translate(const uint8_t *code, size_t max_size, int stage, cons
 }
 
 typedef struct {
-    uint64_t pipes, pipe_ns, hits, progs, prog_ns, tr, tr_ns, uploads, up_bytes, hashes, imports, submits, wait_ns, rcpu, gcpu;
+    uint64_t pipes, pipe_ns, hits, progs, prog_ns, tr, tr_ns, uploads, up_bytes, dec_ns, hashes, imports, submits, wait_ns, rcpu, gcpu;
     uint64_t rqw, blocked, present;  // (the game thread's own: waits for the render thread, vsync / pacer waits, presents)
 } Snap;
 
@@ -37,7 +38,7 @@ static void snap(Snap *s, uint64_t gcpu) {
     s->pipes = GET(n_pipes), s->pipe_ns = GET(pipe_ns), s->hits = GET(n_hits);
     s->progs = GET(n_progs), s->prog_ns = GET(prog_ns);
     s->tr = GET(n_tr), s->tr_ns = GET(tr_ns);
-    s->uploads = GET(n_uploads), s->up_bytes = GET(upload_bytes), s->hashes = GET(n_hashes);
+    s->uploads = GET(n_uploads), s->up_bytes = GET(upload_bytes), s->dec_ns = GET(decode_ns), s->hashes = GET(n_hashes);
     renderer_slow_counters(&s->submits, &s->wait_ns, &s->imports);
     s->rcpu = rq_render_cpu_ns();
     s->gcpu = gcpu;
@@ -122,6 +123,7 @@ void slow_frame_present(uint64_t now, uint64_t gcpu) {
                 if (by < 1048576) PART("%s%llu texture upload%s %llu KB", sep, (unsigned long long)v, v == 1 ? "" : "s", (unsigned long long)(by + 1023) / 1024);
                 else PART("%s%llu texture upload%s %.1f MB", sep, (unsigned long long)v, v == 1 ? "" : "s", by / 1048576.0);
             }
+            if ((v = d(cur.dec_ns, prev.dec_ns)) >= 1000000) PART("%sASTC decode %.0f ms (all threads)", sep, v / 1e6);
             if ((v = d(cur.hashes, prev.hashes))) PART("%s%llu full texture hash%s", sep, (unsigned long long)v, v == 1 ? "" : "es");
             if ((v = d(cur.imports, prev.imports))) PART("%s%llu heap import%s", sep, (unsigned long long)v, v == 1 ? "" : "s");
             v = d(cur.submits, prev.submits);
