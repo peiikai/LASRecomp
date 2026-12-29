@@ -1,6 +1,7 @@
 // Arabic text layout. Keep the game's logical order (including tags and typewriter reveal).
 // Shape on read, then move the emitted glyphs within each line without changing the string.
 #include <memory>
+#include <mutex>
 #include "arabic.h"
 #include "game_addresses.h"
 extern "C" {
@@ -433,9 +434,10 @@ static void register_forms(Cpu* c, uint64_t target) {
     *c = result;
 }
 
-// Once a pane has shown prose, keep short follow-up lines aligned to the same edge.
+// Once a pane has shown prose, keep short follow-up lines aligned to the same edge, whichever thread prints them.
 static const int kStickySlots = 512;
-static thread_local const TextBox* g_sticky[kStickySlots];
+static const TextBox* g_sticky[kStickySlots];
+static std::mutex sticky_mutex;
 
 static u32 sticky_hash(const TextBox* tb) {
     return (u32)(((u64)tb >> 4) ^ ((u64)tb >> 14)) & (kStickySlots - 1);
@@ -450,15 +452,20 @@ static const TextBox** sticky_slot(const TextBox* tb, const TextBox* v) {
     return nullptr;
 }
 
-static bool is_sticky(const TextBox* tb) { return sticky_slot(tb, tb); }
+static bool is_sticky(const TextBox* tb) {
+    std::lock_guard<std::mutex> lock(sticky_mutex);
+    return sticky_slot(tb, tb);
+}
 
 static void make_sticky(const TextBox* tb) {
-    if (is_sticky(tb)) return;
+    std::lock_guard<std::mutex> lock(sticky_mutex);
+    if (sticky_slot(tb, tb)) return;
     const TextBox** slot = sticky_slot(tb, nullptr);
     *(slot ? slot : &g_sticky[sticky_hash(tb)]) = tb;
 }
 
 static void forget_sticky(const TextBox* tb) {
+    std::lock_guard<std::mutex> lock(sticky_mutex);
     if (const TextBox** slot = sticky_slot(tb, tb)) *slot = nullptr;
 }
 
