@@ -2,6 +2,7 @@
 // Shape on read, then move the emitted glyphs within each line without changing the string.
 #include <memory>
 #include <mutex>
+#include <string.h>
 #include "arabic.h"
 #include "game_addresses.h"
 extern "C" {
@@ -61,7 +62,9 @@ struct TextBox {
     float width, height;      // 0x50 pane size
     u8 pad0b[0x62 - 0x58];
     u8 pane_flags;            // 0x62 bit 1: the pane has an effect (shadow, mask) and is drawn into a texture first
-    u8 pad1[0xD8 - 0x63];
+    u8 pad1[0xB0 - 0x63];
+    char name[0x19];          // 0xB0 the pane's name in its layout
+    u8 pad1b[0xD8 - 0xC9];
     const u16* text;          // 0xD8
     u8 pad2[0x112 - 0xE0];
     u16 text_len;             // 0x112
@@ -73,6 +76,7 @@ struct TextBox {
 static_assert(__builtin_offsetof(TextBox, width) == 0x50, "TextBox::width");
 static_assert(__builtin_offsetof(TextBox, height) == 0x54, "TextBox::height");
 static_assert(__builtin_offsetof(TextBox, pane_flags) == 0x62, "TextBox::pane_flags");
+static_assert(__builtin_offsetof(TextBox, name) == 0xB0, "TextBox::name");
 static_assert(__builtin_offsetof(TextBox, text) == 0xD8, "TextBox::text");
 static_assert(__builtin_offsetof(TextBox, text_len) == 0x112, "TextBox::text_len");
 static_assert(__builtin_offsetof(TextBox, flags2) == 0x116, "TextBox::flags2");
@@ -511,12 +515,16 @@ static float ink_overflow(const ThreadLog* L, const DispBuf* b, const Line& ln, 
     return room <= 0.0f ? 0.0f : over < room ? over : room;
 }
 
+// An answer to a question. Its text stays where the game puts it, "No" or "No way!": the pane is wider than its button,
+// so text moved to the pane's other edge comes out beside it, and the next question's answer there with it.
+static bool is_answer(const TextBox* tb) { return !strncmp(tb->name, "T_Choice", 8); }
+
 static void textbox_end(Writer* w, const TextBox* tb) {
     ThreadLog* L = &current_layout();
     L->tb = 0;
     if (L->depth != 0 || !L->has_rtl || L->nlines <= 0 || !w->buf) return;
 
-    bool prose = L->nlines > 1 || looks_like_prose(tb->text, tb->text_len) || is_sticky(tb);
+    bool prose = !is_answer(tb) && (L->nlines > 1 || looks_like_prose(tb->text, tb->text_len) || is_sticky(tb));
     // An effect draws the pane from a texture of its own size, which cuts off what lies outside.
     bool cut_off = tb->pane_flags & 2;
     if (!prose && !cut_off) return;

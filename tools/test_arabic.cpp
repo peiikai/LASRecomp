@@ -251,6 +251,18 @@ int main() {
     assert(attrs[0].x == 1 && attrs[1].x == 0);
     draw(wrap, 6, 5);
 
+    // The answer to a question stays where it is, whether it reads like a sentence or follows one that does
+    buf.count = 0;
+    strcpy(box.name, "T_Choice_00");
+    const u16 shout[] = {0x628, 0x628, '!', 0};
+    draw(shout, 3, kNoLimit);
+    assert(attrs[0].x == 2 && attrs[1].x == 1 && attrs[2].x == 0);
+    draw(name, 2, kNoLimit);
+    assert(attrs[0].x == 1 && attrs[1].x == 0);
+    strcpy(box.name, "T_Mes_00");
+    draw(shout, 3, kNoLimit);
+    assert(attrs[0].x == 4 && attrs[2].x == 2);
+
     // A pane with an effect cuts off what lies outside. Slanted glyphs, whose tops lean out by 1 and bottoms by 0.5
     // here, stay inside; the line breaks and any other pane are as before.
     italic = 1;
