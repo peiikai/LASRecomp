@@ -2135,8 +2135,11 @@ void slow_note_build(const char *what, uint64_t ns);  // (slowframe.h: the slow-
 void slow_note_cache_hit(void);                       // and the pipelines the driver's cache had)
 ShaderInfo *slow_translate(const uint8_t *code, size_t max_size, int stage, const ShaderKey *key);
 #define maxwell_translate slow_translate  // (the translations below: counted and timed for the slow-frame log)
-#define SLOW_FEEDBACK(info) VkPipelineCreationFeedback fb_ = {0}; VkPipelineCreationFeedbackCreateInfo fbi_ = \
-    {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO, .pNext = (info).pNext, .pPipelineCreationFeedback = &fb_}; \
+// (One entry per stage, though nothing reads them: Arm's driver r44p1 writes them even when the count is 0, through the
+// null pointer that goes with it, and the game crashed at its first pipelines: peiikai/ReTri#369.)
+#define SLOW_FEEDBACK(info, nstages) VkPipelineCreationFeedback fb_ = {0}, fbs_[2] = {{0}}; VkPipelineCreationFeedbackCreateInfo fbi_ = \
+    {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO, .pNext = (info).pNext, .pPipelineCreationFeedback = &fb_, \
+     .pipelineStageCreationFeedbackCount = (nstages), .pPipelineStageCreationFeedbacks = fbs_}; \
     (info).pNext = &fbi_
 #define SLOW_FEEDBACK_HIT() do { if (fb_.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) slow_note_cache_hit(); } while (0)
 
@@ -2782,7 +2785,7 @@ static void build_pipeline(void *arg) {
     uint64_t t0 = SDL_GetTicksNS();
     int bs = build_begin("pipeline vs/fs", k->prog->code[0] ? k->prog->code[0] : k->prog->prep_vh,
                          k->prog->code[1] ? k->prog->code[1] : k->prog->prep_fh);
-    SLOW_FEEDBACK(c.pi);
+    SLOW_FEEDBACK(c.pi, c.pi.stageCount);
     extern bool g_shader_stats;
     extern __thread char g_stats_label[128];
     if (g_shader_stats) {  // (LARECOMP_VK_SHADER_STATS: the shaders by code address and the fs hash the GPU profile shows)
@@ -6276,7 +6279,7 @@ static void build_compute(void *arg) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main",
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
-    SLOW_FEEDBACK(ci);
+    SLOW_FEEDBACK(ci, 1);
     extern bool g_shader_stats;
     extern __thread char g_stats_label[128];
     if (g_shader_stats) snprintf(g_stats_label, sizeof g_stats_label, "cs %llx", (unsigned long long)cp->code);
