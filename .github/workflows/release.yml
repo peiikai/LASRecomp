@@ -115,8 +115,9 @@ jobs:
   macos:
     needs: check
     if: needs.check.outputs.skip != 'true'
-    # (a fresh Tart VM per job on the maintainer's Mac, deleted after; macOS 15. Forks have none: GitHub's macOS 15)
-    runs-on: ${{ github.repository == 'peiikai/LASRecomp' && fromJSON('["self-hosted", "macos-vm"]') || 'macos-15' }}
+    # (GitHub's macOS 15, or our own Mac runner when the repository variable MAC_RUNNER holds its labels as a JSON list,
+    # e.g. ["self-hosted", "macos-vm"]: a fresh Tart VM per job, deleted after)
+    runs-on: ${{ vars.MAC_RUNNER && fromJSON(vars.MAC_RUNNER) || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -332,7 +333,7 @@ jobs:
   ios:
     needs: check
     if: needs.check.outputs.skip != 'true'
-    runs-on: ${{ github.repository == 'peiikai/LASRecomp' && fromJSON('["self-hosted", "macos-vm"]') || 'macos-15' }}
+    runs-on: ${{ vars.MAC_RUNNER && fromJSON(vars.MAC_RUNNER) || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
         with:
