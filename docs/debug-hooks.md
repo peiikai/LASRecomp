@@ -268,7 +268,6 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_VK_RING_SYSMEM` | 1 | Put the upload ring in system memory (tests a GPU without resizable BAR). |
 | `LARECOMP_VK_RING_CHUNKS` | n | Give the upload ring no more than n 64 MB chunks (tests a PC with little memory, peiikai/ReTri#274). At least 2: with 1 the first upload that needs a second chunk stops the game. |
 | `LARECOMP_VK_RING_CHUNK_MB` | MB | Size of the upload ring's chunks (default 64). With `LARECOMP_VK_RING_CHUNKS`, ordinary loads fill a small ring. |
-| `LARECOMP_VK_RING_DECODE_CHUNKS` | n | Chunks the upload ring may grow to while textures are being decoded on the worker threads (default 3; past that an upload waits for the oldest chunk). 0 sets no limit. |
 | `LARECOMP_VK_GPU_TIMER` | 0 | No GPU timer. Dynamic resolution then goes by frame times. |
 | `LARECOMP_VK_COUNTER` | `cpu`, `frozen`, `legacy` | How the game's GPU timing counters are filled. |
 | `LARECOMP_VK_PROF` | 1 | Log time per present stage. |

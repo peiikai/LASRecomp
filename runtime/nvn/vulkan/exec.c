@@ -842,20 +842,6 @@ static int new_chunk(uint64_t size) {
     return nchunks++;
 }
 
-// Textures decoded on the workers (decode_pool.h) don't hold the render thread back, so an upload burst filled chunks
-// faster than the GPU could give them back, and chunks are never freed: opening ReAwakening's map left 4 to 5 more of
-// them (240 to 330 MB) for the rest of the session. While a submission with such textures isn't done, a ring of this
-// many chunks waits for its oldest one instead of growing.
-#define RING_DECODE_CHUNKS 3
-static uint64_t ring_decode_seq;  // the last submission with textures queued on the workers
-void vk_transient_decoding(void) { ring_decode_seq = vk_pending_seq(); }
-
-static bool ring_decode_full(uint64_t done) {
-    static int cap = -1;  // LARECOMP_VK_RING_DECODE_CHUNKS=<n>: 0, no limit
-    if (cap < 0) { const char *e = getenv("LARECOMP_VK_RING_DECODE_CHUNKS"); cap = e ? atoi(e) : RING_DECODE_CHUNKS; }
-    return cap > 0 && nchunks >= cap && ring_decode_seq > done;
-}
-
 static void ring_retire(void) {}  // chunks are recycled lazily in vk_transient
 
 VkSpan vk_transient(uint64_t size, uint64_t align) {
@@ -876,8 +862,7 @@ VkSpan vk_transient(uint64_t size, uint64_t align) {
     for (int i = 0; i < nchunks; i++)
         if (i != active && chunks[i].seq <= done && chunks[i].size >= size) { pick = i; break; }
     static bool ring_full;  // (a chunk couldn't be made: from then on a submitted one is waited for first)
-    bool decode_full = ring_decode_full(done);
-    if (pick < 0 && !ring_full && !decode_full && (pick = new_chunk(size > CHUNK_SIZE ? size : CHUNK_SIZE)) < 0) ring_full = true;
+    if (pick < 0 && !ring_full && (pick = new_chunk(size > CHUNK_SIZE ? size : CHUNK_SIZE)) < 0) ring_full = true;
     if (pick < 0) {  // no memory for another chunk (a GTX 1060 with 6 GB: issue #45): wait for the oldest submitted
         // chunk to come free and take it (the recording in progress keeps its own: ring_split hands them over in time)
         uint64_t oldest = 0;
@@ -885,10 +870,10 @@ VkSpan vk_transient(uint64_t size, uint64_t align) {
             if (i != active && chunks[i].seq < pending && chunks[i].size >= size && (pick < 0 || chunks[i].seq < oldest))
                 pick = i, oldest = chunks[i].seq;
         if (pick >= 0) {
-            wait_why = decode_full ? "transient ring: textures being decoded" : "transient ring full";
+            wait_why = "transient ring full";
             vk_wait_seq(oldest);
             static int nlog;
-            if (!decode_full && nlog++ < 5) LOG("[vk] transient ring: reused chunk %d after waiting for the GPU\n", pick);
+            if (nlog++ < 5) LOG("[vk] transient ring: reused chunk %d after waiting for the GPU\n", pick);
         } else if ((pick = new_chunk(size > CHUNK_SIZE ? size : CHUNK_SIZE)) < 0) {  // (none submitted: memory may have come free)
             FATAL("the graphics card ran out of memory for uploads (%llu MB needed, %d chunks in use)\n",
                   (unsigned long long)(size >> 20), nchunks);
