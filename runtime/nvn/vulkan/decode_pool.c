@@ -87,11 +87,11 @@ static int threads(void) {
     return n;
 }
 
-void decode_pool_astc(uint8_t *blocks, uint32_t w, uint32_t h, uint32_t bw, uint32_t bh, bool srgb, uint8_t *out) {
+bool decode_pool_astc(uint8_t *blocks, uint32_t w, uint32_t h, uint32_t bw, uint32_t bh, bool srgb, uint8_t *out) {
     if ((uint64_t)w * h <= INLINE_TEXELS || !threads()) {
         decode(blocks, w, h, bw, bh, srgb, out);
         free(blocks);
-        return;
+        return false;
     }
     uint32_t across = (w + bw - 1) / bw, down = (h + bh - 1) / bh;
     uint32_t rows = BAND_TEXELS / (w * bh);  // block rows a band
@@ -115,6 +115,7 @@ void decode_pool_astc(uint8_t *blocks, uint32_t w, uint32_t h, uint32_t bw, uint
     tail = last;
     pthread_cond_broadcast(&cv_work);
     pthread_mutex_unlock(&mu);
+    return true;
 }
 
 DecodeGroup *decode_pool_take(void) {

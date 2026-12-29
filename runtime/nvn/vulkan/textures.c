@@ -765,7 +765,8 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
                 if (b->tp > 0 && layer == 0) texpatch_apply(b->tp - 1, lv, blocks, l.w, l.h, brow);
                 VkSpan s = vk_transient((uint64_t)l.w * l.h * (b->cpu_bc ? bc_texel_bytes(b->cpu_bc) : 4), 16);
                 if (b->cpu_bc) { bc_decode(b->cpu_bc, blocks, l.w, l.h, s.ptr); free(blocks); }
-                else decode_pool_astc(blocks, l.w, l.h, b->astc_bw, b->astc_bh, b->astc_srgb, s.ptr);  // (frees blocks; done by the submission)
+                else if (decode_pool_astc(blocks, l.w, l.h, b->astc_bw, b->astc_bh, b->astc_srgb, s.ptr))  // (frees blocks; done by the submission)
+                    vk_transient_decoding();
                 VkBufferImageCopy rg = {.bufferOffset = s.off, .bufferRowLength = l.w, .bufferImageHeight = l.h,
                                         .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, lv, layer, 1},
                                         .imageExtent = {l.w < level_w(b, lv) ? l.w : level_w(b, lv), l.h < level_h(b, lv) ? l.h : level_h(b, lv), 1}};
