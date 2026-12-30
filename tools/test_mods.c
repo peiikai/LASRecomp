@@ -191,7 +191,54 @@ int main(void) {
     CHECK(mods_add_zip("good.zip", why, sizeof why), "good.zip: %s", why);
     CHECK(find("Cool Mod") == 0 && mods_at(0)->on && exists("mods/Cool Mod/romfs/region_common/w.bin"),
           "good.zip as mods/Cool Mod, first, on");
-    CHECK(!mods_add_zip("good.zip", why, sizeof why) && strstr(why, "already there"), "good.zip twice: %s", why);
+    CHECK(mods_add_zip("good.zip", why, sizeof why), "good.zip twice: %s", why);
+    {  // a new version: the old one's files gone, its place and off kept
+        int n = mods_count();
+        mods_move(0, 1), mods_set_on(1, false);
+        CHECK(find("Cool Mod") == 1 && !mods_at(1)->on, "Cool Mod second, off");
+        CHECK(mods_add_zip("good2.zip", why, sizeof why), "good2.zip: %s", why);
+        CHECK(mods_count() == n && find("Cool Mod") == 1 && !mods_at(1)->on && !strcmp(mods_at(1)->version, "2"),
+              "updated in its place, still off: %d", find("Cool Mod"));
+        CHECK(exists("mods/Cool Mod/romfs/region_common/w2.bin") && !exists("mods/Cool Mod/romfs/region_common/w.bin"),
+              "the new version's files only");
+        CHECK(!exists("mods/.old") && !exists("mods/.adding"), "nothing left over");
+        // refused, the mod that's there untouched: another mod by its name, by its files, a zip that can't be unpacked
+        const char *const no[] = {"named.zip", "nofiles.zip", "badzip.zip"};
+        for (int i = 0; i < 3; i++) {
+            CHECK(!mods_add_zip(no[i], why, sizeof why) && (i == 2 || strstr(why, "already there")), "%s refused: %s",
+                  no[i], why);
+            mods_scan();
+            CHECK(find("Cool Mod") == 1 && !strcmp(mods_at(1)->version, "2") && !exists("mods/.old") &&
+                  !exists("mods/.adding") && !strcmp(slurp("mods/Cool Mod/romfs/region_common/w2.bin"), "w2"),
+                  "%s left Cool Mod alone", no[i]);
+        }
+        if (exists("mods/cool mod")) {  // (a file system that ignores case: the same mod, its folder's spelling kept)
+            CHECK(mods_add_zip("good3.zip", why, sizeof why) && mods_count() == n && find("Cool Mod") == 1 &&
+                  !mods_at(1)->on && !strcmp(mods_at(1)->version, "3"), "cool mod is Cool Mod: %s", why);
+        }
+        // cut off between the renames: the old version is back in its place; after them: only the new one stays
+        mkdir("mods/.old", 0755);
+        CHECK(!rename("mods/Cool Mod", "mods/.old/Cool Mod"), "moved aside");
+        put("mods/.adding/romfs/region_common/half.bin", "h");
+        mods_clean_adding(), mods_scan();
+        CHECK(mods_count() == n && find("Cool Mod") == 1 && !mods_at(1)->on && !exists("mods/.old") &&
+              !exists("mods/.adding"), "a cut-off update undone");
+        put("mods/.old/Cool Mod/romfs/region_common/old.bin", "o");
+        mods_clean_adding();
+        CHECK(!exists("mods/.old") && !exists("mods/Cool Mod/romfs/region_common/old.bin"), "the old version removed");
+        // the new version can't move in: the old one is put back; the old one can't move aside: left as it is
+        putenv((char *)"LARECOMP_TEST_SWAP_FAIL=1");
+        CHECK(!mods_add_zip("good2.zip", why, sizeof why) && strstr(why, "Couldn't add"), "failed update: %s", why);
+        putenv((char *)"LARECOMP_TEST_SWAP_FAIL=0");
+        put("mods/.old", "in the way");
+        CHECK(!mods_add_zip("good2.zip", why, sizeof why) && strstr(why, "Couldn't add"), "blocked update: %s", why);
+        mods_scan();
+        CHECK(mods_count() == n && find("Cool Mod") == 1 && !mods_at(1)->on && exists("mods/Cool Mod/mod.json") &&
+              !exists("mods/.old") && !exists("mods/.adding"), "a failed update changes nothing");
+        CHECK(mods_add_zip("good2.zip", why, sizeof why) && find("Cool Mod") == 1, "then it works: %s", why);
+        mods_scan();
+        mods_put_first("Cool Mod");
+    }
     CHECK(mods_add_zip("flat.zip", why, sizeof why) && exists("mods/flat/romfs/region_common/v.bin"), "flat.zip: %s",
           why);
     CHECK(!mods_add_zip("empty.zip", why, sizeof why) && strstr(why, "No romfs"), "empty.zip: %s", why);

@@ -69,10 +69,13 @@ void mods_move(int i, int dir);  // up (-1) / down (+1)
 bool mods_remove(int i);         // deletes the mod's folder
 // A mod from a .zip: unpacked into mods/<the zip's name, or its one folder's>/ (id: that folder's name). Files
 // only, no list: any thread (the Mods page runs it on its own, a big mod takes a while). false: why says why.
-bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t why_size);
+// A mod that is there already is replaced by the zip's version (updated: true; its order.txt line stays, so its place
+// and on / off do too), unless it looks like a different mod with the same folder name: refused.
+bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, bool *updated, char *why, size_t why_size);
 // That mod on, at the top of the list.
 void mods_put_first(const char *id);
-// The folder an import unpacks into, removed (one the app was closed during). Not while an import runs.
+// What an import the app was closed during left: its folder removed, a mod it was replacing put back. Not while an
+// import runs.
 void mods_clean_adding(void);
 // Both at once (tests).
 bool mods_add_zip(const char *zip, char *why, size_t why_size);

@@ -27,6 +27,16 @@ def zips(scratch):
         z.writestr('Cool Mod/romfs/region_common/w.bin', 'w')
         z.writestr('Cool Mod/mod.json', '{"name": "Cool Mod"}')
         z.writestr('__MACOSX/._Cool Mod', '')
+    # new versions of Cool Mod (the second with its folder in another case), and other mods with its folder's name
+    for name, folder, files in [
+            ('good2', 'Cool Mod', {'romfs/region_common/w2.bin': 'w2', 'mod.json': '{"name": "Cool Mod", "version": "2"}'}),
+            ('good3', 'cool mod', {'romfs/region_common/w3.bin': 'w3', 'mod.json': '{"name": "Cool Mod", "version": "3"}'}),
+            ('named', 'Cool Mod', {'romfs/region_common/w2.bin': 'n', 'mod.json': '{"name": "Another Mod"}'}),
+            ('nofiles', 'Cool Mod', {'romfs/region_common/other.bin': 'n'}),
+            ('badzip', 'Cool Mod', {'romfs/region_common/w2.bin': 'b', '../out.bin': 'no'})]:
+        with zipfile.ZipFile(scratch / f'{name}.zip', 'w') as z:
+            for f, text in files.items():
+                z.writestr(f if f.startswith('..') else f'{folder}/{f}', text)
     with zipfile.ZipFile(scratch / 'flat.zip', 'w') as z:
         z.writestr('romfs/region_common/v.bin', 'v')
     with zipfile.ZipFile(scratch / 'empty.zip', 'w') as z:
