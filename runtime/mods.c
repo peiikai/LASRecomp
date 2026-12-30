@@ -937,9 +937,12 @@ ModsImport mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, 
         }
         room = limit - fixed - 1;
         if (path_units(stem) > room) {
-            char shorter[sizeof stem];
-            copy_utf8(shorter, room + 1 < sizeof shorter ? room + 1 : sizeof shorter, stem);
-            safe_folder_name(shorter, stem, sizeof stem);
+            char whole[sizeof stem], shorter[sizeof stem];
+            snprintf(whole, sizeof whole, "%s", stem);
+            for (size_t n = room; n && path_units(stem) > room; n--) {  // (again when it's cut to CON, made CON_)
+                copy_utf8(shorter, n + 1 < sizeof shorter ? n + 1 : sizeof shorter, whole);
+                safe_folder_name(shorter, stem, sizeof stem);
+            }
             cut = true;
             LOG("[mods] folder name shortened to %s (Windows' path limit)\n", stem);
         }

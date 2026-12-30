@@ -354,6 +354,12 @@ int main(void) {
                   !strcmp(id + strlen(id) - 2, " 2"), "a second shortened name: '%s' %s", id, why);
         }
         CHECK(!mods_add_zip("deep.zip", why, sizeof why) && !exists("mods/deep"), "deep.zip refused: %s", why);
+        // cut to order.txt, which gets a _: still within the 9 characters there's room for
+        char lim2[32];
+        snprintf(lim2, sizeof lim2, "LARECOMP_TEST_PATH_LIMIT=%zu", root + 1 + 4 + 1 + 1 + 40 + 10);
+        putenv(lim2);
+        CHECK(mods_add_zip("order.txts.zip", why, sizeof why) && strlen(mods_at(0)->id) <= 9 &&
+              strcmp(mods_at(0)->id, "order.txt"), "order.txts.zip shortened: %s (%s)", mods_at(0)->id, why);
         putenv((char *)"LARECOMP_TEST_PATH_LIMIT=0");
     }
     for (int i = 0; i < 3; i++) {  // a drive letter, a \\?\ path, an NTFS stream: refused, nothing kept

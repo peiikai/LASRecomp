@@ -126,18 +126,22 @@ static void answer_ask(ModsAnswer a) {
     start_unpack(new Unpack{"", false, a});
 }
 
-// a pick starts its unpacking; a finished one goes into the list. True while one runs.
+// a pick starts its unpacking; a finished one goes into the list. True while one runs or waits.
 static bool zip_step(void) {
     // LARECOMP_MODS_ADD=<zip> (test): taken as picked in Add mod... the first time the page draws, so a launcher shot
     // or a hand test can see "Working..." and the page held open without the file window (a big zip keeps it going)
-    static const char *test_zip = getenv("LARECOMP_MODS_ADD");
+    // LARECOMP_MODS_ADD2=<zip> (test): picked while that one's question is up, as from a second file window
+    static const char *test_zip = getenv("LARECOMP_MODS_ADD"), *test_zip2 = getenv("LARECOMP_MODS_ADD2");
     pthread_mutex_lock(&g_pick_lock);
     if (test_zip && *test_zip) g_picked = test_zip, g_picked_copy = false;
     test_zip = NULL;
+    if (g_ask && test_zip2 && *test_zip2) g_picked = test_zip2, g_picked_copy = false, test_zip2 = NULL;
     std::string zip;
     bool copy = g_picked_copy;
-    if (!g_picked.empty() && !g_unpacking) zip.swap(g_picked), g_unpacking = true;
-    bool done = g_unpacked, busy = g_unpacking || g_copying;
+    // (another zip waits for the question's answer: unpacking it would clear the mod the question is about. g_unpacked:
+    // the last one's result, handled below, may be the question)
+    if (!g_picked.empty() && !g_unpacking && !g_unpacked && !g_ask) zip.swap(g_picked), g_unpacking = true;
+    bool done = g_unpacked, busy = g_unpacking || g_copying || !g_picked.empty();
     ModsImport r = g_unpack_result;
     std::string id = g_unpack_id, why = g_unpack_why;
     g_unpacked = false;
@@ -157,7 +161,7 @@ static bool zip_step(void) {
         g_sel = g_shown = -1, g_refocus = false;
         opt_focus_row(mods_count() ? mods_count() : 1);  // (Add mod..., below the message: in view however long the list)
     }
-    return busy;
+    return busy || g_ask;
 }
 bool mods_page_busy(void) {
     pthread_mutex_lock(&g_pick_lock);

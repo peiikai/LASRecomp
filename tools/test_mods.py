@@ -56,6 +56,8 @@ def zips(scratch):
         z.writestr('atmosphere/contents/0100000000000000/romfs/region_common/m.bin', 'm')
     with zipfile.ZipFile(scratch / 'a very long mod name here.zip', 'w') as z:
         z.writestr('romfs/region_common/p.bin', 'p')
+    with zipfile.ZipFile(scratch / 'order.txts.zip', 'w') as z:
+        z.writestr('romfs/region_common/' + 'q' * 20, 'q')
     with zipfile.ZipFile(scratch / 'deep.zip', 'w') as z:
         z.writestr('romfs/' + 'd' * 120 + '/p.bin', 'p')
     # as long as Windows takes once it's in place (258 characters), longer while it's unpacked if that adds any
