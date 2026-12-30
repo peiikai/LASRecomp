@@ -11,6 +11,7 @@ static std::vector<u32> requests;
 static u32 new_glyph;  // the one the font cache doesn't have yet
 static int passes;
 static int16_t italic;
+static const float icon_step = 0.25f;  // how far the tag of a button icon moves the pen before it draws, and back after
 
 // PrintImpl's and CalcRect's readers and the end of the text in their stack frames.
 enum { PRINT_READER = 0xa0, PRINT_END = 0xc8, RECT_READER = 0xf8, RECT_END = 0x128 };
@@ -54,6 +55,17 @@ extern "C" void guest_call(Cpu *c, uint64_t target) {
         if (code == '\n') {
             w->cursor_x = 0;
             w->cursor_y += 2;
+            continue;
+        }
+        if (code == 14 && text[i + 1] == 1 && text[i + 2] == 1) {  // a button icon
+            static const u16 icon[] = {'B', 0};
+            w->cursor_x += icon_step;
+            c->x[0] = (uintptr_t)w;
+            c->x[26] = *icon;
+            ST64(c->sp + PRINT_READER, icon + 1);
+            assert(rt_arabic(c, GA(ARABIC_GLYPH_SITE)) == 1);
+            w->cursor_x -= icon_step;
+            i += 3 + text[i + 3] / 2;
             continue;
         }
         c->x[0] = (uintptr_t)w;
@@ -340,6 +352,45 @@ int main() {
     }
     box.width = 5;
     draw(wrap, 6, 5);
+    // A button icon doesn't come closer to the text at its left when it starts the line than when it is inside one, in
+    // the first line or a later one, alone or after another icon. The line starts where it did.
+    {
+        box.width = 20;
+        const u16 lead[] = {14, 1, 1, 2, 0x12, 0x631, 0x62c, '\n', 14, 1, 1, 2, 0x12, 0x631, 0x62c};
+        const float gap = 1.0f;  // from a letter to the icon at its right
+        const int16_t slanted = italic;
+        italic = 0;
+        auto fresh = [&](const u16 *text, int n) { buf.count = 0; draw(text, n, kNoLimit); };
+        fresh(lead, 7);
+        assert(buf.count == 3 && attrs[2].x == 0 && attrs[1].x == 1 && attrs[0].x - attrs[1].x == gap);
+        fresh(lead, 15);
+        for (int k : {0, 3}) assert(attrs[k].x - attrs[k + 1].x == gap && attrs[k + 1].x - attrs[k + 2].x == 1);
+        const u16 two[] = {14, 1, 1, 2, 4, '/', 14, 1, 1, 2, 5, 0x631, 0x62c};
+        fresh(two, 13);
+        assert(attrs[4].x == 0 && attrs[3].x == 1 && attrs[0].x - attrs[3].x == gap);
+        // Inside a line it has the same distance
+        const u16 inside[] = {0x631, 14, 1, 1, 2, 0x12, 0x62c};
+        fresh(inside, 7);
+        assert(attrs[2].x == 0 && attrs[1].x - attrs[2].x == gap && attrs[0].x - attrs[1].x == gap);
+        // Slanted letters lean towards an icon at their right, so it is as much further away. A space is enough.
+        italic = 1;
+        fresh(lead, 7);
+        assert(attrs[2].x == 0 && attrs[1].x == 1 && attrs[0].x - attrs[1].x == gap + 1);
+        fresh(two, 13);
+        assert(attrs[4].x == 0 && attrs[0].x - attrs[3].x == gap + 1 && attrs[2].x - attrs[0].x == 2);
+        fresh(inside, 7);
+        assert(attrs[1].x - attrs[2].x == gap + 1 && attrs[0].x - attrs[1].x == gap);
+        const u16 spaced[] = {14, 1, 1, 2, 0x12, ' ', 0x631};
+        fresh(spaced, 7);
+        assert(attrs[2].x == 0 && attrs[0].x == 2);
+        // Text without Arabic letters stays as the game laid it out
+        const u16 back[] = {14, 1, 1, 2, 0x12, 'B', 'a'};
+        fresh(back, 7);
+        assert(attrs[0].x == icon_step && attrs[1].x == 1 && attrs[2].x == 2);
+        italic = slanted;
+        box.width = 5;
+        draw(wrap, 6, 5);
+    }
     // No further than the left edge
     box.width = 2;
     draw(name, 2, kNoLimit);

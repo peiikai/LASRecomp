@@ -369,8 +369,29 @@ static void reorder(ThreadLog* L, DispBuf* buf, const u16* str, s32 len) {
 
         int m = j - i;
         for (int k = 0; k < m; ++k) { L->x0[k] = L->g[i + k].x0; L->x1[k] = L->g[i + k].x1; }
+        // The tag of a button icon moves the pen forward, draws the icon and moves the pen back as far. An icon in a line
+        // has both steps as the gaps around it. For one that starts the line, take the first step from the second: without
+        // it the icon comes that much closer to the text at its left and covers the first letter.
+        float lead = 0.0f, lean = 0.0f;
+        for (int k = 1; str && k < m; ++k) {
+            L->x0[k] += lean;
+            L->x1[k] += lean;
+            float back = L->x1[k - 1] - L->x0[k];
+            if (back <= 0.0f || in_string(L->g[i + k - 1].at, str, len) || !in_string(L->g[i + k].at, str, len)) continue;
+            if (k == 1) lead = back;
+            // Italic letters lean away from an icon at their left, but towards one at their right
+            u32 rec = L->g[i + k].rec;
+            if (!is_rtl_char(codes[i + k]) || !buf->attrs || rec == 0xFFFFFFFFu || (s32)rec >= buf->count) continue;
+            float slant = buf->attrs[rec].italic;
+            if (slant <= 0.0f) continue;
+            lean += slant;
+            L->x0[k] += slant;
+            L->x1[k] += slant;
+        }
         LineScratch s = {types, levels, order, L->width, L->gap};
-        if (reorder_line(codes + i, L->x0, L->x1, m, para, s, L->nx0, L->flip)) {
+        if (reorder_line(codes + i, L->x0, L->x1, m, para, s, L->nx0, L->flip, lead)) {
+            ln.left -= lead;
+            ln.right += lean;
             for (int k = 0; k < m; ++k) {
                 Glyph& g = L->g[i + k];
                 move_record(buf, g.rec, L->nx0[k] - g.x0, L->flip[k]);

@@ -590,18 +590,19 @@ struct LineScratch { u8* types; u8* levels; u16* order; float* width; float* gap
 // Reorders one laid-out line. x0/x1 are the pen spans of each glyph in logical
 // order (as nn::font advanced them, left to right). Writes the new pen start
 // for every glyph into nx0 and sets flip[i] for mirrored glyphs drawn RTL.
-// The line keeps its extent [x0[0], x1[n-1]]. Returns false when nothing moves.
+// lead: how far the first glyph starts behind the start of the line. The line keeps
+// its extent [x0[0] - lead, x1[n-1]]. Returns false when nothing moves.
 inline bool reorder_line(const u16* codes, const float* x0, const float* x1, int n, int para,
-                         LineScratch& s, float* nx0, u8* flip) {
+                         LineScratch& s, float* nx0, u8* flip, float lead = 0.0f) {
     if (n <= 0) return false;
     int maxl = resolve_levels(codes, n, para, s.types, s.levels);
     if (maxl == 0) return false;
     visual_order(s.levels, n, maxl, s.order);
     for (int k = 0; k < n; ++k) {
         s.width[k] = x1[k] - x0[k];
-        s.gap[k] = k ? x0[k] - x1[k - 1] : 0.0f;  // char spacing + kerning before glyph k
+        s.gap[k] = k ? x0[k] - x1[k - 1] : lead;  // char spacing + kerning before glyph k
     }
-    float pos = x0[0];
+    float pos = x0[0] - lead;
     for (int v = 0; v < n; ++v) {
         int k = s.order[v];
         if (s.levels[k] & 1) { nx0[k] = pos; pos += s.width[k] + s.gap[k]; }  // RTL: gap on its right
