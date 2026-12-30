@@ -20,6 +20,7 @@ void slow_note_build(const char *what, uint64_t ns);  // what: "pipeline ..." (g
                                                       // program's shaders compiled (SPIR-V modules / MSL libraries)
 void slow_note_cache_hit(void);                       // a pipeline build the driver's / archive's cache served
 void slow_note_upload(uint64_t bytes);                // a texture's contents uploaded (guest bytes)
+void slow_note_decode(uint64_t ns);                   // ASTC blocks decoded on the CPU (Vulkan, a GPU without ASTC)
 void slow_note_full_hash(void);                       // a texture's contents hashed in full
 // maxwell_translate, counted and timed (the backends call this instead)
 ShaderInfo *slow_translate(const uint8_t *code, size_t max_size, int stage, const ShaderKey *key);
