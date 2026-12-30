@@ -184,10 +184,12 @@ unbound vertex attributes on drivers that allow only 16 vertex input bindings, w
 `tools/test_avx512.c` (build line at its top) checks the AVX-512 loops (`runtime/avx512.c`) against the plain ones. On a
 CPU without AVX-512 only the plain ones run.
 
-`tools/test_vk_compat.c` (build line at its top) checks the Android shaders' discards below Vulkan 1.3, without a GPU.
+`tools/test_vk_compat.c` (build line at its top) checks what the Android build does on drivers below Vulkan 1.3,
+without a GPU: the extensions a 1.0 one can be used with, and the shaders' discards. `tools/test_vk_query1.c` checks the
+queries a 1.0 driver gets.
 `tools/test_vk_sync1.c` checks what reaches a driver without synchronization2, `tools/test_vk_fixed_state.c` what a
 pipeline gets without extended dynamic state, `tools/test_vk_render_pass.c` the render passes and framebuffers made
-without dynamic rendering, and `tools/test_vk_timeline.c` the fences that stand in for timeline semaphores. All five need
+without dynamic rendering, and `tools/test_vk_timeline.c` the fences that stand in for timeline semaphores. All six need
 the Vulkan headers.
 
 Build-cache regression tests use synthetic inputs and the production scheduler:

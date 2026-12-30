@@ -47,7 +47,7 @@ typedef struct {
     uint32_t ts_bits;          // the queue's timestampValidBits (0: no timestamps)
     VmaAllocator vma;
     VkPhysicalDeviceProperties props;
-    uint32_t api;          // the Vulkan version in use: 1.3, or on Android 1.1 / 1.2 with extensions (vk_compat.h)
+    uint32_t api;          // the Vulkan version in use: 1.3, or on Android 1.0 to 1.2 with extensions (vk_compat.h)
     VkDriverId driver_id;  // (device.c; 0 when the driver doesn't say)
     bool dyn_render;  // dynamic rendering in use; off on Android drivers without it (vk_render_pass.h) or with LARECOMP_VK_DYN_RENDER=0
     bool sync2;  // synchronization2 in use; off on Android drivers without it (vk_sync1.h) or with LARECOMP_VK_SYNC2=0

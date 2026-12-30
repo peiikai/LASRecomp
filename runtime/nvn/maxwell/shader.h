@@ -143,6 +143,9 @@ extern bool maxwell_glsl_fast_minmax;
 // shaders (Turnip on Adreno 6xx lists compute only; subgroupShuffleXor there hung the GPU). The backend's default
 // (exec.c); LARECOMP_VK_QUAD_DERIV overrides.
 extern bool maxwell_glsl_quad_deriv;
+// (GLSL) no subgroups in any stage (Vulkan 1.0, exec.c; goes with maxwell_glsl_quad_deriv): a compute shuffle is the
+// lane's own value, as in vertex shaders.
+extern bool maxwell_glsl_no_subgroup;
 // (GLSL) fragment quad xor shuffles (SHFL.BFLY with lane mask 1 / 2 / 3) as subgroup quad swaps, which the helper
 // invocations take part in (subgroupShuffleXor: not promised; RDNA4 / RADV drew white dots along edges in EoW, ReTri
 // #147). Other fragment shuffles stay subgroup shuffles (ReTri: the lane's own value). The backend's default where the driver has quad operations in fragment shaders (exec.c); LARECOMP_VK_QUAD_OPS overrides.

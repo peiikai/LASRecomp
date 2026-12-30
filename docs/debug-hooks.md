@@ -342,8 +342,9 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | Variable | Values | What it does |
 |---|---|---|
 | `LARECOMP_GPU` | index | Use this GPU (the index from the `[vk] gpu N:` log lines) instead of the first discrete one. |
-| `LARECOMP_VK_API` | `1.1`, `1.2` | Android: use a newer driver as that Vulkan version, with extensions for the rest (tests the path of older drivers). |
-| `LARECOMP_VK_DEMOTE` | 0 | Android, a driver used as Vulkan 1.1 or 1.2: leave a shader's `discard` as it is there (the pixel ends) instead of a demote (#1022). |
+| `LARECOMP_VK_API` | `1.0`, `1.1`, `1.2` | Android: use a newer driver as that Vulkan version, with extensions for the rest (tests the path of older drivers). |
+| `LARECOMP_VK_DEMOTE` | 0 | Android, a driver used as Vulkan 1.0 to 1.2: leave a shader's `discard` as it is there (the pixel ends) instead of a demote (#1022). |
+| `LARECOMP_VK_PROPS2` | 0 | Android, a driver used as Vulkan 1.0: 1.0's own queries, as on drivers without `VK_KHR_get_physical_device_properties2`, and none of the extensions that need it. |
 | `LARECOMP_VK_DYN_RENDER` | 0 | Android: Vulkan 1.0's render passes and framebuffers instead of dynamic rendering, as on drivers without it. |
 | `LARECOMP_VK_SYNC2` | 0 | Android: Vulkan 1.0's barriers and submissions instead of synchronization2, as on drivers without it. |
 | `LARECOMP_VK_TIMELINE` | 0 | Android: a fence for each submission instead of a timeline semaphore, as on drivers without them. On Turnip add `LARECOMP_VK_FENCES=0`, or its own fences do the counting and this path isn't used. |

@@ -16,7 +16,7 @@
 #include "vk.h"
 #include "vk_compat.h"
 
-// Does this driver offer a GPU the backend can use at all (vk_compat.h: Vulkan 1.1 and up)?
+// Does this driver offer a GPU the backend can use at all (vk_compat.h vk_compat_usable)?
 // (Turnip v26.0.0 R8, built for the A7xx: none on an Adreno 830 - the app stopped at "no Vulkan device" on every start,
 // its settings out of reach.)
 static bool driver_has_gpu(PFN_vkGetInstanceProcAddr gipa) {
@@ -28,6 +28,8 @@ static bool driver_has_gpu(PFN_vkGetInstanceProcAddr gipa) {
     if (create(&ci, NULL, &inst) != VK_SUCCESS) return false;
     PFN_vkEnumeratePhysicalDevices enumerate = (PFN_vkEnumeratePhysicalDevices)gipa(inst, "vkEnumeratePhysicalDevices");
     PFN_vkGetPhysicalDeviceProperties props = (PFN_vkGetPhysicalDeviceProperties)gipa(inst, "vkGetPhysicalDeviceProperties");
+    PFN_vkEnumerateDeviceExtensionProperties exts =
+        (PFN_vkEnumerateDeviceExtensionProperties)gipa(inst, "vkEnumerateDeviceExtensionProperties");
     PFN_vkDestroyInstance destroy = (PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance");
     bool ok = false;
     uint32_t n = 0;
@@ -38,7 +40,13 @@ static bool driver_has_gpu(PFN_vkGetInstanceProcAddr gipa) {
             for (uint32_t i = 0; i < n && !ok; i++) {
                 VkPhysicalDeviceProperties p;
                 props(pd[i], &p);
-                ok = p.apiVersion >= VK_COMPAT_API_MIN;
+                uint32_t ne = 0;
+                VkExtensionProperties *ep = NULL;
+                if (p.apiVersion < VK_API_VERSION_1_1 && exts && exts(pd[i], NULL, &ne, NULL) == VK_SUCCESS)
+                    ep = calloc(ne ? ne : 1, sizeof *ep);
+                if (!ep || exts(pd[i], NULL, &ne, ep) != VK_SUCCESS) ne = 0;
+                ok = vk_compat_usable(p.apiVersion, ep, ne);
+                free(ep);
             }
     }
     if (destroy) destroy(inst, NULL);
