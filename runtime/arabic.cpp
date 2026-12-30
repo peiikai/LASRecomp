@@ -224,6 +224,7 @@ static inline bool same_line(float a, float b, float tol) {
     return (d < 0.0f ? -d : d) <= tol;
 }
 
+static bool is_dialogue(const TextBox* tb);
 static bool is_sticky(const TextBox* tb);
 static bool looks_like_prose(const u16* s, u32 len);
 
@@ -323,6 +324,15 @@ static void move_record(DispBuf* b, u32 rec, float dx, bool flip) {
     if (flip) { float t = a.u0; a.u0 = a.u1; a.u1 = t; }
 }
 
+// Only dots, digits, icons and the like: no left-to-right letter, not in an inserted name either.
+static bool no_ltr_letter(const ThreadLog* L) {
+    for (int i = 0; i < L->n; ++i) {
+        u32 c = L->g[i].code;
+        if (bidi_class(c) == rtl::L && (c < 0xE000 || c > 0xF8FF)) return false;
+    }
+    return true;
+}
+
 static void reorder(ThreadLog* L, DispBuf* buf, const u16* str, s32 len) {
     L->nlines = 0;
     L->has_rtl = 0;
@@ -337,6 +347,8 @@ static void reorder(ThreadLog* L, DispBuf* buf, const u16* str, s32 len) {
     // sequence would be reversed inside Arabic text.
     if (str) for (int i = 0; i < n; ++i) if (!in_string(L->g[i].at, str, len)) codes[i] = 'A';
     for (int i = 0; i < n; ++i) if (is_rtl_char(codes[i])) { L->has_rtl = 1; break; }
+    // A silent "..." or a "1, 2, 3!" in a dialogue goes with the text around it
+    if (L->tb && L->tb->disp == buf && is_dialogue(L->tb) && no_ltr_letter(L)) L->has_rtl = 1;
     if (!L->has_rtl) return;
     // Paragraph direction: first strong character of the string's own glyphs (button icons and inserted
     // names printed through nested calls come from other strings and must not decide it).
@@ -368,8 +380,29 @@ static void reorder(ThreadLog* L, DispBuf* buf, const u16* str, s32 len) {
 
         int m = j - i;
         for (int k = 0; k < m; ++k) { L->x0[k] = L->g[i + k].x0; L->x1[k] = L->g[i + k].x1; }
+        // The tag of a button icon moves the pen forward, draws the icon and moves the pen back as far. An icon in a line
+        // has both steps as the gaps around it. For one that starts the line, take the first step from the second: without
+        // it the icon comes that much closer to the text at its left and covers the first letter.
+        float lead = 0.0f, lean = 0.0f;
+        for (int k = 1; str && k < m; ++k) {
+            L->x0[k] += lean;
+            L->x1[k] += lean;
+            float back = L->x1[k - 1] - L->x0[k];
+            if (back <= 0.0f || in_string(L->g[i + k - 1].at, str, len) || !in_string(L->g[i + k].at, str, len)) continue;
+            if (k == 1) lead = back;
+            // Italic letters lean away from an icon at their left, but towards one at their right
+            u32 rec = L->g[i + k].rec;
+            if (!is_rtl_char(codes[i + k]) || !buf->attrs || rec == 0xFFFFFFFFu || (s32)rec >= buf->count) continue;
+            float slant = buf->attrs[rec].italic;
+            if (slant <= 0.0f) continue;
+            lean += slant;
+            L->x0[k] += slant;
+            L->x1[k] += slant;
+        }
         LineScratch s = {types, levels, order, L->width, L->gap};
-        if (reorder_line(codes + i, L->x0, L->x1, m, para, s, L->nx0, L->flip)) {
+        if (reorder_line(codes + i, L->x0, L->x1, m, para, s, L->nx0, L->flip, lead)) {
+            ln.left -= lead;
+            ln.right += lean;
             for (int k = 0; k < m; ++k) {
                 Glyph& g = L->g[i + k];
                 move_record(buf, g.rec, L->nx0[k] - g.x0, L->flip[k]);
@@ -467,7 +500,18 @@ static const TextBox** sticky_slot(const TextBox* tb, const TextBox* v) {
     return nullptr;
 }
 
+// A message box whose text the game starts at the left (T_Mes_00). In a right-to-left language everything in it starts at
+// the right: a first line like "But..." is no prose by itself, just as "Saving..." isn't, which is a label and stays.
+static bool is_dialogue(const TextBox* tb) {
+    return (tb->flags2 & 3) == 1 && !strncmp(tb->name, "T_Mes_", 6);
+}
+
+// The title of a dungeon or a hint in Dampé's lists. All of them stay where the game puts them: only some read like prose,
+// which would mix the sides in one list, and at the other side they'd come close to the "Cleared" stamp.
+static bool is_list_title(const TextBox* tb) { return !strcmp(tb->name, "T_TaskName_00"); }
+
 static bool is_sticky(const TextBox* tb) {
+    if (is_dialogue(tb)) return true;
     std::lock_guard<std::mutex> lock(sticky_mutex);
     return sticky_slot(tb, tb);
 }
@@ -544,6 +588,7 @@ static const TextBox* answer_button(const TextBox* tb) {
 static void textbox_end(Writer* w, const TextBox* tb) {
     ThreadLog* L = &current_layout();
     L->tb = 0;
+    if (is_list_title(tb)) return;
     if (L->depth != 0 || !L->has_rtl || L->nlines <= 0 || !w->buf) return;
 
     bool answer = is_answer(tb);
