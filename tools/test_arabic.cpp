@@ -306,6 +306,10 @@ int main() {
     first("T_Info_00", {0x628, 0x628, ' ', 0x628, '.', '.', '.'});
     assert(passes == 1);
     assert(first("T_Mes_00", {0x628, 0x628, ' ', 0x628, '.', '.', '.'}) == 3 && passes == 2);
+    // The titles in a list stay at one side, those that read like prose too
+    box.width = 10;
+    for (int end : {0x628, int('!'), 0x61f}) assert(first("T_TaskName_00", {0x628, 0x628, ' ', (u16)end}) == 3 && attrs[3].x == 0);
+    assert(first("T_Info_00", {0x628, 0x628, ' ', '!'}) == 9);
     box.width = 5;
     strcpy(box.name, "T_Info_00");
 

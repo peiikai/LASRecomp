@@ -474,6 +474,10 @@ static bool is_dialogue(const TextBox* tb) {
     return (tb->flags2 & 3) == 1 && !strncmp(tb->name, "T_Mes_", 6);
 }
 
+// The title of a dungeon or a hint in Dampé's lists. All of them stay where the game puts them: only some read like prose,
+// which would mix the sides in one list, and at the other side they'd come close to the "Cleared" stamp.
+static bool is_list_title(const TextBox* tb) { return !strcmp(tb->name, "T_TaskName_00"); }
+
 static bool is_sticky(const TextBox* tb) {
     if (is_dialogue(tb)) return true;
     std::lock_guard<std::mutex> lock(sticky_mutex);
@@ -541,6 +545,7 @@ static bool is_answer(const TextBox* tb) { return !strncmp(tb->name, "T_Choice",
 static void textbox_end(Writer* w, const TextBox* tb) {
     ThreadLog* L = &current_layout();
     L->tb = 0;
+    if (is_list_title(tb)) return;
     if (L->depth != 0 || !L->has_rtl || L->nlines <= 0 || !w->buf) return;
 
     bool prose = !is_answer(tb) && (L->nlines > 1 || looks_like_prose(tb->text, tb->text_len) || is_sticky(tb));
