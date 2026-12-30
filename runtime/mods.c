@@ -564,7 +564,11 @@ static void find_overlaps(void) {
     free(files);
 }
 
-void mods_scan(void) {
+// held while an update swaps a mod's folder (another thread's: mods_unpack_zip) and while the folder is read: a scan in
+// between would miss the mod, and the next order.txt written would lose its place
+static pthread_mutex_t g_swap_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void scan_locked(void) {
     free(g_mods), g_mods = NULL, g_nmods = 0;
     Names ids = {0};
     ModDir d;
@@ -608,6 +612,11 @@ void mods_scan(void) {
     names_free(&ids);
     find_overlaps();
 }
+void mods_scan(void) {
+    pthread_mutex_lock(&g_swap_lock);
+    scan_locked();
+    pthread_mutex_unlock(&g_swap_lock);
+}
 
 int mods_count(void) { return g_nmods; }
 const Mod *mods_at(int i) { return i >= 0 && i < g_nmods ? &g_mods[i] : NULL; }
@@ -632,15 +641,45 @@ bool mods_remove(int i) {
     if (i < 0 || i >= g_nmods) return false;
     char p[1100];
     snprintf(p, sizeof p, MODS_DIR "/%s", g_mods[i].id);
+    pthread_mutex_lock(&g_swap_lock);  // (an update of this mod moving in meanwhile: its new files would be deleted too)
     bool ok = plat_remove_tree(p);
     LOG("[mods] removed %s%s\n", g_mods[i].id, ok ? "" : " (failed)");
-    mods_scan();
+    scan_locked();
+    pthread_mutex_unlock(&g_swap_lock);
     write_order();
     return ok;
 }
 
 #define ADDING MODS_DIR "/.adding"  // (one import at a time: the Mods page waits for each)
+#define OLD MODS_DIR "/.old"        // (OLD/<id>: a mod's old version, only while the new one takes its place)
+static bool rename_dir(const char *from, const char *to);
+
+// An update cut off between its two renames (the app killed): the old version goes back to its place.
+static void put_old_back(void) {
+    ModDir d;
+    if (!dir_open(&d, OLD)) return;
+    Names ids = {0};
+    for (const char *nm; (nm = dir_next(&d));)
+        if (strcmp(nm, ".") && strcmp(nm, "..")) names_add(&ids, nm);
+    dir_close(&d);
+    bool kept = false;
+    pthread_mutex_lock(&g_swap_lock);
+    for (int i = 0; i < ids.n; i++) {
+        char old[1100], to[1100];
+        snprintf(old, sizeof old, OLD "/%s", ids.v[i]);
+        snprintf(to, sizeof to, MODS_DIR "/%s", ids.v[i]);
+        if (is_dir(to)) continue;  // (the new version is in: the old one goes below)
+        bool ok = rename_dir(old, to);
+        LOG("[mods] %s: its update didn't finish, the old version %s\n", ids.v[i], ok ? "is back" : "couldn't be put back");
+        if (!ok) kept = true;  // (tried again at the next start, not deleted)
+    }
+    pthread_mutex_unlock(&g_swap_lock);
+    names_free(&ids);
+    if (!kept) plat_remove_tree(OLD);
+}
+
 void mods_clean_adding(void) {
+    put_old_back();
     struct stat sb;
     if (stat(ADDING, &sb) == 0) LOG("[mods] removing an unfinished import\n"), plat_remove_tree(ADDING);
 }
@@ -726,13 +765,96 @@ static bool rename_dir(const char *from, const char *to) {
     }
 }
 
+// The folder in mods/ called `name`, spelled as it is there, the way its order.txt line has it. macOS and Windows
+// ignore case ("cool mod" is "Cool Mod"), and macOS how an accent or a Korean syllable is stored, so the file system
+// says which folder it is. false: there is none.
+static bool find_mod_dir(const char *name, char *out, size_t cap) {
+    char p[1100];
+    snprintf(p, sizeof p, MODS_DIR "/%s", name);
+    if (!is_dir(p)) return false;
+    snprintf(out, cap, "%s", name);
+#ifdef _WIN32
+    wchar_t w[2048];
+    char real[1024];
+    WIN32_FIND_DATAW fd;
+    if (MultiByteToWideChar(CP_UTF8, 0, p, -1, w, 2048) <= 0) return true;
+    HANDLE h = FindFirstFileExW(w, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    FindClose(h);
+    if (WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, real, sizeof real, NULL, NULL) > 0 && strlen(real) < cap)
+        snprintf(out, cap, "%s", real);
+#else
+    struct stat want, sb;
+    ModDir d;
+    if (stat(p, &want) || !dir_open(&d, MODS_DIR)) return true;
+    for (const char *nm; (nm = dir_next(&d));) {
+        if (!strcmp(nm, name)) { snprintf(out, cap, "%s", name); break; }
+        if (nm[0] == '.' || strlen(nm) >= cap) continue;
+        snprintf(p, sizeof p, MODS_DIR "/%s", nm);
+        if (!stat(p, &sb) && sb.st_dev == want.st_dev && sb.st_ino == want.st_ino) snprintf(out, cap, "%s", nm);
+    }
+    dir_close(&d);
+#endif
+    return true;
+}
 
-bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t why_size) {
+// Whether the mod in dir `a` is another version of the one in dir `b`, not a different mod whose folder happens to have
+// the same name ("romfs.zip" from two places): their mod.json names when both have one, else a file both replace
+// (neither: refused, the old folder would be deleted on a guess).
+static bool same_mod(const char *a, const char *b) {
+    Mod *m = calloc(2, sizeof *m);
+    if (!m) return false;
+    const char *dirs[2] = {a, b};
+    Names fs[2];
+    for (int i = 0; i < 2; i++) {
+        snprintf(m[i].id, sizeof m[i].id, "%s", strrchr(dirs[i], '/') + 1);  // (for the log)
+        read_json(&m[i], dirs[i]);
+        if (!find_named(dirs[i], "romfs", m[i].romfs, sizeof m[i].romfs)) m[i].romfs[0] = 0;
+        mod_files(&m[i], &fs[i]);
+    }
+    bool same = false;
+    if (m[0].name[0] && m[1].name[0]) same = !strcmp(m[0].name, m[1].name);
+    else for (int k = 0; k < fs[0].n && fs[1].n && !same; k++) same = names_has(&fs[1], fs[0].v[k]);
+    names_free(&fs[0]), names_free(&fs[1]);
+    free(m);
+    return same;
+}
+
+// The new version at `from` in the place of mods/<id>. The old one is only moved aside until the new one is in, and
+// goes back if that fails. false: nothing changed.
+static bool swap_in(const char *from, const char *id) {
+    char to[1100], old[1100];
+    snprintf(to, sizeof to, MODS_DIR "/%s", id);
+    snprintf(old, sizeof old, OLD "/%s", id);
+    mkdir(OLD, 0755);
+    const char *fail = getenv("LARECOMP_TEST_SWAP_FAIL");  // (tests: the new version can't move in)
+    if (fail && atoi(fail)) from = MODS_DIR "/.none";
+    pthread_mutex_lock(&g_swap_lock);
+    bool aside = rename_dir(to, old), ok = aside && rename_dir(from, to);
+    int err = errno;
+    bool back = ok || !aside || rename_dir(old, to);
+    pthread_mutex_unlock(&g_swap_lock);
+    if (!ok) {
+        LOG("[mods] can't replace %s: %s%s\n", to, strerror(err), back ? "" : " (the old version is in " OLD ")");
+        if (back) plat_remove_tree(OLD);
+        return false;
+    }
+    // (the old version as an unfinished import first: were it still in OLD after a cut-off delete, and the mod then
+    // removed by the player, the next start would bring back what's left of it)
+    plat_remove_tree(ADDING);
+    if (rename_dir(old, ADDING)) plat_remove_tree(ADDING);
+    plat_remove_tree(OLD);
+    return true;
+}
+
+bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, bool *updated, char *why, size_t why_size) {
+    *updated = false;
     char stem[sizeof g_mods->id], from[1100], to[1100], p[1400];
     const char *base = zip;
     for (const char *c = zip; *c; c++) if (*c == '/' || *c == '\\') base = c + 1;
     safe_folder_name(base, stem, sizeof stem);
     mkdir(MODS_DIR, 0755);
+    put_old_back();
     plat_remove_tree(ADDING);  // (left from an import cut off partway)
     mkdir(ADDING, 0755);
     char zwhy[300] = "";
@@ -784,6 +906,7 @@ bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t
     // Windows' path limit (260, the app isn't long-path aware): the mod's longest path under its final folder has to
     // fit - a shorter folder name when it doesn't, else refused (its files would be skipped: "added", changing nothing)
     size_t limit = 0;
+    bool cut = false;
 #ifdef _WIN32
     limit = 260;
 #endif
@@ -802,14 +925,30 @@ bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t
             char shorter[sizeof stem];
             copy_utf8(shorter, limit - fixed, stem);
             safe_folder_name(shorter, stem, sizeof stem);
+            cut = true;
             LOG("[mods] folder name shortened to %s (Windows' path limit)\n", stem);
         }
     }
     snprintf(to, sizeof to, MODS_DIR "/%s", stem);
-    if (is_dir(to)) {
-        snprintf(why, why_size, "%s", LN("A mod with this name is already there."));
-        plat_remove_tree(ADDING);
-        return false;
+    char have[sizeof stem];
+    if (find_mod_dir(stem, have, sizeof have)) {
+        snprintf(to, sizeof to, MODS_DIR "/%s", have);
+        // (a shortened name can be two mods' alike)
+        if (cut || !same_mod(from, to)) {
+            LOG("[mods] %s: mods/%s is there and looks like another mod: not replaced\n", zip, have);
+            snprintf(why, why_size, "%s", LN("A mod with this name is already there."));
+            plat_remove_tree(ADDING);
+            return false;
+        }
+        if (!swap_in(from, have)) {
+            snprintf(why, why_size, "%s", LN("Couldn't add the mod."));
+            plat_remove_tree(ADDING);
+            return false;
+        }
+        LOG("[mods] updated %s from %s\n", have, zip);
+        snprintf(id, id_cap, "%s", have);
+        *updated = true;
+        return true;
     }
     if (!rename_dir(from, to)) {
         LOG("[mods] can't move %s to %s: %s\n", from, to, strerror(errno));
@@ -825,8 +964,10 @@ bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t
 
 bool mods_add_zip(const char *zip, char *why, size_t why_size) {
     char id[sizeof g_mods->id];
-    if (!mods_unpack_zip(zip, id, sizeof id, why, why_size)) return false;
-    mods_put_first(id);
+    bool updated;
+    if (!mods_unpack_zip(zip, id, sizeof id, &updated, why, why_size)) return false;
+    if (updated) mods_scan();  // (its place and on / off kept)
+    else mods_put_first(id);
     return true;
 }
 

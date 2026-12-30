@@ -58,7 +58,7 @@ static std::string g_picked;          // chosen, not started yet
 static bool g_picked_copy;            // (that is the picker's copy: removed after)
 static bool g_copying;                // Android: the picked zip being copied into the cache
 static bool g_unpacking, g_unpacked;  // running / done (its result below)
-static bool g_unpack_ok;
+static bool g_unpack_ok, g_unpack_updated;  // (updated: it took the place of the version that was there)
 static char g_unpack_id[256], g_unpack_why[256];
 
 #ifdef __ANDROID__
@@ -90,11 +90,12 @@ struct Unpack { std::string zip; bool copy; };
 static void *unpack_thread(void *arg) {
     Unpack *u = (Unpack *)arg;
     char id[256] = "", why[256] = "";
-    bool ok = mods_unpack_zip(u->zip.c_str(), id, sizeof id, why, sizeof why);
+    bool updated = false;
+    bool ok = mods_unpack_zip(u->zip.c_str(), id, sizeof id, &updated, why, sizeof why);
     if (u->copy) remove(u->zip.c_str());
     delete u;
     pthread_mutex_lock(&g_pick_lock);
-    g_unpack_ok = ok;
+    g_unpack_ok = ok, g_unpack_updated = updated;
     snprintf(g_unpack_id, sizeof g_unpack_id, "%s", id);
     snprintf(g_unpack_why, sizeof g_unpack_why, "%s", why);
     g_unpacking = false, g_unpacked = true;
@@ -113,7 +114,7 @@ static bool zip_step(void) {
     std::string zip;
     bool copy = g_picked_copy;
     if (!g_picked.empty() && !g_unpacking) zip.swap(g_picked), g_unpacking = true;
-    bool done = g_unpacked, ok = g_unpack_ok, busy = g_unpacking || g_copying;
+    bool done = g_unpacked, ok = g_unpack_ok, updated = g_unpack_updated, busy = g_unpacking || g_copying;
     std::string id = g_unpack_id, why = g_unpack_why;
     g_unpacked = false;
     pthread_mutex_unlock(&g_pick_lock);
@@ -131,9 +132,10 @@ static bool zip_step(void) {
         }
     }
     if (done) {
-        if (ok) mods_put_first(id.c_str());
+        if (ok && !updated) mods_put_first(id.c_str());
+        else mods_scan();  // (updated: its place in the list and on / off kept)
         g_note_bad = !ok;
-        g_note = ok ? L("Mod added.") : L(why.c_str());
+        g_note = ok ? updated ? L("Mod updated.") : L("Mod added.") : L(why.c_str());
         g_sel = -1;
     }
     return busy;
@@ -304,7 +306,7 @@ bool mods_page_rows(SDL_Window *win) {
     opt_section("Add");
     if (adding) opt_disable_next();
     if (opt_action("Add mod...", adding ? LN("Working...") : "", "Pick a mod's .zip. It's added at the top of the list, "
-                   "turned on.", true)) {
+                   "turned on. A new version of a mod you have takes the old one's place.", true)) {
 #ifdef __ANDROID__
         (void)win;
         if (!android_pick_mod_zip(picked_copying, picked_android)) g_note_bad = true, g_note = L("The file picker couldn't open.");
