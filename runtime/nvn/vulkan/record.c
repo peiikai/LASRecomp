@@ -53,6 +53,7 @@
 
 #include "../../platform.h"
 #include "../rqueue.h"
+#include "decode_pool.h"
 #include "vk_fence_seq.h"
 
 // ================================================================== the ring
@@ -585,12 +586,18 @@ typedef struct {
     VkSemaphoreSubmitInfo wait, sig[2];
     uint32_t ncb, nwait, nsig;
     uint64_t seq;
+    DecodeGroup *decodes;  // textures still being decoded into memory this submission copies from
 } SubmitArgs;
 static void submit_run(const void *p) {
     const SubmitArgs *a = p;
     VkSubmitInfo2 si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = a->ncb, .pCommandBufferInfos = a->cbs,
                         .signalSemaphoreInfoCount = a->nsig, .pSignalSemaphoreInfos = a->sig,
                         .waitSemaphoreInfoCount = a->nwait, .pWaitSemaphoreInfos = &a->wait};
+    if (a->decodes) {
+        rq_watch("ASTC decode", a->seq);
+        decode_pool_wait(a->decodes);
+        rq_watch(NULL, 0);
+    }
     uint64_t t0 = NOW();
     rq_watch("vkQueueSubmit2", a->seq);  // (a hang dump names it)
     VkResult r = vkQueueSubmit2(g_vk.queue, 1, &si, fseq.on ? fseq_fence(a->seq) : VK_NULL_HANDLE);
@@ -612,7 +619,8 @@ static void submit_run(const void *p) {
     }
 }
 void rec_QueueSubmit2(const VkSubmitInfo2 *si, uint64_t seq) {
-    SubmitArgs a = {.ncb = si->commandBufferInfoCount, .nwait = si->waitSemaphoreInfoCount, .nsig = si->signalSemaphoreInfoCount, .seq = seq};
+    SubmitArgs a = {.ncb = si->commandBufferInfoCount, .nwait = si->waitSemaphoreInfoCount, .nsig = si->signalSemaphoreInfoCount, .seq = seq,
+                    .decodes = decode_pool_take()};
     if (a.ncb > 2 || a.nwait > 1 || a.nsig > 2 || si->pNext) FATAL("[vk] recorder: a submission it can't carry\n");
     for (uint32_t i = 0; i < a.ncb; i++) a.cbs[i] = si->pCommandBufferInfos[i];
     if (a.nwait) a.wait = si->pWaitSemaphoreInfos[0];

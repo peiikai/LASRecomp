@@ -239,6 +239,11 @@ jobs:
         run: |
           clang -std=gnu11 -O1 -pthread tools/test_vk_fence_seq.c -o build/test-vk-fence-seq
           build/test-vk-fence-seq
+      - name: ASTC decode threads
+        run: |
+          clang -std=gnu11 -O2 -Wall -Wextra -pthread -I"$HOME/sdl3/include" tools/test_decode_pool.c runtime/nvn/astc.c -o build/test-decode-pool
+          build/test-decode-pool
+          LARECOMP_ASTC_THREADS=0 build/test-decode-pool
       - name: Shader translator instruction semantics
         run: tools/test_translate_ops.sh
       - name: Shader translator control flow (MSL, GLSL, structured GLSL)
