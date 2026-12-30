@@ -117,9 +117,8 @@ static bool refuse_all(const Mod *m, ModsLangCheck *c) {
 
 static void *update_race(void *arg) {
     char id[256], w[256];
-    bool updated;
     (void)arg;
-    mods_unpack_zip("race.zip", id, sizeof id, &updated, w, sizeof w);
+    mods_unpack_zip("race.zip", id, sizeof id, w, sizeof w);
     return NULL;
 }
 static void sleep_a_bit(int i) {  // (0 to 12 ms, to meet the swap at different points)
@@ -216,10 +215,11 @@ int main(void) {
         CHECK(exists("mods/Cool Mod/romfs/region_common/w2.bin") && !exists("mods/Cool Mod/romfs/region_common/w.bin"),
               "the new version's files only");
         CHECK(!exists("mods/.old") && !exists("mods/.adding"), "nothing left over");
-        // refused, the mod that's there untouched: another mod by its name, by its files, a zip that can't be unpacked
+        // the mod that's there untouched: another mod's name, no name (asked, answered Cancel: no message), a zip that
+        // can't be unpacked
         const char *const no[] = {"named.zip", "nofiles.zip", "badzip.zip", "noname.zip"};
         for (int i = 0; i < 4; i++) {
-            CHECK(!mods_add_zip(no[i], why, sizeof why) && (i == 2 || strstr(why, "already there")), "%s refused: %s",
+            CHECK(!mods_add_zip(no[i], why, sizeof why) && !strcmp(why, i == 2 ? "Couldn't unpack the zip." : ""), "%s refused: %s",
                   no[i], why);
             mods_scan();
             CHECK(find("Cool Mod") == 1 && !strcmp(mods_at(1)->version, "2") && !exists("mods/.old") &&
@@ -252,6 +252,7 @@ int main(void) {
         CHECK(mods_add_zip("good2.zip", why, sizeof why) && find("Cool Mod") == 1, "then it works: %s", why);
         // the name stored another way (e + accent, the zip has one letter): the same folder on macOS, its place kept
         put("mods/Cafe\xcc\x81/romfs/region_common/k.bin", "old");
+        put("mods/Cafe\xcc\x81/mod.json", "{\"name\": \"Accent\"}");
         mods_scan();
         int at = find("Cafe\xcc\x81");
         mods_set_on(at, false);
@@ -279,6 +280,35 @@ int main(void) {
         mods_scan();
         mods_put_first("Cool Mod");
     }
+    {  // two mods from emulators, both in a folder named after the program ID: the player is asked
+        const char *one = "mods/0100000000000000/romfs/region_common/w.bin", *two = "mods/0100000000000000 2/romfs/region_common/w.bin";
+        char id[256];
+        CHECK(mods_add_zip("0100000000000000.zip", why, sizeof why) && !strcmp(slurp(one), "one"), "the first: %s", why);
+        CHECK(mods_unpack_zip("other.zip", id, sizeof id, why, sizeof why) == MODS_ASK && !strcmp(id, "0100000000000000") &&
+              !strcmp(slurp(one), "one"), "asked, nothing changed yet: %s", why);
+        CHECK(mods_unpack_answer(MODS_KEEP_BOTH, id, sizeof id, why, sizeof why) == MODS_ADDED &&
+              !strcmp(id, "0100000000000000 2") && !strcmp(slurp(one), "one") && !strcmp(slurp(two), "two") &&
+              !exists("mods/.adding"), "keep both: %s %s", id, why);
+        CHECK(mods_unpack_zip("other.zip", id, sizeof id, why, sizeof why) == MODS_ASK &&
+              mods_unpack_answer(MODS_KEEP_BOTH, id, sizeof id, why, sizeof why) == MODS_ADDED &&
+              !strcmp(id, "0100000000000000 3"), "and a third: %s %s", id, why);
+        CHECK(mods_unpack_zip("other.zip", id, sizeof id, why, sizeof why) == MODS_ASK &&
+              mods_unpack_answer(MODS_REPLACE, id, sizeof id, why, sizeof why) == MODS_UPDATED &&
+              !strcmp(id, "0100000000000000") && !strcmp(slurp(one), "two") && !exists("mods/.old") && !exists("mods/.adding"),
+              "replace: %s %s", id, why);
+        CHECK(mods_unpack_answer(MODS_REPLACE, id, sizeof id, why, sizeof why) == MODS_FAILED, "nothing left to answer");
+        // the game started, or the page opened again, with the question up: nothing changed
+        CHECK(mods_unpack_zip("0100000000000000.zip", id, sizeof id, why, sizeof why) == MODS_ASK, "asked again");
+        mods_clean_adding();
+        CHECK(mods_unpack_answer(MODS_REPLACE, id, sizeof id, why, sizeof why) == MODS_FAILED && !strcmp(slurp(one), "two") &&
+              !exists("mods/.adding"), "cleared: %s", why);
+        mods_scan();
+        for (int i; (i = find("0100000000000000")) >= 0 || (i = find("0100000000000000 2")) >= 0 ||
+                    (i = find("0100000000000000 3")) >= 0;) if (!mods_remove(i)) break;
+    }
+    CHECK(mods_add_zip("long.zip", why, sizeof why) && !strncmp(mods_at(0)->id, "Long P", 6) && mods_at(0)->files == 1,
+          "long.zip (258 characters on Windows): %s", why);
+    mods_remove(0);
     CHECK(mods_add_zip("flat.zip", why, sizeof why) && exists("mods/flat/romfs/region_common/v.bin"), "flat.zip: %s",
           why);
     CHECK(!mods_add_zip("empty.zip", why, sizeof why) && strstr(why, "No romfs"), "empty.zip: %s", why);
@@ -310,13 +340,19 @@ int main(void) {
     {  // Windows' path limit (a stand-in limit here): a shorter folder name, or refused when even that can't fit
         char cwd[1024], lim[32];
         size_t root = getcwd(cwd, sizeof cwd) ? strlen(cwd) : 0;
-        snprintf(lim, sizeof lim, "LARECOMP_TEST_PATH_LIMIT=%zu", root + 1 + 4 + 1 + 1 + 25 + 10);  // (romfs/...p.bin)
+        snprintf(lim, sizeof lim, "LARECOMP_TEST_PATH_LIMIT=%zu", root + 1 + 4 + 1 + 1 + 25 + 16);  // (romfs/...p.bin)
         putenv(lim);
         CHECK(mods_add_zip("a very long mod name here.zip", why, sizeof why), "long name shortened: %s", why);
         bool shortened = false;
         for (int i = 0; i < mods_count(); i++)
-            if (!strncmp(mods_at(i)->id, "a very", 6) && strlen(mods_at(i)->id) < 10) shortened = true;
+            if (!strncmp(mods_at(i)->id, "a very", 6) && strlen(mods_at(i)->id) < 16) shortened = true;
         CHECK(shortened, "the folder name fits the limit");
+        {  // the shortened name again: asked, and the second one's fits too
+            char id[256];
+            CHECK(mods_unpack_zip("a very long mod name here.zip", id, sizeof id, why, sizeof why) == MODS_ASK &&
+                  mods_unpack_answer(MODS_KEEP_BOTH, id, sizeof id, why, sizeof why) == MODS_ADDED && strlen(id) < 16 &&
+                  !strcmp(id + strlen(id) - 2, " 2"), "a second shortened name: '%s' %s", id, why);
+        }
         CHECK(!mods_add_zip("deep.zip", why, sizeof why) && !exists("mods/deep"), "deep.zip refused: %s", why);
         putenv((char *)"LARECOMP_TEST_PATH_LIMIT=0");
     }

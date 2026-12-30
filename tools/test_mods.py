@@ -34,8 +34,10 @@ def zips(scratch):
             ('named', 'Cool Mod', {'romfs/region_common/w2.bin': 'n', 'mod.json': '{"name": "Another Mod"}'}),
             ('nofiles', 'Cool Mod', {'romfs/region_common/other.bin': 'n'}),
             ('noname', 'Cool Mod', {'mod.json': '{"version": "9"}'}),
-            ('accent', 'Caf\u00e9', {'romfs/region_common/k.bin': 'new'}),
-            ('race', 'race', {f'romfs/region_common/r{i}.bin': 'new' for i in range(60)}),
+            ('accent', 'Caf\u00e9', {'romfs/region_common/k.bin': 'new', 'mod.json': '{"name": "Accent"}'}),
+            ('race', 'race', {'mod.json': '{"name": "Race"}', **{f'romfs/region_common/r{i}.bin': 'new' for i in range(60)}}),
+            ('0100000000000000', '0100000000000000', {'romfs/region_common/w.bin': 'one'}),
+            ('other', '0100000000000000', {'romfs/region_common/w.bin': 'two'}),
             ('badzip', 'Cool Mod', {'romfs/region_common/w2.bin': 'b', '../out.bin': 'no'})]:
         with zipfile.ZipFile(scratch / f'{name}.zip', 'w') as z:
             for f, text in files.items():
@@ -56,6 +58,10 @@ def zips(scratch):
         z.writestr('romfs/region_common/p.bin', 'p')
     with zipfile.ZipFile(scratch / 'deep.zip', 'w') as z:
         z.writestr('romfs/' + 'd' * 120 + '/p.bin', 'p')
+    # as long as Windows takes once it's in place (258 characters), longer while it's unpacked if that adds any
+    name = 'n' * max(8, 258 - len(str(scratch)) - len('/mods/Long Path Mod/romfs/region_common/'))
+    with zipfile.ZipFile(scratch / 'long.zip', 'w') as z:
+        z.writestr('Long Path Mod/romfs/region_common/' + name, 'l')
     with zipfile.ZipFile(scratch / 'evil.zip', 'w') as z:
         z.writestr('romfs/region_common/ok.bin', 'ok')
         z.writestr('../escaped.bin', 'no')

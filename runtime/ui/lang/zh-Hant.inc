@@ -2334,7 +2334,8 @@
 {"Mods are folders in here. Changes take effect the next time the game starts.", "模組就是這裡的資料夾。變更會在下次啟動遊戲時生效。"},
 {"Couldn't unpack the zip.", "無法解壓縮 zip。"},
 {"No romfs folder in this zip.", "此 zip 中沒有 romfs 資料夾。"},
-{"A mod with this name is already there.", "已有同名模組。"},
+{"Keep both", "兩者都保留"},
+{"You already have this mod, or another one whose folder has the same name. Replace deletes the one you have and puts the zip's in its place. Keep both adds the zip's as another mod.", "你已有此模組，或另一個資料夾同名的模組。「取代」會刪除現有的模組，並將 zip 中的模組放在它的位置。「兩者都保留」會將 zip 中的模組作為另一個模組加入。"},
 {"Couldn't add the mod.", "無法新增模組。"},
 // saves manager: one list to tick, saves placed in their own slots
 {"There are no saves of this game in those files.", "這些檔案中沒有本遊戲的存檔。"},

@@ -68,16 +68,23 @@ void mods_set_on(int i, bool on);
 void mods_move(int i, int dir);  // up (-1) / down (+1)
 bool mods_remove(int i);         // deletes the mod's folder
 // A mod from a .zip: unpacked into mods/<the zip's name, or its one folder's>/ (id: that folder's name). Files
-// only, no list: any thread (the Mods page runs it on its own, a big mod takes a while). false: why says why.
-// A mod that is there already is replaced by the zip's version (updated: true; its order.txt line stays, so its place
-// and on / off do too), unless it looks like a different mod with the same folder name: refused.
-bool mods_unpack_zip(const char *zip, char *id, size_t id_cap, bool *updated, char *why, size_t why_size);
+// only, no list: any thread (the Mods page runs it on its own, a big mod takes a while). MODS_FAILED: why says why.
+// A mod that is there already is replaced by the zip's version when both have the same name in their mod.json
+// (MODS_UPDATED: its order.txt line stays, so its place and on / off do too). With no such names its folder's name says
+// little ("romfs.zip" from two places): MODS_ASK, id is the mod that's there, and the zip's files wait for
+// mods_unpack_answer (until the next import or mods_clean_adding).
+typedef enum { MODS_FAILED, MODS_ADDED, MODS_UPDATED, MODS_ASK } ModsImport;
+ModsImport mods_unpack_zip(const char *zip, char *id, size_t id_cap, char *why, size_t why_size);
+// The answer: nothing changed (MODS_FAILED, why ""), the mod that's there replaced, or the zip's beside it with a number
+// after its folder's name. Any thread, as above.
+typedef enum { MODS_CANCEL, MODS_KEEP_BOTH, MODS_REPLACE } ModsAnswer;
+ModsImport mods_unpack_answer(ModsAnswer a, char *id, size_t id_cap, char *why, size_t why_size);
 // That mod on, at the top of the list.
 void mods_put_first(const char *id);
 // What an import the app was closed during left: its folder removed, a mod it was replacing put back. Not while an
 // import runs.
 void mods_clean_adding(void);
-// Both at once (tests).
+// Unpacked and in the list at once, a question answered with Cancel (tests).
 bool mods_add_zip(const char *zip, char *why, size_t why_size);
 
 // The game version a mod's "game" entry is checked against ("1.0.0", "1.0.1"...; NULL: not known, every mod loads).
