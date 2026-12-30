@@ -213,6 +213,7 @@ static inline bool same_line(float a, float b, float tol) {
     return (d < 0.0f ? -d : d) <= tol;
 }
 
+static bool is_dialogue(const TextBox* tb);
 static bool is_sticky(const TextBox* tb);
 static bool looks_like_prose(const u16* s, u32 len);
 
@@ -312,6 +313,15 @@ static void move_record(DispBuf* b, u32 rec, float dx, bool flip) {
     if (flip) { float t = a.u0; a.u0 = a.u1; a.u1 = t; }
 }
 
+// Only dots, digits, icons and the like: no left-to-right letter, not in an inserted name either.
+static bool no_ltr_letter(const ThreadLog* L) {
+    for (int i = 0; i < L->n; ++i) {
+        u32 c = L->g[i].code;
+        if (bidi_class(c) == rtl::L && (c < 0xE000 || c > 0xF8FF)) return false;
+    }
+    return true;
+}
+
 static void reorder(ThreadLog* L, DispBuf* buf, const u16* str, s32 len) {
     L->nlines = 0;
     L->has_rtl = 0;
@@ -326,6 +336,8 @@ static void reorder(ThreadLog* L, DispBuf* buf, const u16* str, s32 len) {
     // sequence would be reversed inside Arabic text.
     if (str) for (int i = 0; i < n; ++i) if (!in_string(L->g[i].at, str, len)) codes[i] = 'A';
     for (int i = 0; i < n; ++i) if (is_rtl_char(codes[i])) { L->has_rtl = 1; break; }
+    // A silent "..." or a "1, 2, 3!" in a dialogue goes with the text around it
+    if (L->tb && L->tb->disp == buf && is_dialogue(L->tb) && no_ltr_letter(L)) L->has_rtl = 1;
     if (!L->has_rtl) return;
     // Paragraph direction: first strong character of the string's own glyphs (button icons and inserted
     // names printed through nested calls come from other strings and must not decide it).
@@ -456,7 +468,14 @@ static const TextBox** sticky_slot(const TextBox* tb, const TextBox* v) {
     return nullptr;
 }
 
+// A message box whose text the game starts at the left (T_Mes_00). In a right-to-left language everything in it starts at
+// the right: a first line like "But..." is no prose by itself, just as "Saving..." isn't, which is a label and stays.
+static bool is_dialogue(const TextBox* tb) {
+    return (tb->flags2 & 3) == 1 && !strncmp(tb->name, "T_Mes_", 6);
+}
+
 static bool is_sticky(const TextBox* tb) {
+    if (is_dialogue(tb)) return true;
     std::lock_guard<std::mutex> lock(sticky_mutex);
     return sticky_slot(tb, tb);
 }

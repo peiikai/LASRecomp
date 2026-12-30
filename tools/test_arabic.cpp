@@ -87,6 +87,8 @@ static void check_passthrough() {
     box.text = text;
     box.disp = &buf;
     box.text_len = sizeof text / sizeof *text - 1;
+    box.flags2 = 1;
+    strcpy(box.name, "T_Mes_00");
     unsigned char layout[sizeof glyphs];
     memcpy(layout, glyphs, sizeof glyphs);
     Cpu c = {};
@@ -262,6 +264,50 @@ int main() {
     strcpy(box.name, "T_Mes_00");
     draw(shout, 3, kNoLimit);
     assert(attrs[0].x == 4 && attrs[2].x == 2);
+
+    // The first line in a new dialogue box starts at the right, whatever it ends with. Labels, text the game centres and
+    // left-to-right text stay.
+    auto first = [&](const char *pane, std::vector<u16> text) {
+        strcpy(box.name, pane);
+        buf.count = 0;
+        draw(text.data(), text.size(), kNoLimit);
+        return attrs[0].x;
+    };
+    box.width = 10;
+    for (std::vector<u16> end : {std::vector<u16>{'.', '.', '.'}, {0x2026}, {'.', '.', '.', 0xbb}, {'.', '.', '.', '"'},
+                                 {'.', '.', '.', ')'}, {0x266a}, {0x60c}, {'-'}, {0x628}}) {
+        std::vector<u16> line = {0x628, 0x628};
+        line.insert(line.end(), end.begin(), end.end());
+        float left = line.size() - 1;
+        assert(first("T_Mes_00", line) == 9 && attrs[1].x == 8);
+        assert(first("T_Info_00", line) == left);
+        box.flags2 = 0;
+        assert(first("T_Mes_01", line) == left);
+        box.flags2 = 1;
+    }
+    assert(first("T_Mes_00", {'.', '.', '.'}) == 9 && attrs[2].x == 7);  // silence has no direction of its own
+    assert(first("T_Mes_00", {'.', '.', '!'}) == 9 && attrs[2].x == 7);
+    assert(first("T_Info_00", {'.', '.', '.'}) == 0);
+    // Nor have digits: "1، 2, 12:30!" is read from the right, each number and time as it is
+    std::vector<u16> count = {'1', 0x60c, ' ', '2', ',', ' ', '1', '2', ':', '3', '0', '!'};
+    assert(first("T_Mes_00", count) == 9 && attrs[1].x == 8 && attrs[3].x == 6 && attrs[4].x == 5);
+    assert(attrs[6].x == -1 && attrs[7].x == 0 && attrs[8].x == 1 && attrs[10].x == 3 && attrs[11].x == -2);
+    assert(first("T_Info_00", count) == 0 && attrs[11].x == 11);
+    // Icons move, but keep their order
+    assert(first("T_Mes_00", {0xe0e0, 0xe0e1, '.'}) == 7 && attrs[1].x == 8 && attrs[2].x == 9);
+    // A drawing of digits and icons that the game centres stays
+    box.flags2 = 0;
+    assert(first("T_Mes_01", {'3', 0xe0e0, ' ', '4', 0xe0e1, '\n', '2', 0xe0e2}) == 0 && attrs[4].x == 4 && attrs[6].x == 1);
+    box.flags2 = 1;
+    for (std::vector<u16> line : {std::vector<u16>{'a', 'b', '.', '.', '.'}, {'.', '.', 'a'}, {'1', '2', ' ', 'a'}, {0xe0e0, 'a'}})
+        assert(first("T_Mes_00", line) == 0 && attrs[line.size() - 1].x == line.size() - 1);
+    // and a line that is too long is wrapped there, as later ones are
+    box.width = 4;
+    first("T_Info_00", {0x628, 0x628, ' ', 0x628, '.', '.', '.'});
+    assert(passes == 1);
+    assert(first("T_Mes_00", {0x628, 0x628, ' ', 0x628, '.', '.', '.'}) == 3 && passes == 2);
+    box.width = 5;
+    strcpy(box.name, "T_Info_00");
 
     // A pane with an effect cuts off what lies outside. Slanted glyphs, whose tops lean out by 1 and bottoms by 0.5
     // here, stay inside; the line breaks and any other pane are as before.
