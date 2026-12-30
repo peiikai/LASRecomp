@@ -132,8 +132,8 @@ static bool zip_step(void) {
         }
     }
     if (done) {
-        if (ok && updated) mods_scan();  // (its place in the list and on / off kept)
-        else if (ok) mods_put_first(id.c_str());
+        if (ok && !updated) mods_put_first(id.c_str());
+        else mods_scan();  // (updated: its place in the list and on / off kept)
         g_note_bad = !ok;
         g_note = ok ? updated ? L("Mod updated.") : L("Mod added.") : L(why.c_str());
         g_sel = -1;

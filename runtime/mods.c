@@ -641,9 +641,11 @@ bool mods_remove(int i) {
     if (i < 0 || i >= g_nmods) return false;
     char p[1100];
     snprintf(p, sizeof p, MODS_DIR "/%s", g_mods[i].id);
+    pthread_mutex_lock(&g_swap_lock);  // (an update of this mod moving in meanwhile: its new files would be deleted too)
     bool ok = plat_remove_tree(p);
     LOG("[mods] removed %s%s\n", g_mods[i].id, ok ? "" : " (failed)");
-    mods_scan();
+    scan_locked();
+    pthread_mutex_unlock(&g_swap_lock);
     write_order();
     return ok;
 }
@@ -661,6 +663,7 @@ static void put_old_back(void) {
         if (strcmp(nm, ".") && strcmp(nm, "..")) names_add(&ids, nm);
     dir_close(&d);
     bool kept = false;
+    pthread_mutex_lock(&g_swap_lock);
     for (int i = 0; i < ids.n; i++) {
         char old[1100], to[1100];
         snprintf(old, sizeof old, OLD "/%s", ids.v[i]);
@@ -670,6 +673,7 @@ static void put_old_back(void) {
         LOG("[mods] %s: its update didn't finish, the old version %s\n", ids.v[i], ok ? "is back" : "couldn't be put back");
         if (!ok) kept = true;  // (tried again at the next start, not deleted)
     }
+    pthread_mutex_unlock(&g_swap_lock);
     names_free(&ids);
     if (!kept) plat_remove_tree(OLD);
 }
@@ -761,28 +765,42 @@ static bool rename_dir(const char *from, const char *to) {
     }
 }
 
-// The folder in mods/ called `name`, spelled as it is there (macOS and Windows ignore case: "cool mod" is "Cool Mod",
-// the name its order.txt line has). false: there is none.
+// The folder in mods/ called `name`, spelled as it is there, the way its order.txt line has it. macOS and Windows
+// ignore case ("cool mod" is "Cool Mod"), and macOS how an accent or a Korean syllable is stored, so the file system
+// says which folder it is. false: there is none.
 static bool find_mod_dir(const char *name, char *out, size_t cap) {
     char p[1100];
     snprintf(p, sizeof p, MODS_DIR "/%s", name);
     if (!is_dir(p)) return false;
     snprintf(out, cap, "%s", name);
+#ifdef _WIN32
+    wchar_t w[2048];
+    char real[1024];
+    WIN32_FIND_DATAW fd;
+    if (MultiByteToWideChar(CP_UTF8, 0, p, -1, w, 2048) <= 0) return true;
+    HANDLE h = FindFirstFileExW(w, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    FindClose(h);
+    if (WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, real, sizeof real, NULL, NULL) > 0 && strlen(real) < cap)
+        snprintf(out, cap, "%s", real);
+#else
+    struct stat want, sb;
     ModDir d;
-    if (!dir_open(&d, MODS_DIR)) return true;
-    bool exact = false;
-    char other[sizeof g_mods->id] = "";
-    for (const char *nm; !exact && (nm = dir_next(&d));) {
-        if (!strcmp(nm, name)) exact = true;
-        else if (same_ci(nm, name) && strlen(nm) < sizeof other) snprintf(other, sizeof other, "%s", nm);
+    if (stat(p, &want) || !dir_open(&d, MODS_DIR)) return true;
+    for (const char *nm; (nm = dir_next(&d));) {
+        if (!strcmp(nm, name)) { snprintf(out, cap, "%s", name); break; }
+        if (nm[0] == '.' || strlen(nm) >= cap) continue;
+        snprintf(p, sizeof p, MODS_DIR "/%s", nm);
+        if (!stat(p, &sb) && sb.st_dev == want.st_dev && sb.st_ino == want.st_ino) snprintf(out, cap, "%s", nm);
     }
     dir_close(&d);
-    if (!exact && other[0]) snprintf(out, cap, "%s", other);
+#endif
     return true;
 }
 
 // Whether the mod in dir `a` is another version of the one in dir `b`, not a different mod whose folder happens to have
-// the same name ("romfs.zip" from two places): their mod.json names when both have one, else a file both replace.
+// the same name ("romfs.zip" from two places): their mod.json names when both have one, else a file both replace
+// (neither: refused, the old folder would be deleted on a guess).
 static bool same_mod(const char *a, const char *b) {
     Mod *m = calloc(2, sizeof *m);
     if (!m) return false;
@@ -796,10 +814,7 @@ static bool same_mod(const char *a, const char *b) {
     }
     bool same = false;
     if (m[0].name[0] && m[1].name[0]) same = !strcmp(m[0].name, m[1].name);
-    else {
-        same = !fs[0].n || !fs[1].n;  // (nothing to tell them apart by: one that changes nothing)
-        for (int k = 0; k < fs[0].n && !same; k++) same = names_has(&fs[1], fs[0].v[k]);
-    }
+    else for (int k = 0; k < fs[0].n && fs[1].n && !same; k++) same = names_has(&fs[1], fs[0].v[k]);
     names_free(&fs[0]), names_free(&fs[1]);
     free(m);
     return same;

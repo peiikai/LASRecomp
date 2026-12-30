@@ -18,6 +18,8 @@
 #endif
 
 #include "mods.h"
+#include <pthread.h>
+#include <time.h>
 
 // ---- what mods.c takes from the runtime
 char rt_mods_on[512];
@@ -113,6 +115,18 @@ static bool refuse_all(const Mod *m, ModsLangCheck *c) {
     return false;
 }
 
+static void *update_race(void *arg) {
+    char id[256], w[256];
+    bool updated;
+    (void)arg;
+    mods_unpack_zip("race.zip", id, sizeof id, &updated, w, sizeof w);
+    return NULL;
+}
+static void sleep_a_bit(int i) {  // (0 to 12 ms, to meet the swap at different points)
+    struct timespec ts = {0, i * 200000L};
+    nanosleep(&ts, NULL);
+}
+
 int main(void) {
     mods_scan();
     CHECK(mods_count() == 0, "no mods folder: %d mods", mods_count());
@@ -203,8 +217,8 @@ int main(void) {
               "the new version's files only");
         CHECK(!exists("mods/.old") && !exists("mods/.adding"), "nothing left over");
         // refused, the mod that's there untouched: another mod by its name, by its files, a zip that can't be unpacked
-        const char *const no[] = {"named.zip", "nofiles.zip", "badzip.zip"};
-        for (int i = 0; i < 3; i++) {
+        const char *const no[] = {"named.zip", "nofiles.zip", "badzip.zip", "noname.zip"};
+        for (int i = 0; i < 4; i++) {
             CHECK(!mods_add_zip(no[i], why, sizeof why) && (i == 2 || strstr(why, "already there")), "%s refused: %s",
                   no[i], why);
             mods_scan();
@@ -236,6 +250,32 @@ int main(void) {
         CHECK(mods_count() == n && find("Cool Mod") == 1 && !mods_at(1)->on && exists("mods/Cool Mod/mod.json") &&
               !exists("mods/.old") && !exists("mods/.adding"), "a failed update changes nothing");
         CHECK(mods_add_zip("good2.zip", why, sizeof why) && find("Cool Mod") == 1, "then it works: %s", why);
+        // the name stored another way (e + accent, the zip has one letter): the same folder on macOS, its place kept
+        put("mods/Cafe\xcc\x81/romfs/region_common/k.bin", "old");
+        mods_scan();
+        int at = find("Cafe\xcc\x81");
+        mods_set_on(at, false);
+        if (exists("mods/Caf\xc3\xa9")) {
+            CHECK(mods_add_zip("accent.zip", why, sizeof why), "accent.zip: %s", why);
+            CHECK(find("Cafe\xcc\x81") == at && !mods_at(at)->on &&
+                  !strcmp(slurp("mods/Cafe\xcc\x81/romfs/region_common/k.bin"), "new"), "accent.zip in its place, off");
+        }
+        mods_remove(at);
+        // Remove pressed while an update of the same mod runs: afterwards it's gone or whole, never half deleted
+        int half = 0;
+        for (int i = 0; i < 60; i++) {
+            CHECK(mods_add_zip("race.zip", why, sizeof why), "race.zip: %s", why);
+            pthread_t t;
+            CHECK(!pthread_create(&t, NULL, update_race, NULL), "thread");
+            sleep_a_bit(i);
+            mods_remove(find("race"));
+            pthread_join(t, NULL);
+            mods_scan();
+            int at2 = find("race");
+            if (at2 >= 0 && mods_at(at2)->files != 60) half++;
+            if (at2 >= 0) mods_remove(at2);
+        }
+        CHECK(!half, "removed during its update: half a mod left %d times of 60", half);
         mods_scan();
         mods_put_first("Cool Mod");
     }

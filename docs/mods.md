@@ -9,8 +9,9 @@ A mod changes files the game reads: textures, models, music, text. You set mods 
   folder). It goes to the top of the list, turned on. On Android, iPhone and iPad, Add mod... opens the system's
   file picker; the folder can also go into `mods` in the data folder by hand (see "Where files live" in the README).
 - **Update a mod:** add the new version's .zip the same way. It takes the old version's place in the list and stays on
-  or off as it was. The zip (or the one folder in it) has to have the same name as the mod's folder. With another name
-  it's added as a second mod: remove the old one then.
+  or off as it was. The whole folder is replaced, so changes you made in it yourself are gone. The zip (or the one
+  folder in it) has to have the same name as the mod's folder. With another name it's added as a second mod: remove
+  the old one then.
 - **Turn it on or off, or change the order:** pick the mod in the list. When two mods change the same file, the one
   higher in the list wins. The mod's description says which mods it overlaps with.
 - **Remove it:** pick the mod, then Remove. This deletes its folder.

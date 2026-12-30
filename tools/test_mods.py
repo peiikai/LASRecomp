@@ -33,6 +33,9 @@ def zips(scratch):
             ('good3', 'cool mod', {'romfs/region_common/w3.bin': 'w3', 'mod.json': '{"name": "Cool Mod", "version": "3"}'}),
             ('named', 'Cool Mod', {'romfs/region_common/w2.bin': 'n', 'mod.json': '{"name": "Another Mod"}'}),
             ('nofiles', 'Cool Mod', {'romfs/region_common/other.bin': 'n'}),
+            ('noname', 'Cool Mod', {'mod.json': '{"version": "9"}'}),
+            ('accent', 'Caf\u00e9', {'romfs/region_common/k.bin': 'new'}),
+            ('race', 'race', {f'romfs/region_common/r{i}.bin': 'new' for i in range(60)}),
             ('badzip', 'Cool Mod', {'romfs/region_common/w2.bin': 'b', '../out.bin': 'no'})]:
         with zipfile.ZipFile(scratch / f'{name}.zip', 'w') as z:
             for f, text in files.items():
