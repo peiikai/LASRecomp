@@ -2334,7 +2334,8 @@
 {"Mods are folders in here. Changes take effect the next time the game starts.", "MOD はこの中のフォルダです。変更は次にゲームを始めたときに反映されます。"},
 {"Couldn't unpack the zip.", "zip を展開できませんでした。"},
 {"No romfs folder in this zip.", "この zip には romfs フォルダがありません。"},
-{"A mod with this name is already there.", "同じ名前の MOD がすでにあります。"},
+{"Keep both", "両方残す"},
+{"You already have this mod, or another one whose folder has the same name. Replace deletes the one you have and puts the zip's in its place. Keep both adds the zip's as another mod.", "この MOD、または同じ名前のフォルダーの別の MOD がすでにあります。「置き換える」は今ある MOD を削除し、zip の MOD をその場所に入れます。「両方残す」は zip の MOD を別の MOD として追加します。"},
 {"Couldn't add the mod.", "MOD を追加できませんでした。"},
 // saves manager: one list to tick, saves placed in their own slots
 {"There are no saves of this game in those files.", "それらのファイルにこのゲームのセーブデータはありません。"},

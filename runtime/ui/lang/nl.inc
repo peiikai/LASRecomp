@@ -2334,7 +2334,8 @@
 {"Mods are folders in here. Changes take effect the next time the game starts.", "Mods zijn mappen hierin. Wijzigingen gelden vanaf de volgende keer dat het spel start."},
 {"Couldn't unpack the zip.", "De zip kon niet worden uitgepakt."},
 {"No romfs folder in this zip.", "Geen romfs-map in deze zip."},
-{"A mod with this name is already there.", "Er is al een mod met deze naam."},
+{"Keep both", "Beide houden"},
+{"You already have this mod, or another one whose folder has the same name. Replace deletes the one you have and puts the zip's in its place. Keep both adds the zip's as another mod.", "Je hebt deze mod al, of een andere met dezelfde mapnaam. Vervangen verwijdert de mod die je hebt en zet die uit de zip op zijn plaats. Beide houden voegt die uit de zip toe als een andere mod."},
 {"Couldn't add the mod.", "De mod kon niet worden toegevoegd."},
 // saves manager: one list to tick, saves placed in their own slots
 {"There are no saves of this game in those files.", "Er staan geen saves van dit spel in die bestanden."},

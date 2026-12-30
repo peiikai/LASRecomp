@@ -2334,7 +2334,8 @@
 {"Mods are folders in here. Changes take effect the next time the game starts.", "Моды — это папки здесь. Изменения вступят в силу при следующем запуске игры."},
 {"Couldn't unpack the zip.", "Не удалось распаковать zip."},
 {"No romfs folder in this zip.", "В этом zip нет папки romfs."},
-{"A mod with this name is already there.", "Мод с таким именем уже есть."},
+{"Keep both", "Оставить оба"},
+{"You already have this mod, or another one whose folder has the same name. Replace deletes the one you have and puts the zip's in its place. Keep both adds the zip's as another mod.", "У вас уже есть этот мод или другой, папка которого называется так же. «Заменить» удалит имеющийся мод и поставит на его место мод из zip. «Оставить оба» добавит мод из zip как ещё один."},
 {"Couldn't add the mod.", "Не удалось добавить мод."},
 // saves manager: one list to tick, saves placed in their own slots
 {"There are no saves of this game in those files.", "В этих файлах нет сохранений этой игры."},

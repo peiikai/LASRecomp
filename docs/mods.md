@@ -11,7 +11,8 @@ A mod changes files the game reads: textures, models, music, text. You set mods 
 - **Update a mod:** add the new version's .zip the same way. It takes the old version's place in the list and stays on
   or off as it was. The whole folder is replaced, so changes you made in it yourself are gone. The zip (or the one
   folder in it) has to have the same name as the mod's folder. With another name it's added as a second mod: remove
-  the old one then.
+  the old one then. If the mod doesn't say its name, or says another one, you're asked first: replace the mod you
+  have, or keep both.
 - **Turn it on or off, or change the order:** pick the mod in the list. When two mods change the same file, the one
   higher in the list wins. The mod's description says which mods it overlaps with.
 - **Remove it:** pick the mod, then Remove. This deletes its folder.
@@ -47,6 +48,8 @@ My Mod/
 
 - `name`: shown in the list. Without it, the folder's name is used. Names and descriptions can be in any language the menus
   have a font for, Arabic included (joined and right to left).
+  Keep it the same in every version of the mod, and put the version in `version`: that's how an update is recognised.
+  Keep the folder's name the same too.
 - `game`: the game versions the mod is made for. On any other version the mod is listed as "Not used" and isn't
   loaded. Leave it out if the mod works on every version.
 - `gameplay`: true if the mod changes how the game plays, not only how it looks or sounds.

@@ -2334,7 +2334,8 @@
 {"Mods are folders in here. Changes take effect the next time the game starts.", "Le mod sono cartelle qui dentro. Le modifiche valgono dal prossimo avvio del gioco."},
 {"Couldn't unpack the zip.", "Impossibile estrarre lo zip."},
 {"No romfs folder in this zip.", "Nessuna cartella romfs in questo zip."},
-{"A mod with this name is already there.", "C'è già una mod con questo nome."},
+{"Keep both", "Tieni entrambe"},
+{"You already have this mod, or another one whose folder has the same name. Replace deletes the one you have and puts the zip's in its place. Keep both adds the zip's as another mod.", "Hai già questa mod, o un'altra con una cartella dallo stesso nome. Sostituisci elimina quella che hai e mette al suo posto quella dello zip. Tieni entrambe aggiunge quella dello zip come un'altra mod."},
 {"Couldn't add the mod.", "Impossibile aggiungere la mod."},
 // saves manager: one list to tick, saves placed in their own slots
 {"There are no saves of this game in those files.", "In quei file non ci sono salvataggi di questo gioco."},

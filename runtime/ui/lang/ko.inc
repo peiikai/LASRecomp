@@ -2334,7 +2334,8 @@
 {"Mods are folders in here. Changes take effect the next time the game starts.", "모드는 이 안의 폴더입니다. 변경 사항은 다음에 게임을 시작할 때 적용됩니다."},
 {"Couldn't unpack the zip.", "zip을 풀 수 없습니다."},
 {"No romfs folder in this zip.", "이 zip에 romfs 폴더가 없습니다."},
-{"A mod with this name is already there.", "같은 이름의 모드가 이미 있습니다."},
+{"Keep both", "둘 다 유지"},
+{"You already have this mod, or another one whose folder has the same name. Replace deletes the one you have and puts the zip's in its place. Keep both adds the zip's as another mod.", "이 모드 또는 폴더 이름이 같은 다른 모드가 이미 있습니다. '덮어쓰기'는 기존 모드를 삭제하고 그 자리에 zip의 모드를 넣습니다. '둘 다 유지'는 zip의 모드를 다른 모드로 추가합니다."},
 {"Couldn't add the mod.", "모드를 추가할 수 없습니다."},
 // saves manager: one list to tick, saves placed in their own slots
 {"There are no saves of this game in those files.", "그 파일들에 이 게임의 저장 데이터가 없습니다."},
