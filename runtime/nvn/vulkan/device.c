@@ -398,7 +398,7 @@ static void pick_device(void) {
 }
 
 // The GPU's PCI-style vendor ID (0x5143 Qualcomm, 0x13B5 Arm, ...); 0 before a device is picked. Android's start
-// screen offers driver packages only on Adreno (runtime/ui/launcher.mm driver_rows).
+// screen describes the driver packages by it (runtime/ui/launcher.mm driver_rows).
 uint32_t vk_gpu_vendor(void) { return g_vk.phys ? g_vk.props.vendorID : 0; }
 // The GPU's name as its driver gives it ("Turnip Adreno (TM) 740"); "" before a device is picked. The FPS overlay
 // (exec.c) and Android's Vulkan driver row (launcher.mm driver_rows) show the same one.

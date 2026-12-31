@@ -126,8 +126,8 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
         snprintf(head, sizeof head, "Graphics driver error");
 #ifdef __ANDROID__
         snprintf(what, sizeof what, "ReAwakening needs a graphics driver with Vulkan 1.3, or 1.1 / 1.2 with the "
-                 "extensions. On Adreno GPUs a Turnip driver package can give it. If it keeps happening, please report "
-                 "it with the log file below.");
+                 "extensions. A driver package made for your GPU can give it (Turnip on Adreno, MaliSX2 or PanVK on "
+                 "Mali). If it keeps happening, please report it with the log file below.");
 #else
         snprintf(what, sizeof what, "ReAwakening needs a graphics driver with Vulkan 1.3: install the latest driver for "
                  "your GPU (NVIDIA, AMD or Intel). If it keeps happening, please report it with the log file below.");

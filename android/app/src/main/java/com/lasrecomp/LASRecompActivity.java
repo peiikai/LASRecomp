@@ -228,33 +228,21 @@ public class LASRecompActivity extends SDLActivity {
         }
     }
 
-    // A Snapdragon (Adreno) phone: driver packages (Turnip) exist only for those (runtime/ui/launcher.mm driver_rows).
-    // Read from the system, as the dialog below comes up before any GPU works: SOC_MANUFACTURER "QTI" (Android 12+),
-    // else the qcom hardware name (Retroid Pocket 5: QTI, SM8250, qcom).
-    private static boolean snapdragon() {
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            String m = android.os.Build.SOC_MANUFACTURER;
-            if (m != null && (m.equalsIgnoreCase("QTI") || m.toLowerCase().contains("qualcomm"))) return true;
-        }
-        return "qcom".equalsIgnoreCase(android.os.Build.HARDWARE);
-    }
-
     private void showDriverError(String extra) {
         String msg = dlgText + (extra != null ? "\n\n" + extra : "");
         android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("ReAwakening").setMessage(msg).setCancelable(false);
-        if (snapdragon())  // (elsewhere no package can help: Close, or back to the phone's own driver)
-            b.setPositiveButton("Choose a driver package", (d, w) -> {
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("*/*");
-                try {
-                    startActivityForResult(i, PICK_DRIVER_RECOVER);
-                } catch (Exception e) {
-                    Log.e(TAG, "file picker: " + e);
-                    showDriverError("The file picker couldn't open.");
-                }
-            });
+        b.setPositiveButton("Choose a driver package", (d, w) -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            try {
+                startActivityForResult(i, PICK_DRIVER_RECOVER);
+            } catch (Exception e) {
+                Log.e(TAG, "file picker: " + e);
+                showDriverError("The file picker couldn't open.");
+            }
+        });
         b.setNegativeButton(dlgRetry ? "Try again" : "Close", (d, w) -> {
             synchronized (dlgLock) { dlgDone = true; dlgLock.notifyAll(); }
         });
