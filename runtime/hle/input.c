@@ -43,6 +43,47 @@ static _Atomic uint64_t rumble_frame_ms;
 static uint16_t rumble_last_lo, rumble_last_hi;
 static uint64_t rumble_last_ms;
 static bool rumble_warned;
+#ifndef RUMBLE_DEVICE  // (the device's own motor, "Rumble on this device"; tools/test_rumble.c sets it on every platform)
+#ifdef __ANDROID__
+#define RUMBLE_DEVICE 1
+#else
+#define RUMBLE_DEVICE 0
+#endif
+#endif
+#if RUMBLE_DEVICE
+#include "../platform/android_storage.h"  // android_vibrate
+static bool rumble_device_on;
+// The game's rumble on the phone's (or handheld's) own motor, one motor for both: the stronger one, as an effect that
+// ends by itself like the controller's. on: it is the one to play it; send: a new value, or time to renew. From
+// LASRecompAndroid by mamcjr (MIT).
+static void rumble_device(bool on, bool send, uint16_t lo, uint16_t hi) {
+    int amp = lo > hi ? lo : hi;
+    if (on && amp) {
+        if (!send) return;
+        android_vibrate(amp * 254 / 65535 + 1, 250);
+        static bool said;
+        if (!said) said = true, LOG("[rumble] on this device's own motor\n");
+        rumble_device_on = true;
+    } else if (rumble_device_on) {  // (over, or a controller with motors took it)
+        android_vibrate(0, 0);
+        rumble_device_on = false;
+    }
+}
+#endif
+// The game's vibration graph has a new value every 5 ms. Android starts the motor again for each one, on a controller as
+// on the device, too short to get up to speed: there, a value plays at least this long, and the next one is the
+// strongest since. Elsewhere every change goes out at once.
+#ifndef RUMBLE_HOLD_MS
+#ifdef __ANDROID__
+#define RUMBLE_HOLD_MS 40
+#else
+#define RUMBLE_HOLD_MS 0
+#endif
+#endif
+static uint16_t rumble_peak_lo, rumble_peak_hi;
+static bool rumble_pad_motors(void) {
+    return pad && SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+}
 static _Atomic uint64_t rumble_pulse_until;  // a pulse of our own (input_rumble_pulse): until then, at least this
 static _Atomic uint32_t rumble_pulse_amp;    // (lo << 16 | hi)
 // A short rumble of our own (the Storm weather's thunder, runtime/nvn/weather.c): mixed in like the game's, with the
@@ -92,8 +133,9 @@ void input_rumble_poll(void) {
     // Renew SDL's 250 ms effect every 100 ms while frames are progressing.
     // A stalled render/UI thread therefore cannot leave an infinite effect.
     // This watchdog is a host policy, not a duration supplied by the game.
-    bool suppress = (now > last_frame && now - last_frame > 250) || !pad || host_test || !g_settings.rumble || menu_is_open() ||
-                    !SDL_GetKeyboardFocus();
+    bool device = RUMBLE_DEVICE && g_settings.rumble_phone && !rumble_pad_motors();
+    bool suppress = (now > last_frame && now - last_frame > 250) || (!pad && !device) || host_test || !g_settings.rumble ||
+                    menu_is_open() || !SDL_GetKeyboardFocus();
     SDL_LockSpinlock(&rumble_lock);
     if (suppress) memset(rumble_values, 0, sizeof rumble_values);
     else if (rumble_allowed) {
@@ -107,8 +149,21 @@ void input_rumble_poll(void) {
         if (pct > 0 && pct < 100) lo = (uint16_t)(lo * pct / 100), hi = (uint16_t)(hi * pct / 100);
     }
     SDL_UnlockSpinlock(&rumble_lock);
-    if (pad && (lo != rumble_last_lo || hi != rumble_last_hi ||
-                ((lo || hi) && now - rumble_last_ms >= 100))) {
+    if (suppress) rumble_peak_lo = rumble_peak_hi = 0;
+    else {
+        if (lo < rumble_peak_lo) lo = rumble_peak_lo;
+        if (hi < rumble_peak_hi) hi = rumble_peak_hi;
+        if (now - rumble_last_ms < RUMBLE_HOLD_MS) {
+            rumble_peak_lo = lo, rumble_peak_hi = hi;
+            lo = rumble_last_lo, hi = rumble_last_hi;
+        } else rumble_peak_lo = rumble_peak_hi = 0;
+    }
+    bool send = lo != rumble_last_lo || hi != rumble_last_hi || ((lo || hi) && now - rumble_last_ms >= 100);
+#if RUMBLE_DEVICE
+    rumble_device(device, send, lo, hi);
+    if (device && send) rumble_last_ms = now;
+#endif
+    if (pad && send) {
         if (!SDL_RumbleGamepad(pad, lo, hi, (lo || hi) ? 250 : 0) && !rumble_warned) {
             LOG("[rumble] unavailable: %s\n", SDL_GetError());
             rumble_warned = true;  // keyboard/non-rumble pads are still usable
@@ -121,6 +176,9 @@ void input_rumble_stop(void) {  // UI thread: also called before normal app exit
     rumble_clear();
     atomic_store(&rumble_frame_ms, 0);
     if (pad) SDL_RumbleGamepad(pad, 0, 0, 0);
+#if RUMBLE_DEVICE
+    rumble_device(false, false, 0, 0);
+#endif
     rumble_last_lo = rumble_last_hi = 0;
 }
 RT_ON_RESET(input_rumble_reset) {

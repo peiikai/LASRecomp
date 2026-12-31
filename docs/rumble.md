@@ -27,6 +27,19 @@ normal exit clear/stop output. A render stall longer than 250 ms clears values;
 if the UI itself stalls, SDL's outstanding effect expires. These timings are
 host watchdog policy, not durations decoded from the game.
 
+## Android
+
+The game's vibration graph sends a new value every 5 ms. Android starts a motor again for each new value, through SDL's
+controller path and on the device's own motor alike: one bump was a new start every 6 ms or so, too short for a motor
+to get up to speed. On Android a value therefore plays for at least 40 ms (`RUMBLE_HOLD_MS` in `runtime/hle/input.c`), and
+the next one sent is the strongest since. A stop for the menu, focus or a stall still goes out at once.
+
+Settings > Controller > Rumble on this device (off by default, `rumble_phone` in `larecomp.ini`) plays the same values
+on the phone's or handheld's own motor while no controller is connected, or while the one connected has no motor that
+SDL can drive. It is one motor, so it gets the stronger of the two amplitudes, with the same Intensity, renewal and
+stops as a controller. It plays as a game's vibration (`USAGE_GAME`), not as touch feedback. The row is hidden on a
+device without a motor.
+
 ## Required timer fix
 
 The game's vibration graph uses a 5 ms TimerEvent. The kernel must return
@@ -47,7 +60,8 @@ build/test_sdl_rumble.exe
 
 The input/HID regression compiles the real bridge with a fake SDL sink and tests
 malformed requests, amplitude mapping/mixing, readback, permission, renewal,
-stop/stall, focus/menu, reconnect, unsupported output and reset. The SDL test
+stop/stall, focus/menu, reconnect, unsupported output, reset, the device's own motor and
+Android's shortest time for a value. The SDL test
 uses a virtual controller to verify amplitude, duration expiry and immediate
 stop; it never vibrates physical controllers. The kernel regression verifies
 timeout ownership and successful/contended wakeups. Assertions stay enabled
