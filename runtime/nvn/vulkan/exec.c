@@ -543,7 +543,63 @@ static void dl_note(const char *fmt, ...) {
     va_end(ap);
 }
 void vk_dl_note_upload(void *img, uint32_t w, uint32_t h, uint32_t lv) { dl_note("  upload %p %ux%u lv%u", img, w, h, lv); }
+// GPU breadcrumbs (g_vk.buffer_marker, device.c): AMD's Windows driver ends a GPU hang in a device loss with no fault
+// address (#1014: an RX 5700 XT, 5.8 s waits in Field at a steady 60 fps, then "No fault detected"), and the recorded
+// operations above say what the CPU queued, not what the GPU was on. Each marked operation gets a number; before it,
+// the GPU writes the number twice: as the command processor reaches it (top of pipe: bc_ptr[0]) and once everything
+// before it has finished (bottom of pipe: bc_ptr[1]). After a device loss the operation numbered bc_ptr[1] is the
+// oldest one not known to have finished - the hang is in it, in unmarked work right after it (copies, blits, the next
+// submission's uploads), or in what ran beside it up to bc_ptr[0].
+// LARECOMP_VK_BREADCRUMBS: 1 (the default where the driver has VK_AMD_buffer_marker) passes, dispatches and
+// submissions; 2 also each draw, with its shaders; 0 off.
+static int bc_level;
+static VkBuffer bc_buf;
+static VmaAllocation bc_alloc;
+static volatile uint32_t *bc_ptr;
+static uint32_t bc_n;  // (the render thread's: the operations marked so far)
+static char bc_ring[4096][120];
+static void bc_init(void) {
+    if (!g_vk.buffer_marker) return;
+    const char *e = getenv("LARECOMP_VK_BREADCRUMBS");
+    bc_level = e ? atoi(e) : 2;  // (test-1014-breadcrumbs: each draw too)
+    VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 256, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST, .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                  .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT};
+    VmaAllocationInfo info;
+    if (bc_level <= 0 || vmaCreateBuffer(g_vk.vma, &bi, &ai, &bc_buf, &bc_alloc, &info) != VK_SUCCESS || !info.pMappedData) {
+        if (bc_level > 0) LOG("[vk] GPU breadcrumbs: off (no host-visible buffer)\n");
+        bc_level = 0;
+        g_vk.buffer_marker = NULL;
+        return;
+    }
+    bc_ptr = info.pMappedData;
+    bc_ptr[0] = bc_ptr[1] = 0;
+    LOG("[vk] GPU breadcrumbs: %s (VK_AMD_buffer_marker; LARECOMP_VK_BREADCRUMBS)\n",
+        bc_level >= 2 ? "passes, dispatches and draws" : "passes and dispatches");
+}
+static void bc_mark(VkCommandBuffer cb, int level, const char *fmt, ...) {
+    if (bc_level < level) return;
+    uint32_t id = ++bc_n;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(bc_ring[id & 4095], sizeof bc_ring[0], fmt, ap);
+    va_end(ap);
+    rec_CmdWriteBufferMarkerAMD(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, bc_buf, 0, id);
+    rec_CmdWriteBufferMarkerAMD(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, bc_buf, 4, id);
+}
+static void bc_dump(void) {
+    if (!bc_ptr) return;
+    uint32_t reached = bc_ptr[0], done = bc_ptr[1], n = bc_n;
+    LOG("[vk] GPU breadcrumbs: %u operations marked, the GPU reached #%u, everything before #%u finished\n", n, reached, done);
+    if (!done || n - done >= 4000) { LOG("[vk]   (the operations from then are no longer kept)\n"); return; }
+    uint32_t lo = done > 8 ? done - 8 : 1, hi = reached > done + 24 ? done + 24 : reached;
+    if (hi < done) hi = done;
+    for (uint32_t i = lo; i <= hi && i <= n; i++)
+        LOG("[vk]   %s #%u %s\n", i < done ? "finished " : i == done ? "UNFINISHED" : "reached  ", i, bc_ring[i & 4095]);
+}
 void vk_devlost_dump(void) {
+    static int once;
+    if (!once++) bc_dump();
     if (!dl_on) return;
     LOG("[vk] last GPU operations before the device loss (oldest first):\n");
     for (unsigned i = dl_n > 64 ? dl_n - 64 : 0; i < dl_n; i++) LOG("[vk]   %s\n", dl_ring[i & 63]);
@@ -613,6 +669,7 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     s->ts_skip = wait != VK_NULL_HANDLE;
     s->ts_interp = g_interp_replaying || vk_ip_mid;
     if (s->ts_win && !s->ts_skip) s->ts_win = false;  // (not the window image's after all: counted as game work)
+    bc_mark(s->main, 1, "end of submission %llu", (unsigned long long)submit_seq + 1);
     if (s->ts) rec_CmdWriteTimestamp2(s->main, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, prof_qp, (uint32_t)cur_sub * 3 + 1);
     rec_EndCommandBuffer(s->main);
     cbs[n++] = (VkCommandBufferSubmitInfo){.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = s->main};
@@ -1411,6 +1468,7 @@ void vk_exec_init(void) {
         if (vkCreateQueryPool(g_vk.dev, &qi, NULL, &prof_qp) != VK_SUCCESS) prof_qp = VK_NULL_HANDLE;
     }
     gpu_timer_on = prof_qp != VK_NULL_HANDLE;
+    bc_init();
     LOG("[vk] GPU timer %s (dynamic resolution goes by %s)\n", gpu_timer_on ? "on" : "off", gpu_timer_on ? "GPU time" : "frame times");
     st_defaults();
     // The heap's chunk / lazy decision now, on this thread, before the render thread and the build workers exist:
@@ -1607,6 +1665,24 @@ static inline bool ss_need(uint32_t bit, bool same) {
     return true;
 }
 
+// test-1014-depthlayout: LARECOMP_VK_DEPTH_LAYOUT=1 puts a pass's depth / stencil image in
+// DEPTH_STENCIL_ATTACHMENT_OPTIMAL for the pass (GENERAL before and after), instead of GENERAL throughout (#1014: AMD's
+// GPU hangs all fall in passes that write or test the main depth buffer)
+static int depth_layout_on = -1;
+static VkImage dl_image;
+static VkImageSubresourceRange dl_range;
+static void depth_layout_barrier(VkCommandBuffer cb, VkImage img, const VkImageSubresourceRange *r, bool to_attachment) {
+    VkImageMemoryBarrier2 ib = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+        .oldLayout = to_attachment ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        .newLayout = to_attachment ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = img, .subresourceRange = *r};
+    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &ib};
+    rec_CmdPipelineBarrier2(cb, &di);
+}
+
 static void vk_end_pass_at(int line);
 void vk_end_pass(void) { vk_end_pass_at(0); }
 #define vk_end_pass() vk_end_pass_at(__LINE__)
@@ -1615,6 +1691,7 @@ static void vk_end_pass_at(int line) {
     if (prof && line < 4096) prof_end_line[line]++;
     rec_CmdEndRendering(vk_cmd());
     in_pass = false;
+    if (dl_image) { depth_layout_barrier(vk_cmd(), dl_image, &dl_range, false); dl_image = VK_NULL_HANDLE; }
     if (g_debug_frame && st.rt.ncolor && st.rt.color[0] && st.rt.color[0]->backend) {
         char path[256];
         static uint64_t debug_pass_frame = ~0ull;
@@ -1679,6 +1756,8 @@ static void begin_pass(void) {
         NvnTexture *t0n = st.rt.ncolor ? st.rt.color[0] : NULL;
         dl_note("pass %d color %ux%u fmt %#x depth %p", st.rt.ncolor, t0n ? t0n->width : 0, t0n ? t0n->height : 0, t0n ? t0n->format : 0,
                 (void *)st.rt.depth);
+        bc_mark(cb, 1, "pass: %d color %ux%u fmt %#x, depth %s", st.rt.ncolor, t0n ? t0n->width : 0, t0n ? t0n->height : 0,
+                t0n ? t0n->format : 0, st.rt.depth ? "yes" : "no");
     }
     if (g_gpuprof_frame) {
         NvnTexture *t0 = st.rt.ncolor ? st.rt.color[0] : NULL;
@@ -1816,7 +1895,22 @@ static void begin_pass(void) {
         else LOG(", no depth / stencil");
         LOG(", samples %u\n", pass_samples);
     }
+    if (depth_layout_on < 0) {
+        const char *e = getenv("LARECOMP_VK_DEPTH_LAYOUT");
+        depth_layout_on = e ? atoi(e) != 0 : 1;  // (test-1014-depthlayout2: on unless =0)
+        LOG("[vk] depth / stencil attachments %s during passes (%s)\n", depth_layout_on ? "in DEPTH_STENCIL_ATTACHMENT_OPTIMAL" : "in GENERAL",
+            e ? "LARECOMP_VK_DEPTH_LAYOUT" : "default in this test build");
+    }
+    if (depth_layout_on && (has_d || has_s)) {
+        TexBackend *b = st.rt.depth->backend;
+        dl_image = b->image;
+        dl_range = (VkImageSubresourceRange){.aspectMask = b->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT),
+                                             .levelCount = VK_REMAINING_MIP_LEVELS, .layerCount = VK_REMAINING_ARRAY_LAYERS};
+        depth_layout_barrier(cb, dl_image, &dl_range, true);
+        da.imageLayout = sa.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    }
     rec_CmdBeginRendering(cb, &ri);
+    bc_mark(cb, 1, "  pass begun (%ux%u)", ri.renderArea.extent.width, ri.renderArea.extent.height);  // (its load / clear done)
     ss_forget();  // (whatever ran between the passes may have set its own state)
     in_pass = true;
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
@@ -6644,6 +6738,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     gp_mark(cb, "dispatch %ux%ux%u (local %ux%ux%u) cs %llx gmem %d", gx, gy, gz, cp->local[0], cp->local[1], cp->local[2],
             (unsigned long long)st.program->stages[5].code_addr, cp->si->uses_gmem);
     dl_note("dispatch %ux%ux%u cs %llx gmem %d", gx, gy, gz, (unsigned long long)st.program->stages[5].code_addr, cp->si->uses_gmem);
+    bc_mark(cb, 1, "dispatch %ux%ux%u cs %llx", gx, gy, gz, (unsigned long long)st.program->stages[5].code_addr);
     nfeedback = 0;
     if (ct_on()) {
         LOG("[ct] dispatch cs %llx %ux%ux%u | tex", (unsigned long long)st.program->stages[5].code_addr, gx, gy, gz);
@@ -7785,6 +7880,28 @@ static void draw_(CmdRec *r, bool indexed) {
         }
     }
     if (!nruns) { run_at[0] = 0; run_n[0] = inst; nruns = 1; run_gold[0] = false; }
+    {   // test-1014-skip: LARECOMP_SKIP_DRAW=<fs hash>[:<count>],... skips those draws (the model #1014's hangs stop on)
+        static int nskip = -1;
+        static uint64_t skip_h[8];
+        static uint32_t skip_n[8];
+        if (nskip < 0) {
+            nskip = 0;
+            const char *e = getenv("LARECOMP_SKIP_DRAW");
+            while (e && *e && nskip < 8) {
+                char *end;
+                skip_h[nskip] = strtoull(e, &end, 16);
+                skip_n[nskip] = *end == ':' ? (uint32_t)strtoul(end + 1, &end, 10) : 0;
+                LOG("[vk] skipping draws with fs hash %016llx, count %u (0: any)\n", (unsigned long long)skip_h[nskip], skip_n[nskip]);
+                nskip++;
+                e = *end == ',' ? end + 1 : NULL;
+            }
+        }
+        for (int i = 0; i < nskip; i++)
+            if (g_cur_fs_hash == skip_h[i] && (!skip_n[i] || skip_n[i] == (use_index ? icount : count))) return;
+    }
+    bc_mark(cb, 2, "draw vs %llx fs %llx (fs hash %016llx) %u x %u%s", (unsigned long long)st.program->stages[0].code_addr,
+            (unsigned long long)st.program->stages[1].code_addr, (unsigned long long)g_cur_fs_hash, use_index ? icount : count, inst,
+            use_index ? " indexed" : "");
     for (int ri = 0; ri < nruns; ri++) {
         if (nruns > 1 || run_gold[0]) {  // this run's tint: a fragment set of its own
             float rtint[RECOLOUR_TINT_FLOATS] = {0};
@@ -7999,6 +8116,7 @@ static bool scratch_image(ScratchImage *si, uint32_t w, uint32_t h, VkFormat fmt
 static void depth_blit_via_color(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy,
                                  int sw, int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh) {
     if (s->samples != 1 || d->samples != 1) return;  // (buffer copies and blits are single-sample only, as before)
+    bc_mark(cb, 1, "  depth copy through a colour image (%dx%d -> %dx%d)", sw, sh, dw, dh);
     // bits per texel of the depth aspect in a buffer: 4 (D32 / X8_D24 variants) or 2 (D16)
     uint32_t bpp = s->format == VK_FORMAT_D16_UNORM || s->format == VK_FORMAT_D16_UNORM_S8_UINT ? 2 : 4;
     VkFormat cf = bpp == 2 ? VK_FORMAT_R16_UINT : VK_FORMAT_R32_UINT;
@@ -8123,6 +8241,8 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     if (naliases) s = alias_read(st_)->backend;
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);
+    bc_mark(cb, 1, "copy texture %ux%u fmt %#x lv%u (%dx%d) -> %ux%u fmt %#x lv%u (%dx%d)%s", s->width, s->height, st_->format, slv, sw, sh,
+            d->width, d->height, dt->format, dlv, dw, dh, s->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? " depth" : "");
     VkImageAspectFlags sa = s->aspect, da = d->aspect;
     if (!mirror_y && s->samples > 1 && d->samples == 1 && sw == dw && sh == dh && s->format == d->format && !(sa & VK_IMAGE_ASPECT_DEPTH_BIT)) {
         VkImageResolve rv = {.srcSubresource = {sa, slv, sly, 1}, .srcOffset = {sx0, sy0, 0}, .dstSubresource = {da, dlv, dly, 1},
@@ -8580,6 +8700,7 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
 static bool depth_copy_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy, int sw,
                             int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh, bool sten_export) {
     if (s->samples != 1 || d->samples != 1 || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return false;
+    bc_mark(cb, 1, "  depth upsample draw (%dx%d -> %dx%d)", sw, sh, dw, dh);
     static VkPipeline pipes[8];
     static VkFormat fmts[8];
     static bool exps[8];
