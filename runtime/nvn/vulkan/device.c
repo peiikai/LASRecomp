@@ -111,7 +111,8 @@ static bool lazy_heap_predicted(bool budget_ext, bool *probe) {
     // AMD's Windows driver accepts one import of the whole heap (the probe writes both ends) but takes a storage
     // buffer's byte offsets of 2 GB and more as signed 32-bit: an access there lands 4 GB lower. The integrated GPUs
     // lost the device as soon as a save loaded; RX 9070 XT and RX 7900 XTX (drivers 26.3.1, 26.12.1) faulted reading
-    // past 2 GB, where only the snapshot ring lies (#1079; ReTri #200, #149). Chunks are buffers of 16 MB.
+    // past 2 GB (#1079; ReTri #200, #149): the game's heap use reaches past it, and the snapshot ring right after the
+    // heap starts ~3220 MB in. Chunks are buffers of 16 MB.
     if (g_vk.props.vendorID == 0x1002) {
         LOG("[vk] guest heap: imported in chunks (AMD on Windows: storage offsets past 2 GB; LARECOMP_VK_GMEM_LAZY=0: one import)\n");
         return true;
