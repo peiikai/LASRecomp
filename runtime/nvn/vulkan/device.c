@@ -2493,6 +2493,11 @@ void ui_window_init(void) {
     atexit(quick_exit_handler);
     settings_load();
     input_apply_background();  // controllers in the background: "Allow background inputs" (Controls tab)
+#ifdef __ANDROID__
+    // SDL marks the end of each poll with an event of its own, and on Android adding any event wakes the wait it is about
+    // to start: SDL_WaitEventTimeout never slept, and ui_run kept a whole core busy (~1.5 ms a frame on a Retroid Pocket 6).
+    SDL_SetHint(SDL_HINT_POLL_SENTINEL, "0");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) FATAL("SDL_Init: %s\n", SDL_GetError());
     input_load_user_mappings();
     int win_w = 1280, win_h = 720;
@@ -2572,13 +2577,18 @@ void backend_clear_window(void) {
     if (g_vk.dev && vk_frame_begin(black)) vk_frame_end(NULL);
 }
 
+#ifdef __ANDROID__
+#define UI_WAIT_MS 4  // (touches and most controllers wake the wait; one SDL reads itself, over USB, is read only between waits)
+#else
+#define UI_WAIT_MS 16
+#endif
 int ui_run(void) {
     ui_window_init();
     atomic_store(&ui_ready, true);
     for (;;) {
         if (rt_reboot_requested()) return rt_reboot_requested();  // (runtime/main.c tears the game down)
         SDL_Event e;
-        while (SDL_WaitEventTimeout(&e, 16)) {
+        while (SDL_WaitEventTimeout(&e, UI_WAIT_MS)) {
             input_rumble_poll();
             if (e.type == SDL_EVENT_QUIT) {
                 input_rumble_stop();
