@@ -6142,8 +6142,38 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
         }
     }
     if (h && st.spool && tsc < (uint32_t)st.spool->count) smp = vk_sampler(&((NvnSamplerDesc *)st.spool->entries)[tsc]);
+    VkImageView view_before_shadow = view;
     if (st_->shadow)
         shadow_slot_check(stage, st_, i, h, tic, ent, ent && ent->tex ? (naliases ? alias_read(ent->tex) : ent->tex) : NULL, &view);
+    // test-1014-depthread: a texture whose image is the draw's own depth attachment, sampled while the pass writes it
+    // (a feedback loop resolve_feedback didn't replace). Logged once per fragment / vertex shader hash and cause.
+    TexBackend *dbk = st.rt.depth ? (TexBackend *)st.rt.depth->backend : NULL;
+    if (ent && ent->tex && dbk && dbk->image) {
+        NvnTexture *rd = naliases ? alias_read(ent->tex) : ent->tex;
+        TexBackend *rbk = rd->backend, *tbk = ent->tex->backend;
+        VkImage di = dbk->image;
+        bool same = (rbk && rbk->image == di) || (tbk && tbk->image == di);
+        bool replaced = view != view_before_shadow;  // (shadow_slot_check swapped it)
+        for (int k = 0; k < nfeedback; k++) replaced |= view == feedback_view[k];
+        if (same && !replaced) {
+            static struct { uint64_t fs; int why; } seen[256];
+            static int nseen;
+            int why = ent->tex == st.rt.depth ? 1 : rd == st.rt.depth ? 2 : rd != ent->tex ? 3 : 4;
+            bool have = false;
+            for (int k = 0; k < nseen; k++) have |= seen[k].fs == g_cur_fs_hash && seen[k].why == why;
+            if (!have && nseen < 256) {
+                seen[nseen].fs = g_cur_fs_hash; seen[nseen++].why = why;
+                static const char *const whys[] = {"", "the attachment itself, not replaced (type / feedback limit)",
+                                                   "an alias of the attachment", "an alias whose image is the attachment's",
+                                                   "another texture object with the attachment's image"};
+                LOG("[depthread] frame %llu stage %d tex %d type %d shadow %d fs %016llx: samples its own depth target %ux%u (%s); "
+                    "tex %p read %p target %p, aliases %d, feedback %d, ds %d %d\n",
+                    (unsigned long long)vk_frame_counter(), stage, i, st_->type, st_->shadow, (unsigned long long)g_cur_fs_hash,
+                    st.rt.depth->width, st.rt.depth->height, whys[why], (void *)ent->tex, (void *)rd, (void *)st.rt.depth, naliases,
+                    nfeedback, st.ds[1], st.ds[0]);
+            }
+        }
+    }
     if (!view) view = vk_dummy_view(st_->type);
     if (!smp) smp = vk_default_sampler(true);
     *out = (VkDescriptorImageInfo){smp, view, VK_IMAGE_LAYOUT_GENERAL};
