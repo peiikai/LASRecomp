@@ -1669,6 +1669,16 @@ static inline bool ss_need(uint32_t bit, bool same) {
 // DEPTH_STENCIL_ATTACHMENT_OPTIMAL for the pass (GENERAL before and after), instead of GENERAL throughout (#1014: AMD's
 // GPU hangs all fall in passes that write or test the main depth buffer)
 static int depth_layout_on = -1;
+// (begin_pass, copy_opt) whether the depth layout switch is on, read once
+static int depth_layout_get(void) {
+    if (depth_layout_on < 0) {
+        const char *e = getenv("LARECOMP_VK_DEPTH_LAYOUT");
+        depth_layout_on = e ? atoi(e) != 0 : 1;  // (test-1014-depthlayout3: on unless =0)
+        LOG("[vk] depth / stencil attachments %s during passes (%s)%s\n", depth_layout_on ? "in DEPTH_STENCIL_ATTACHMENT_OPTIMAL" : "in GENERAL",
+            e ? "LARECOMP_VK_DEPTH_LAYOUT" : "default in this test build", depth_layout_on ? "; depth copy aliases off with it" : "");
+    }
+    return depth_layout_on;
+}
 static VkImage dl_image;
 static VkImageSubresourceRange dl_range;
 static void depth_layout_barrier(VkCommandBuffer cb, VkImage img, const VkImageSubresourceRange *r, bool to_attachment) {
@@ -1895,12 +1905,7 @@ static void begin_pass(void) {
         else LOG(", no depth / stencil");
         LOG(", samples %u\n", pass_samples);
     }
-    if (depth_layout_on < 0) {
-        const char *e = getenv("LARECOMP_VK_DEPTH_LAYOUT");
-        depth_layout_on = e ? atoi(e) != 0 : 1;  // (test-1014-depthlayout2: on unless =0)
-        LOG("[vk] depth / stencil attachments %s during passes (%s)\n", depth_layout_on ? "in DEPTH_STENCIL_ATTACHMENT_OPTIMAL" : "in GENERAL",
-            e ? "LARECOMP_VK_DEPTH_LAYOUT" : "default in this test build");
-    }
+    depth_layout_get();
     if (depth_layout_on && (has_d || has_s)) {
         TexBackend *b = st.rt.depth->backend;
         dl_image = b->image;
@@ -3054,6 +3059,9 @@ static uint64_t stat_alias_made, stat_alias_renamed, stat_alias_partial, stat_al
 static int copy_opt(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("LARECOMP_VK_COPY_OPT"); on = e && *e ? atoi(e) : 1; }
+    // test-1014-depthlayout3: an alias of a depth copy samples the attachment's own image, which with the depth layout
+    // switch is in DEPTH_STENCIL_ATTACHMENT_OPTIMAL during the pass (a layout mismatch): real copies instead
+    if (on && depth_layout_get()) on = 0;
     return on;
 }
 
