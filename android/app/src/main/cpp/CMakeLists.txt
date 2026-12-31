@@ -81,6 +81,11 @@ file(GLOB VK_SRC ${R}/runtime/nvn/vulkan/*.c ${R}/runtime/nvn/vulkan/*.cpp)
 # libadrenotools (BSD-2; android/deps/build_deps.sh unpacks it): a custom Vulkan driver (Turnip) in a linker namespace of
 # its own. Its hook libraries (hook_impl, main_hook, ...) are shared libraries of this build: they ship in the APK.
 add_subdirectory(${DEPS}/adrenotools ${CMAKE_BINARY_DIR}/adrenotools)
+# hook_impl also has a Binder function that Qualcomm's 891.x packages need and Android 15 lacks (adreno_binder_compat.c).
+# -z global: the driver's libraries look for it there. --exclude-libs: only for it and the hooks, not for the C++ library
+# that is linked into hook_impl (its operator new and exceptions would replace the driver's)
+target_sources(hook_impl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/adreno_binder_compat.c)
+target_link_options(hook_impl PRIVATE -Wl,-z,global -Wl,--exclude-libs,ALL)
 file(GLOB UI_SRC ${R}/runtime/ui/*.mm ${R}/runtime/ui/mobile/*.mm)
 # the iOS export is a desktop feature (the Makefile's IOSEXPORT)
 list(REMOVE_ITEM RT_SRC ${R}/runtime/iosexport.c)
