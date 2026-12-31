@@ -266,6 +266,35 @@ static int cpulist_read(const char *path, cpu_set_t *set) {
     return n ? n : -1;
 }
 
+#ifdef __ANDROID__
+// The calling thread's affinity as it is stored, from a /proc status file ("Cpus_allowed:\tff", or comma-separated
+// 32-bit groups, highest first). sched_getaffinity leaves out the cores Android has paused to save power at that moment
+// (seen on a Retroid Pocket 6: all 8 online and allowed, 6 or 7 reported), and the game was then kept off such a core
+// for the whole session. The kernel takes a paused core in a new affinity, and uses it once it is back. Android only: a
+// desktop's stored affinity can name cores the machine doesn't have.
+static bool affinity_read(const char *path, cpu_set_t *set) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    char b[1024];
+    int n = 0;
+    while (!n && fgets(b, sizeof b, f)) {
+        if (strncmp(b, "Cpus_allowed:", 13)) continue;
+        CPU_ZERO(set);
+        int bit = 0;
+        for (char *p = b + strlen(b); --p >= b + 13;) {
+            if (*p == ',' || *p == '\n' || *p == '\t' || *p == ' ') continue;
+            int v = *p >= '0' && *p <= '9' ? *p - '0' : *p >= 'a' && *p <= 'f' ? *p - 'a' + 10 : -1;
+            if (v < 0) { n = 0; break; }
+            for (int k = 0; k < 4; k++, bit++)
+                if ((v >> k & 1) && bit < CPU_SETSIZE) { CPU_SET(bit, set); n++; }
+        }
+        break;
+    }
+    fclose(f);
+    return n > 0;
+}
+#endif
+
 static void pcore_log_set(const char *how, int ncpu) {
     char list[256] = "";
     size_t n = 0;
@@ -279,6 +308,13 @@ static void pcore_init(void) {
     if (e && *e && atoi(e) == 0) { fprintf(stderr, "[pcore] off (LARECOMP_PCORE=0): default scheduling\n"); return; }
     cpu_set_t allowed;
     if (sched_getaffinity(0, sizeof allowed, &allowed) != 0) return;
+#ifdef __ANDROID__
+    cpu_set_t stored, online;
+    if (affinity_read("/proc/thread-self/status", &stored) && cpulist_read("/sys/devices/system/cpu/online", &online) > 0) {
+        CPU_AND(&stored, &stored, &online);
+        if (CPU_COUNT(&stored)) allowed = stored;
+    }
+#endif
     pcore_all = allowed;
     int ncpu = CPU_COUNT(&allowed);
     char how[96];
