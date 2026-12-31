@@ -2020,7 +2020,8 @@ static void bar_draw(ImGuiIO &io, float scale) {
 // Show FPS > Show advanced information (user 2026-11-12): the frame rate counter as a developer overlay, in the
 // counter's corner - the frame rate (and the game's own under Frame Generation), the last 2 s of game frame times
 // against the frame pacing target, the game thread's, the render thread's and the GPU's busy share of a frame,
-// Dynamic's resolution, memory, the renderer's work per frame, shader builds and where the game is. A see-through box
+// Dynamic's resolution, memory, the renderer's work per frame, shader builds and where the game is; on Android the
+// chip's temperature and the battery's charge and temperature too. A see-through box
 // as the plain counter's, not the menus' plastic. (hud_stats.h: what it reads; called inside the "##fps" corner set up)
 extern "C" const char *game_level_name(void);    // hle/widescreen.c
 extern "C" bool game_camera_zone_id(uint32_t *id);
@@ -2049,6 +2050,7 @@ static void fps_box(float scale) {
 }
 
 #ifdef __ANDROID__
+#include "../platform/android_device.h"
 extern "C" const char *vk_driver_package(void);  // runtime/nvn/vulkan/android_driver.c
 #endif
 static void perf_overlay(float scale) {
@@ -2094,7 +2096,7 @@ static void perf_overlay(float scale) {
         snprintf(head, sizeof head, L("%.0f game, %.1f / %.1f ms"), ph.fps, ph.work_ms, target);
     else snprintf(head, sizeof head, "%.1f / %.1f ms", ph.work_ms, target);
     struct Line { const char *label; char value[80]; ImU32 col; };
-    Line lines[8];
+    Line lines[10];
     int nl = 0;
     auto add = [&](const char *label, ImU32 col) -> char * {
         Line &l = lines[nl++];
@@ -2123,6 +2125,19 @@ static void perf_overlay(float scale) {
         if (game_camera_zone_id(&zone)) snprintf(v, 80, "%s  %X", game_level_name(), zone);
         else snprintf(v, 80, "%s", game_level_name());
     }
+#ifdef __ANDROID__
+    static double soc_t = -1;
+    static float soc;
+    if (soc_t < 0 || now - soc_t >= 1) soc_t = now, soc = android_soc_temp();
+    if (soc > 0) snprintf(add(L("Chip temperature"), c_text), 80, "%.0f °C", soc);  // (many phones show apps none)
+    int charge;
+    float bat;
+    if (android_battery(&charge, &bat)) {
+        char *v = add(L("Battery"), c_text);
+        if (bat > 0) snprintf(v, 80, "%d%%  %.1f °C", charge, bat);
+        else snprintf(v, 80, "%d%%", charge);
+    }
+#endif
     if (ph.hold30) snprintf(add(L("Frame pacing"), c_warn), 80, "%s", L("Holding 30 fps"));
     // the system's name and version, short (user 2026-11-12): plat_system_info's up to its details - "macOS 15.4",
     // "Windows 11", "Android 15" (not the phone's model and kernel), "Debian GNU/Linux 12" - and a long Linux name
