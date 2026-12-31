@@ -651,8 +651,30 @@ public class LASRecompActivity extends SDLActivity {
         PlayService.start(this);  // (keeps the game alive at the home screen: PlayService.java)
     }
 
+    // ---- the battery for Show advanced information (runtime/platform/android_device.c): from the first time it shows,
+    // the system's own broadcast, sent at once and then on each change
+    static native void nativeBattery(int percent, int decidegrees);
+    private android.content.BroadcastReceiver battery;
+
+    public void watchBattery() {
+        runOnUiThread(() -> {
+            if (battery != null) return;
+            battery = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(android.content.Context c, Intent i) {
+                    int level = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+                    int scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 0);
+                    nativeBattery(level >= 0 && scale > 0 ? level * 100 / scale : -1,
+                                  i.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0));
+                }
+            };
+            registerReceiver(battery, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        });
+    }
+
     @Override
     protected void onDestroy() {
+        if (battery != null) unregisterReceiver(battery);
         PlayService.stop(this);
         super.onDestroy();
     }
