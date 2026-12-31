@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app icon: the Vulkan driver without opening the app first (DriverShortcutActivity). A template:
+     Android takes no resource or placeholder for targetPackage, so build.gradle.kts writes the build's own id into it (a
+     nightly build has another) and makes it res/xml/shortcuts.xml. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="choose_driver"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_choose_driver"
+        android:shortcutLongLabel="@string/shortcut_choose_driver_long">
+        <intent
+            android:action="com.lasrecomp.action.CHOOSE_DRIVER"
+            android:targetPackage="${applicationId}"
+            android:targetClass="com.lasrecomp.DriverShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="phone_driver"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_phone_driver"
+        android:shortcutLongLabel="@string/shortcut_phone_driver_long">
+        <intent
+            android:action="com.lasrecomp.action.PHONE_DRIVER"
+            android:targetPackage="${applicationId}"
+            android:targetClass="com.lasrecomp.DriverShortcutActivity" />
+    </shortcut>
+</shortcuts>

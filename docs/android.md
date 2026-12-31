@@ -48,8 +48,9 @@ fails (or, worse, Gradle quietly keeps the old library).
   panel's orientation and everything drawn into them is turned (`present.vert`, the menus, the menu glass, the
   screenshot readback). Otherwise the compositor turns every frame on the GPU (CLIENT composition with ROT_90 in
   `dumpsys SurfaceFlinger`). `LARECOMP_VK_PRETRANSFORM=0` restores the old way.
-- The Vulkan driver can be the system's or a driver package the player picks (Settings > System), loaded through
-  libadrenotools (`runtime/nvn/vulkan/android_driver.c`). A replacement driver has to talk to the phone's own kernel
+- The Vulkan driver can be the system's or a driver package the player picks (Settings > System, or by holding the app's
+  icon when a driver keeps the app from getting there: `DriverShortcutActivity`), loaded through libadrenotools
+  (`runtime/nvn/vulkan/android_driver.c`). A replacement driver has to talk to the phone's own kernel
   driver: Turnip does on Adreno, and on Mali MaliSX2 and the PanVK builds made for Android do. A package that offers no
   GPU falls back to the system's driver.
 - Phones under 10 GB of RAM don't import the guest heap; shader memory goes through copies. The CPU and GPU still

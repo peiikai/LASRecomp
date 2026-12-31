@@ -110,11 +110,17 @@ val prepareLasRecomp by tasks.registering {
     // the licence texts of everything above and in gen.zip (tools/notices.py), at the root of the .apk as in every
     // release package (#868)
     val notices = repo.resolve("THIRD-PARTY-NOTICES.txt")
-    inputs.files(res.values, libs, notices)
+    val shortcuts = file("src/main/shortcuts.xml")  // (the app icon's long-press menu, with this build's id)
+    val appId = android.defaultConfig.applicationId!!
+    inputs.files(res.values, libs, notices, shortcuts)
+    inputs.property("appId", appId)
     outputs.dir(gen)
     doLast {
         val out = gen.get().asFile
         notices.copyTo(out.resolve("root/THIRD-PARTY-NOTICES.txt"), overwrite = true)
+        val xml = out.resolve("res/xml/shortcuts.xml")
+        xml.parentFile.mkdirs()
+        xml.writeText(shortcuts.readText().replace("\${applicationId}", appId))
         for (lib in libs) lib.copyTo(out.resolve("jniLibs/arm64-v8a/${lib.name}"), overwrite = true)
         for ((name, f) in res) f.copyTo(out.resolve("assets/res/$name"), overwrite = true)
     }
