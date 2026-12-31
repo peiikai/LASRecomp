@@ -49,8 +49,9 @@ fails (or, worse, Gradle quietly keeps the old library).
   screenshot readback). Otherwise the compositor turns every frame on the GPU (CLIENT composition with ROT_90 in
   `dumpsys SurfaceFlinger`). `LARECOMP_VK_PRETRANSFORM=0` restores the old way.
 - The Vulkan driver can be the system's or a driver package the player picks (Settings > System), loaded through
-  libadrenotools (`runtime/nvn/vulkan/android_driver.c`). Only Adreno has packages (Turnip): a replacement driver has
-  to talk to the phone's own kernel driver. A package that offers no GPU falls back to the system's driver.
+  libadrenotools (`runtime/nvn/vulkan/android_driver.c`). A replacement driver has to talk to the phone's own kernel
+  driver: Turnip does on Adreno, and on Mali MaliSX2 and the PanVK builds made for Android do. A package that offers no
+  GPU falls back to the system's driver.
 - Phones under 10 GB of RAM don't import the guest heap; shader memory goes through copies. The CPU and GPU still
   overlap on that path (the GPU's stores reach guest memory a frame later, and the CPU's writes win where both wrote).
 - Some drivers list no BC6H / BC7 (Samsung's Xclipse): those textures are decoded on the CPU, as ASTC is in the

@@ -2316,8 +2316,14 @@ static void driver_rows(void) {
     android_on_driver(driver_picked);
     auto base = [](const char *p) { const char *s = p ? strrchr(p, '/') : NULL; return std::string(s ? s + 1 : p ? p : ""); };
     std::string want = base(getenv("LARECOMP_VK_DRIVER")), used = vk_driver_package();
-    std::string d = L("The Vulkan driver the game runs on. On some Adreno GPUs a custom Turnip driver package may be "
-                      "required to run or may provide better performance.");
+    // Packages exist for Adreno (Turnip) and for Mali (MaliSX2, and PanVK builds that use Arm's kernel driver); one that
+    // offers no GPU here falls back to the phone's own driver (android_driver.c). Vendor not known yet (0): Adreno's text.
+    uint32_t vendor = vk_gpu_vendor();
+    std::string d = !vendor || vendor == 0x5143
+        ? L("The Vulkan driver the game runs on. On some Adreno GPUs a custom Turnip driver package may be "
+            "required to run or may provide better performance.")
+        : L("The Vulkan driver the game runs on. If the phone's own driver has problems, a driver package made for this "
+            "GPU may work better.");
     if (!want.empty() && used.empty()) {
         const char *name = getenv("LARECOMP_VK_DRIVER_NAME");  // (the package's, as the row shows it)
         if (name && *name) want = name;
@@ -2343,12 +2349,6 @@ static void driver_rows(void) {
         android_call("restartApp");
     }
     if (!msg.empty()) d += "\n\n" + msg;
-    // Driver packages (Turnip) exist only for Adreno: the replacement driver has to talk to the phone's own kernel
-    // driver, and only Mesa's Turnip does (Qualcomm's KGSL); Mesa's Mali, Xclipse and PowerVR drivers need kernel
-    // drivers phones don't ship. Elsewhere the section is hidden - unless a package is set anyway (settings from
-    // another phone), so it can be cleared. Vendor not known yet (0): shown.
-    uint32_t vendor = vk_gpu_vendor();
-    if (vendor && vendor != 0x5143 && want.empty()) return;
     opt_section("Graphics driver");
     opt_shown_next();  // (a package's name is shown as it is)
     if (opt_action(L("Vulkan driver"), used.empty() ? L("Phone's own") : used.c_str(), d.c_str(), true))
