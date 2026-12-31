@@ -42,7 +42,16 @@
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
+            <!-- the app icon's long-press shortcuts: the driver, for when Settings can't be reached -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+        <!-- (a task of its own: a shortcut starts with its task cleared, which closed an open game before the question) -->
+        <activity
+            android:name=".DriverShortcutActivity"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:exported="false" />
         <!-- keeps the process alive while the game is open, so a trip to the home screen doesn't end it (PlayService) -->
         <service
             android:name=".PlayService"

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_choose_driver">Choose driver</string>
+    <string name="shortcut_choose_driver_long">Choose a driver package</string>
+    <string name="shortcut_phone_driver">Phone\'s driver</string>
+    <string name="shortcut_phone_driver_long">Use the phone\'s own driver</string>
+</resources>
