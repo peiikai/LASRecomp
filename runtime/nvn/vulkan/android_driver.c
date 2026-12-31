@@ -13,6 +13,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "../../settings.h"
 #include "vk.h"
 #include "vk_compat.h"
 
@@ -121,9 +122,11 @@ static void start_check_begin(const char *drv) {
         snprintf(name, sizeof name, "%.*s", end ? (int)(end - pkg) : (int)strlen(pkg), pkg);
         LOG("[vk] driver %s: the last start with it ended without an error message - asking which driver to use\n", drv);
         snprintf(text, sizeof text,
-                 "The app closed during its last start, while it used the graphics driver package \"%s\". That package "
+                 "The app closed during its last start, while it used the graphics driver package \"%s\". That package%s "
                  "may not work on this phone.\n\nChoose another driver package, go back to the phone's own driver, or "
-                 "try this one again.", name);
+                 "try this one again.", name,
+                 // (a switch the driver can't take ends the app the same way; the phone's own driver opens Settings again)
+                 g_settings.driver_env[0] ? ", or the driver variables set in Settings > System," : "");
         android_driver_dialog_retry(true);
         android_driver_error_dialog(text);  // (returns on "Try again"; the other two start the app again)
         android_driver_dialog_retry(false);

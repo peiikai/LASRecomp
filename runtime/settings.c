@@ -227,7 +227,7 @@ void settings_resolve_defaults(bool integrated) {
 // Keys whose value may be empty (the rest: a line without one is skipped)
 static bool value_optional(const char *key) {
     return !strcmp(key, "rando_seed") || !strcmp(key, "rando_last") || !strcmp(key, "cosmetics_seed") ||
-           !strcmp(key, "season_follow");  // (empty: no row follows the Cycle)
+           !strcmp(key, "driver_env") || !strcmp(key, "season_follow");  // (empty: no row follows the Cycle)
 }
 
 // One setting from a larecomp.ini line (or --set / LARECOMP_SET). false: not a key this version knows.
@@ -354,6 +354,7 @@ static bool settings_apply(const char *key, const char *val) {
     else if (!strcmp(key, "popups_asked")) g_settings.popups_asked = atoi(val) != 0;
     else if (!strcmp(key, "onedrive_kept")) g_settings.onedrive_kept = atoi(val) != 0;
     else if (!strcmp(key, "crash_reports")) g_settings.crash_reports = atoi(val) > 0 ? 1 : atoi(val) == 0 ? 0 : -1;
+    else if (!strcmp(key, "driver_env")) strlcpy(g_settings.driver_env, val, sizeof g_settings.driver_env);
     else if (!strcmp(key, "desktop_asked")) g_settings.desktop_asked = atoi(val) != 0;
     else if (!strcmp(key, "old_app_asked")) g_settings.old_app_asked = atoi(val) != 0;
     else if (!strcmp(key, "chaos_letters"))
@@ -679,6 +680,9 @@ static void write_settings(FILE *f) {
     fprintf(f, "old_app_asked = %d\n", g_settings.old_app_asked);
 #if defined(__linux__) && !defined(__ANDROID__)
     fprintf(f, "desktop_asked = %d\n", g_settings.desktop_asked);
+#endif
+#ifdef __ANDROID__
+    fprintf(f, "driver_env = %s\n", g_settings.driver_env);
 #endif
     fprintf(f, "crash_reports = %d\n", g_settings.crash_reports);
     static const char *const letters[] = {"off", "explored", "map"};

@@ -26,6 +26,7 @@
 #include "../../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #ifdef __ANDROID__
 #include <sys/sysinfo.h>  // (android_import_ram_ok)
+#include "driver_env.h"
 #include "vk_compat.h"
 #include "vk_fixed_state.h"
 #include "vk_query1.h"
@@ -2488,12 +2489,28 @@ static bool SDLCALL background_watch(void *ud, SDL_Event *e) {
 }
 #endif
 
+#ifdef __ANDROID__
+// Settings > System > Driver variables, as this start has them: once, before anything loads a driver (SDL's window does)
+static char g_driver_env[sizeof g_settings.driver_env];
+const char *vk_driver_env_at_start(void) { return g_driver_env; }
+static void driver_env_apply(void) {
+    char text[sizeof g_driver_env], *p = text, *name, *value;
+    snprintf(g_driver_env, sizeof g_driver_env, "%s", g_settings.driver_env);
+    snprintf(text, sizeof text, "%s", g_driver_env);
+    while (driver_env_next(&p, &name, &value)) {
+        setenv(name, value, 1);
+        LOG("[vk] driver variable from the settings: %s=%s\n", name, value);
+    }
+}
+#endif
+
 void ui_window_init(void) {
     if (window) return;
     atexit(quick_exit_handler);
     settings_load();
     input_apply_background();  // controllers in the background: "Allow background inputs" (Controls tab)
 #ifdef __ANDROID__
+    driver_env_apply();
     // SDL marks the end of each poll with an event of its own, and on Android adding any event wakes the wait it is about
     // to start: SDL_WaitEventTimeout never slept, and ui_run kept a whole core busy (~1.5 ms a frame on a Retroid Pocket 6).
     SDL_SetHint(SDL_HINT_POLL_SENTINEL, "0");
