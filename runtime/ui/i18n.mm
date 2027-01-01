@@ -281,7 +281,7 @@ FontFile font_file(const char *path) {
     return files[path] = f;
 }
 
-// a script's font: the first file of these that exists (face: its index in a .ttc)
+// a script's font: the first file of these that exists and stb_truetype can read (face: its index in a .ttc)
 struct FontPick { const char *path; int face; };
 const FontPick k_cyrillic[] = {{"/System/Library/Fonts/Avenir Next.ttc", 2},  // (Demi Bold)
                                {"C:/Windows/Fonts/seguisb.ttf", 0}, {"C:/Windows/Fonts/segoeui.ttf", 0},
@@ -325,6 +325,23 @@ const FontPick k_korean[] = {{"/System/Library/Fonts/AppleSDGothicNeo.ttc", 4}, 
                              {"/system/fonts/NotoSansCJK-Regular.ttc", 1},  // (Android)
                              {"@NotoSansKR-Regular-Subset.ttf", 0}, {}};
 
+// stb_truetype reads glyphs from a "glyf" or a "CFF " table only. Newer Android's NotoSansCJK-Regular.ttc is a variable
+// font with "CFF2" ones, and ImGui asserts on a font stb can't read: the app closed at its start.
+bool readable(const FontFile &ff, int face) {
+    const unsigned char *d = (const unsigned char *)ff.data;
+    size_t size = (size_t)ff.size, at = 0;
+    auto u32 = [&](size_t o) { return (size_t)d[o] << 24 | (size_t)d[o + 1] << 16 | (size_t)d[o + 2] << 8 | d[o + 3]; };
+    if (size < 12) return false;
+    if (!memcmp(d, "ttcf", 4)) {
+        if ((size_t)face >= u32(8) || size < 16 + 4 * (size_t)face) return false;
+        at = u32(12 + 4 * (size_t)face);
+    }
+    if (at > size - 12) return false;
+    for (size_t n = (size_t)d[at + 4] << 8 | d[at + 5], t = at + 12; n && t + 16 <= size; n--, t += 16)
+        if (!memcmp(d + t, "glyf", 4) || !memcmp(d + t, "CFF ", 4)) return true;
+    return false;
+}
+
 bool pick(const FontPick *list, FontFile *out, int *face) {
     for (const FontPick *f = list; f->path; f++) {
         const char *path = f->path;
@@ -340,7 +357,7 @@ bool pick(const FontPick *list, FontFile *out, int *face) {
             path = res;
         }
         FontFile ff = font_file(path);
-        if (ff.data) return *out = ff, *face = f->face, true;
+        if (ff.data && readable(ff, f->face)) return *out = ff, *face = f->face, true;
     }
     return false;
 }
