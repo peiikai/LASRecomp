@@ -20,7 +20,8 @@ int android_import_game(const char *uri, const char *dst, void (*progress)(uint6
 // cancelled, NULL when no picker could open.
 void android_pick_files(void (*done)(void *userdata, const char *const *files, int filter));
 
-// Calls the activity's method of that name, without arguments (pickDriver, useSystemDriver, restartApp). False: none.
+// Calls the activity's method of that name, without arguments (pickDriver, useSystemDriver, restartApp, workStarted,
+// workEnded). False: none.
 bool android_call(const char *method);
 // done(result) on another thread when a driver package was picked (pickDriver) or the system's chosen again
 // (useSystemDriver): the package's name, "-" for the system's, "" when the file isn't a driver.
