@@ -283,7 +283,9 @@ FontFile font_file(const char *path) {
 }
 
 // a script's font: the first file of these that exists and stb_truetype can read (face: its index in a .ttc)
-struct FontPick { const char *path; int face; };
+// shrink: how much smaller than its size to draw it, 0 for not at all. stb_truetype sizes a font by its ascent minus
+// descent: that is 1.448 em in Noto Sans CJK, but 1 em in BIZ UDPGothic, whose letters came out 1.448 times as large
+struct FontPick { const char *path; int face; float shrink; };
 const FontPick k_cyrillic[] = {{"/System/Library/Fonts/Avenir Next.ttc", 2},  // (Demi Bold)
                                {"C:/Windows/Fonts/seguisb.ttf", 0}, {"C:/Windows/Fonts/segoeui.ttf", 0},
                                {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0},
@@ -296,7 +298,7 @@ const FontPick k_japanese[] = {{"/System/Library/Fonts/ヒラギノ丸ゴ ProN W
                                {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0},
                                {"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 0},
                                {"/system/fonts/NotoSansCJK-Regular.ttc", 0},  // (Android)
-                               {"@BIZUDPGothic-Regular.ttf", 0}, {}};
+                               {"@BIZUDPGothic-Regular.ttf", 0, 1.448f}, {}};
 const FontPick k_hans[] = {{"/System/Library/Fonts/Hiragino Sans GB.ttc", 0}, {"C:/Windows/Fonts/msyh.ttc", 0},
                            {"/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc", 2},
                            {"/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc", 2},
@@ -358,7 +360,7 @@ bool readable(const FontFile &ff, int face) {
     return false;
 }
 
-bool pick(const FontPick *list, FontFile *out, int *face) {
+bool pick(const FontPick *list, FontFile *out, int *face, float *shrink = NULL) {
     for (const FontPick *f = list; f->path; f++) {
         const char *path = f->path;
         char res[1100];
@@ -373,7 +375,9 @@ bool pick(const FontPick *list, FontFile *out, int *face) {
             path = res;
         }
         FontFile ff = font_file(path);
-        if (ff.data && readable(ff, f->face)) return *out = ff, *face = f->face, true;
+        if (!ff.data || !readable(ff, f->face)) continue;
+        if (shrink) *shrink = f->shrink;
+        return *out = ff, *face = f->face, true;
     }
     return false;
 }
@@ -494,7 +498,8 @@ void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel, bool other_scri
     for (int i = 0; i < n; i++) {
         FontFile ff;
         int face;
-        if (!pick(order[i], &ff, &face)) continue;
+        float shrink;
+        if (!pick(order[i], &ff, &face, &shrink)) continue;
         std::vector<ImWchar> g;
         for (const ImWchar *q = all; q[0]; q += 2)
             for (unsigned c = q[0]; c <= q[1]; c++) {
@@ -530,6 +535,7 @@ void i18n_merge_fonts(ImFontAtlas *atlas, float size, float rel, bool other_scri
         // (down to the Latin letters' line by the size taken off a font that fills its em; not by the smaller size for
         // another script next to Latin capitals, whose glyphs then centre on the capitals - they sat 2-3 px low)
         cfg.GlyphOffset.y = order[i] == k_cyrillic ? 0 : size * (1 - r_own) * 0.35f;
+        if (shrink) r /= shrink;  // (the glyphs alone: they move down as far as Noto Sans CJK's)
         atlas->AddFontFromMemoryTTF(ff.data, ff.size, size * r, &cfg, own_ranges[i].data());
     }
 }
