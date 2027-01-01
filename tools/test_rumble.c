@@ -19,6 +19,9 @@ static void input_cursor_event(const SDL_Event *e);
 #define RT_ON_RESET(fn) static void fn(void)
 #undef SERVICE
 #define SERVICE(name, fn) static void fn(Service *s, IpcReq *req, IpcResp *resp)
+#define RUMBLE_DEVICE 1  // (Android's "Rumble on this device", with a fake motor)
+static unsigned hold;    // (Android's shortest time for a value; 0 elsewhere)
+#define RUMBLE_HOLD_MS hold
 #include "../runtime/hle/input.c"
 #include "../runtime/services/hid_set.c"
 #undef NDEBUG
@@ -40,6 +43,15 @@ bool SDL_RumbleGamepad(SDL_Gamepad *p, Uint16 l, Uint16 h, Uint32 ms) {
     assert(p == (SDL_Gamepad *)1); calls++; low = l; high = h; duration = ms;
     return supported;
 }
+// The controller's motors as SDL reports them, and the device's own motor
+static bool motors = true;
+static unsigned device_calls;
+static int device_amp, device_ms;
+SDL_PropertiesID SDL_GetGamepadProperties(SDL_Gamepad *p) { assert(p == (SDL_Gamepad *)1); return 1; }
+bool SDL_GetBooleanProperty(SDL_PropertiesID id, const char *name, bool d) {
+    assert(id == 1 && !strcmp(name, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN)); (void)d; return motors;
+}
+void android_vibrate(int amplitude, int ms) { device_calls++; device_amp = amplitude; device_ms = ms; }
 // Unrelated HID service cases in the same switch; never called by these tests.
 KEvent *kernel_create_event_pair(uint32_t *w, uint32_t *r) { abort(); }
 KSharedMem *kernel_create_shared_memory(uint64_t size, void (*on_map)(KSharedMem *), uint32_t *handle) { abort(); }
@@ -118,6 +130,44 @@ int main(void) {
     supported = false; single(handles[0], (RumbleValue){.low_amp=1});
     input_rumble_poll(); assert(rumble_warned); // graceful unsupported hardware
     input_rumble_reset(); assert(low == 0 && high == 0 && input_rumble_permitted());
-    puts("PASS: IPC, mapping, mixing, permission, renewal, stop, stall, focus/menu, reconnect, unsupported, reset");
+    assert(!device_calls);  // the device's motor: never while its setting is off (all of the above)
+
+    g_settings.rumble_phone = true; supported = true; rumble_frame_ms = ticks;
+    single(handles[0], (RumbleValue){.low_amp=1}); input_rumble_poll();
+    assert(low == 65535 && !device_calls);  // the controller has motors: only those
+    motors = false; ticks += 100; rumble_frame_ms = ticks; input_rumble_poll();
+    assert(device_calls == 1 && device_amp == 255 && device_ms == 250);  // it has none: the device's
+    motors = true; ticks += 10; input_rumble_poll(); assert(device_calls == 2 && device_amp == 0);  // it has again: stopped
+    input_rumble_stop(); pad = NULL; calls = 0; device_calls = 0; rumble_frame_ms = ticks;
+    single(handles[0], (RumbleValue){.low_amp=.25f, .high_amp=.5f}); input_rumble_poll();
+    assert(device_calls == 1 && device_amp == 128 && device_ms == 250);  // no controller: the stronger of the two
+    ticks += 50; input_rumble_poll(); assert(device_calls == 1);
+    ticks += 50; input_rumble_poll(); assert(device_calls == 2 && device_amp == 128);  // renewal
+    g_settings.rumble_strength = 25; input_rumble_poll(); assert(device_calls == 3 && device_amp == 32);
+    g_settings.rumble_strength = 100;
+    single(handles[0], (RumbleValue){.low_amp=1e-5f}); input_rumble_poll(); assert(device_amp == 1);  // (0 would stop it)
+    single(handles[0], (RumbleValue){0}); input_rumble_poll(); assert(device_amp == 0);
+    device_calls = 0; ticks += 100; input_rumble_poll(); assert(!device_calls);  // stopped once
+    single(handles[0], (RumbleValue){.low_amp=1}); input_rumble_poll(); assert(device_amp == 255);
+    menu = true; input_rumble_poll(); assert(device_amp == 0); menu = false;
+    single(handles[0], (RumbleValue){.low_amp=1}); input_rumble_poll(); assert(device_amp == 255);
+    ticks += 300; input_rumble_poll(); assert(device_amp == 0);  // stall watchdog
+    rumble_frame_ms = ticks; single(handles[0], (RumbleValue){.low_amp=1}); input_rumble_poll();
+    assert(device_amp == 255); input_rumble_stop(); assert(device_amp == 0 && !calls);
+
+    // Android: a value plays at least 40 ms, then the strongest since goes out
+    hold = 40; g_settings.rumble_phone = false; pad = (SDL_Gamepad *)1; ticks += 1000; rumble_frame_ms = ticks;
+    single(handles[0], (RumbleValue){.low_amp=.5f}); input_rumble_poll(); assert(low == 32768);  // the first at once
+    before = calls;
+    single(handles[0], (RumbleValue){.low_amp=1}); ticks += 5; input_rumble_poll(); assert(calls == before);
+    single(handles[0], (RumbleValue){.high_amp=.25f}); ticks += 5; input_rumble_poll(); assert(calls == before);
+    single(handles[0], (RumbleValue){0}); ticks += 5; input_rumble_poll(); assert(calls == before);
+    ticks += 25; input_rumble_poll(); assert(calls == before + 1 && low == 65535 && high == 16384);  // the peaks
+    ticks += 39; input_rumble_poll(); assert(calls == before + 1);
+    ticks += 1; input_rumble_poll(); assert(calls == before + 2 && low == 0 && high == 0);  // then the stop
+    single(handles[0], (RumbleValue){.low_amp=1}); ticks += 40; input_rumble_poll(); assert(low == 65535);
+    menu = true; ticks += 1; input_rumble_poll(); assert(low == 0); menu = false;  // the menu stops it at once
+    ticks += 40; input_rumble_poll(); assert(low == 0);  // and nothing is left over
+    puts("PASS: IPC, mapping, mixing, permission, renewal, stop, stall, focus/menu, reconnect, unsupported, reset, device motor, hold");
     return 0;
 }

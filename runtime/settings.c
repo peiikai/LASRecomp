@@ -326,6 +326,7 @@ static bool settings_apply(const char *key, const char *val) {
         }
     }
     else if (!strcmp(key, "rumble")) g_settings.rumble = atoi(val) != 0;
+    else if (!strcmp(key, "rumble_phone")) g_settings.rumble_phone = atoi(val) != 0;
     else if (!strcmp(key, "rumble_strength")) g_settings.rumble_strength = atoi(val);
     else if (!strcmp(key, "controller_light")) g_settings.controller_light = atoi(val) != 0;
     else if (!strcmp(key, "background_input")) g_settings.bg_input = atoi(val) != 0;
@@ -657,6 +658,9 @@ static void write_settings(FILE *f) {
     }
     fprintf(f, "rumble = %d\n", g_settings.rumble);
     fprintf(f, "rumble_strength = %d\n", g_settings.rumble_strength);
+#ifdef __ANDROID__
+    fprintf(f, "rumble_phone = %d\n", g_settings.rumble_phone);
+#endif
     fprintf(f, "controller_light = %d\n", g_settings.controller_light);
     fprintf(f, "background_input = %d\n", g_settings.bg_input);
     fprintf(f, "hookshot_8way = %d\n", g_settings.hookshot_8way);

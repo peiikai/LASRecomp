@@ -189,6 +189,27 @@ public class LASRecompActivity extends SDLActivity {
         nativeDriverPicked("-");
     }
 
+    // ---- the device's own vibration motor (runtime/hle/input.c, "Rumble on this device"): amplitude 1-255 for ms, renewed
+    // from there while the game goes on, 0 stops it. As a game's vibration, not touch feedback: with the phone's touch
+    // vibration off, Xiaomi's system ignored that. From LASRecompAndroid by mamcjr (MIT).
+    private android.os.Vibrator vibrator;
+
+    private android.os.Vibrator vibrator() {
+        if (vibrator == null) vibrator = (android.os.Vibrator) getSystemService(VIBRATOR_SERVICE);
+        return vibrator;
+    }
+
+    public boolean hasVibrator() { return vibrator() != null && vibrator().hasVibrator(); }
+
+    public void vibrate(int amplitude, int ms) {
+        android.os.Vibrator v = vibrator();
+        if (v == null) return;
+        if (amplitude <= 0) { v.cancel(); return; }
+        int a = v.hasAmplitudeControl() ? Math.min(amplitude, 255) : android.os.VibrationEffect.DEFAULT_AMPLITUDE;
+        v.vibrate(android.os.VibrationEffect.createOneShot(ms, a), new android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_GAME).build());
+    }
+
     // ---- a Vulkan driver error that stops the app (runtime/platform/linux.c plat_fatal_notice). The driver is loaded
     // before the start screen, so its Settings rows can't be reached when it fails: this dialog chooses another
     // package, or goes back to the phone's own driver, and starts the app again; else it closes. Blocks the calling

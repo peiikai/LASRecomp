@@ -105,6 +105,27 @@ void android_driver_dialog_retry(bool on) {
     (*env)->DeleteLocalRef(env, act);
 }
 
+bool android_has_vibrator(void) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = (jobject)SDL_GetAndroidActivity();
+    if (!env || !act) return false;
+    jmethodID m = activity_method(env, act, "hasVibrator", "()Z");
+    bool has = m && (*env)->CallBooleanMethod(env, act, m);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env), has = false;
+    (*env)->DeleteLocalRef(env, act);
+    return has;
+}
+
+void android_vibrate(int amplitude, int ms) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = (jobject)SDL_GetAndroidActivity();
+    if (!env || !act) return;
+    jmethodID m = activity_method(env, act, "vibrate", "(II)V");
+    if (m) (*env)->CallVoidMethod(env, act, m, (jint)amplitude, (jint)ms);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    (*env)->DeleteLocalRef(env, act);
+}
+
 bool android_fetch(const char *url, const char *out, const char *user_agent) {
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();  // (attaches the update check's thread)
     jobject act = (jobject)SDL_GetAndroidActivity();

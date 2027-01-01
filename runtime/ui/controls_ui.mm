@@ -22,6 +22,9 @@ extern "C" {
 #include "../platform.h"
 #include "../input_bind.h"
 #include "../settings.h"
+#ifdef __ANDROID__
+#include "../platform/android_storage.h"  // (android_has_vibrator)
+#endif
 int input_pad_family(void);              // runtime/hle/input.c
 SDL_JoystickID input_active_pad(void);   // runtime/hle/input.c: the controller the game reads (0: none yet)
 #if PLAT_TOUCH
@@ -402,6 +405,15 @@ extern "C" void controls_tab_draw(float scale) {
         if (!g_settings.rumble) opt_disable_next(), opt_needs_next("Rumble");
         if (opt_choice("Intensity", &i, pct, 4, 3, "How strong the vibration is.", false))
             g_settings.rumble_strength = (i + 1) * 25;
+#ifdef __ANDROID__
+        static int motor = -1;
+        if (motor < 0) motor = android_has_vibrator();
+        if (motor) {  // (a tablet or handheld may have none)
+            if (!g_settings.rumble) opt_disable_next(), opt_needs_next("Rumble");
+            opt_toggle("Rumble on this device", &g_settings.rumble_phone, false,
+                       "The device itself vibrates when no controller is connected, or when the controller can't.");
+        }
+#endif
         opt_child_end();
     }
     opt_toggle("Controller light", &g_settings.controller_light, true, "The light bar shows Link's health.");

@@ -30,6 +30,10 @@ void android_on_driver(void (*done)(const char *result));
 bool android_driver_error_dialog(const char *text);
 void android_driver_dialog_retry(bool on);  // (the dialog's Close as "Try again": the start check)
 
+// The device's own vibration motor (runtime/hle/input.c, "Rumble on this device"): amplitude 1-255 for ms, 0 stops it.
+bool android_has_vibrator(void);
+void android_vibrate(int amplitude, int ms);
+
 // The start screen's update check: GET url (GitHub's JSON API, with that User-Agent) into the file out. Blocks; false
 // on any failure (the file is then gone).
 bool android_fetch(const char *url, const char *out, const char *user_agent);
