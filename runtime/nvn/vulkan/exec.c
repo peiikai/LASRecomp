@@ -2142,11 +2142,17 @@ static VkPipelineLayout make_layout(Prog *p, int nsets, VkShaderStageFlags s0, V
     // (lazy chunks, vertex / fragment: the storage buffers' chunks as push constants, shader.h GMEM_DIRECT_MAX)
     VkPushConstantRange gd = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16 * GMEM_DIRECT_MAX};
     bool direct = gm && gc_lazy && s1 == VK_SHADER_STAGE_FRAGMENT_BIT;
-    // (LARECOMP_VK_PUSH_CB: the shaders' promoted constant buffer words, ShaderInfo.npush: vertex from 0, fragment after)
+    // (LARECOMP_VK_PUSH_CB: the shaders' promoted constant buffer words, ShaderInfo.npush: vertex from 0, fragment after;
+    // lazy chunks: both after gd, in its range - a stage may be in one range only, and gd is for both)
     VkPushConstantRange pcr[2];
     uint32_t npcr = 0;
-    if (!direct && p->vi && p->vi->npush) pcr[npcr++] = (VkPushConstantRange){VK_SHADER_STAGE_VERTEX_BIT, 0, p->vi->npush * 4u};
-    if (!direct && p->fi && p->fi->npush) pcr[npcr++] = (VkPushConstantRange){VK_SHADER_STAGE_FRAGMENT_BIT, p->fi->push_base, p->fi->npush * 4u};
+    if (gc_lazy && s1 == VK_SHADER_STAGE_FRAGMENT_BIT) {
+        if (p->vi && p->vi->npush) gd.size = p->vi->push_base + p->vi->npush * 4u, direct = true;
+        if (p->fi && p->fi->npush) gd.size = p->fi->push_base + p->fi->npush * 4u, direct = true;
+    } else {
+        if (p->vi && p->vi->npush) pcr[npcr++] = (VkPushConstantRange){VK_SHADER_STAGE_VERTEX_BIT, 0, p->vi->npush * 4u};
+        if (p->fi && p->fi->npush) pcr[npcr++] = (VkPushConstantRange){VK_SHADER_STAGE_FRAGMENT_BIT, p->fi->push_base, p->fi->npush * 4u};
+    }
     VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = (uint32_t)nsets,
                                      .pSetLayouts = p->set_layout, .pushConstantRangeCount = direct ? 1 : npcr,
                                      .pPushConstantRanges = direct ? &gd : npcr ? pcr : NULL};
@@ -2253,12 +2259,15 @@ static bool translate_program_now(Prog *p) {
     // (LARECOMP_VK_PUSH_CB: the vertex shader's words first; vertex and fragment together within the device's limit,
     // which Vulkan only guarantees at 128 bytes, and at most 64 words)
     uint32_t pc_words = g_vk.props.limits.maxPushConstantsSize / 4;
-    maxwell_push_base = 0, maxwell_push_cap = pc_words < 64 ? pc_words : 64;
+    // (lazy chunks: after the first bytes, which are gmem_chunk_bind's in every program where either stage uses global
+    // memory. Words placed there read the chunks' addresses instead: most of the picture black on Intel, as in #779)
+    const uint32_t push_start = maxwell_gmem_lazy ? 16 * GMEM_DIRECT_MAX : 0;
+    maxwell_push_base = push_start, maxwell_push_cap = pc_words < 64 ? pc_words : 64;
     p->vi = maxwell_translate((const uint8_t *)(uintptr_t)p->code[0], p->cmax[0], STAGE_VERTEX, &p->vkey);
     if (p->vi->msl) {
         p->fkey.vs_out_mask = p->vi->out_mask;
         maxwell_const_data = (const uint8_t *)(uintptr_t)(p->code[1] + p->cmax[1]), maxwell_const_size = p->cmax[1] != 0x10000 ? p->csize[1] : 0;
-        maxwell_push_base = p->vi->npush * 4u;  // (the fragment shader's words after them)
+        maxwell_push_base = push_start + p->vi->npush * 4u;  // (the fragment shader's words after them)
         p->fi = maxwell_translate((const uint8_t *)(uintptr_t)p->code[1], p->cmax[1], STAGE_FRAGMENT, &p->fkey);
     }
     maxwell_const_data = NULL, maxwell_const_size = 0;
@@ -7869,8 +7878,9 @@ static void draw_(CmdRec *r, bool indexed) {
             uint32_t o = si->push_off[i];
             pw[i] = r.addr && o + 4 <= (r.size ? r.size : 0x10000) ? *(const uint32_t *)(uintptr_t)(r.addr + o) : 0;  // (as cbuf_info)
         }
-        rec_CmdPushConstants(cb, pr->layout, sg ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT, si->push_base,
-                             si->npush * 4u, pw);
+        // (lazy chunks: one range for both stages, make_layout)
+        rec_CmdPushConstants(cb, pr->layout, (gc_lazy || !sg ? VK_SHADER_STAGE_VERTEX_BIT : 0) | (gc_lazy || sg ? VK_SHADER_STAGE_FRAGMENT_BIT : 0),
+                             si->push_base, si->npush * 4u, pw);
     }
     st.ubuf[0][0] = hud_ubuf;
     if (gc_shift && (pr->vi->uses_gmem || pr->fi->uses_gmem))

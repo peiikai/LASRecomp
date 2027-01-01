@@ -2154,8 +2154,8 @@ static bool glsl_early_tests(const Ctx *c) {
 // game's own) move into push constants: fast uniform registers instead of a uniform buffer load each (Mesa's PanVK
 // keeps no uniform buffer words in fast uniforms; ARM's driver promotes them itself). A read's weight is how often it
 // may run: x8 per enclosing loop, x1/2 per enclosing if / else (predicated instructions included). The vertex shader
-// takes up to 16 words from push offset 0, the fragment shader the rest of the 64 (PanVK's 256 bytes) after it: the
-// caller sets maxwell_push_base / maxwell_push_cap around each translation.
+// takes up to 16 words from push offset 0 (lazy chunks: after GDirect's 64 bytes), the fragment shader the rest of the
+// 64 (PanVK's 256 bytes) after it: the caller sets maxwell_push_base / maxwell_push_cap around each translation.
 uint32_t maxwell_push_base, maxwell_push_cap = 64;
 static void push_promote(Ctx *c, Str *body) {
     static int on = -1;
@@ -2226,7 +2226,7 @@ static void push_promote(Ctx *c, Str *body) {
     free(body->buf);
     *body = o;
     c->info->npush = (uint8_t)n;
-    c->info->push_base = c->stage == STAGE_VERTEX ? 0 : (uint16_t)maxwell_push_base;
+    c->info->push_base = (uint16_t)maxwell_push_base;
     for (int i = 0; i < n; i++) c->info->push_cb[i] = words[i].cb, c->info->push_off[i] = words[i].off;
 }
 
