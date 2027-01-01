@@ -26,6 +26,7 @@ void update_restart(void) {}
 #include <atomic>
 #include <chrono>
 #include <string>
+#include <thread>
 
 #include "platform.h"
 #include "update_core.h"
@@ -281,7 +282,6 @@ static std::string g_msg;
 static std::atomic<uint64_t> g_total{0};
 static std::string g_part;  // the file being downloaded (its size is the progress)
 static std::atomic<bool> g_cancel{false};
-static PlatProc g_curl;
 static std::string g_dir, g_name;
 
 static void set_status(int st, const std::string &msg) {
@@ -292,6 +292,8 @@ static void set_status(int st, const std::string &msg) {
 }
 
 // url -> path with curl (the update check's: macOS and Windows 10+ ship it; Linux: the system's). false: not there.
+// Only this thread touches the process: plat_proc_wait and plat_proc_kill both free it, so update_cancel just sets
+// g_cancel and the download is stopped here.
 static bool fetch(const std::string &url, const std::string &path, int max_secs) {
 #ifdef _WIN32
     const char *sr = getenv("SystemRoot");
@@ -305,13 +307,11 @@ static bool fetch(const std::string &url, const std::string &path, int max_secs)
     remove(path.c_str());
     PlatProc pr = plat_spawn(av, NULL, false);
     if (!pr) return false;
-    pthread_mutex_lock(&g_lock);
-    g_curl = pr;
-    pthread_mutex_unlock(&g_lock);
-    int rc = plat_proc_wait(pr, true);
-    pthread_mutex_lock(&g_lock);
-    g_curl = 0;
-    pthread_mutex_unlock(&g_lock);
+    int rc;
+    while ((rc = plat_proc_wait(pr, false)) < 0) {
+        if (g_cancel) { plat_proc_kill(pr); return false; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    }
     return rc == 0 && !g_cancel;
 }
 
@@ -433,12 +433,7 @@ void update_start(const char *tag, const char *platform, long long min_nightly_s
     else set_status(UPDATE_FAILED, "Couldn't start the update.");
 }
 
-void update_cancel(void) {
-    g_cancel = true;
-    pthread_mutex_lock(&g_lock);
-    if (g_curl) plat_proc_kill(g_curl);
-    pthread_mutex_unlock(&g_lock);
-}
+void update_cancel(void) { g_cancel = true; }  // (fetch stops curl; the update thread cleans up)
 
 int update_status(double *frac, char *msg, int n) {
     pthread_mutex_lock(&g_lock);

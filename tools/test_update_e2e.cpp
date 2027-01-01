@@ -4,6 +4,8 @@
 // Usage: test-update-e2e start <tag> <platform> <min nightly stamp> [restart]  |  boot [commit]  |  commit  |  available
 //   (start: TEST_START_SCREEN reaches the start screen again after the update, before TEST_LOCK_PROBE;
 //    commit: TEST_LOCK_PROBE says whether the lock is still held after it; TEST_BETWEEN runs, then a second start screen)
+//   (start: TEST_CANCEL=<n> cancels the download n times as it runs, each followed by a new start;
+//    the file TEST_STALL is removed before the last one)
 //   (TEST_VERSION: the version this "build" is; APPIMAGE: the file it updates; APPDIR + TEST_EXE: where it runs)
 #include <signal.h>
 #include <spawn.h>
@@ -13,23 +15,45 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <mutex>
+#include <set>
+
 #include "platform.h"
 #include "update.h"
 
 extern char **environ;
+// As on Windows, where plat_proc_wait (once it has ended) and plat_proc_kill free the process: using it after that,
+// or both doing it, ends the test.
+static std::mutex g_live_lock;
+static std::set<PlatProc> g_live;
+static void gone(PlatProc p) {
+    std::lock_guard<std::mutex> l(g_live_lock);
+    if (g_live.erase(p)) return;
+    printf("a process was waited for or killed after it was gone\n");
+    fflush(stdout);
+    _exit(99);
+}
 extern "C" {
 const char *larecomp_version(void) { return getenv("TEST_VERSION") ? getenv("TEST_VERSION") : "v1"; }
 PlatProc plat_spawn(const char *const argv[], const char *log_path, bool append_log) {
     (void)log_path, (void)append_log;
     pid_t pid;
-    return posix_spawn(&pid, argv[0], NULL, NULL, (char *const *)argv, environ) == 0 ? (PlatProc)pid : 0;
+    if (posix_spawn(&pid, argv[0], NULL, NULL, (char *const *)argv, environ) != 0) return 0;
+    std::lock_guard<std::mutex> l(g_live_lock);
+    g_live.insert((PlatProc)pid);
+    return (PlatProc)pid;
 }
 int plat_proc_wait(PlatProc p, bool block) {
-    int st;
-    if (waitpid((pid_t)p, &st, block ? 0 : WNOHANG) <= 0) return -1;
+    int st = 0;
+    if (waitpid((pid_t)p, &st, block ? 0 : WNOHANG) == 0) return -1;
+    gone(p);
     return WIFEXITED(st) ? WEXITSTATUS(st) : PLAT_PROC_SIGNALED + WTERMSIG(st);
 }
-void plat_proc_kill(PlatProc p) { kill((pid_t)p, SIGTERM); }
+void plat_proc_kill(PlatProc p) {
+    kill((pid_t)p, SIGKILL);
+    waitpid((pid_t)p, NULL, 0);
+    gone(p);
+}
 bool plat_exe_path(char *buf, size_t size) {  // (TEST_EXE: the program inside the "mounted AppImage", $APPDIR)
     return snprintf(buf, size, "%s", getenv("TEST_EXE") ? getenv("TEST_EXE") : "/nonexistent") > 0;
 }
@@ -67,10 +91,20 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(cmd, "start") && argc >= 5) {
-        update_start(argv[2], argv[3], atoll(argv[4]));
         char msg[256];
         double frac;
         int st;
+        for (int i = getenv("TEST_CANCEL") ? atoi(getenv("TEST_CANCEL")) : 0; i > 0; i--) {
+            update_start(argv[2], argv[3], atoll(argv[4]));
+            while ((st = update_status(&frac, msg, sizeof msg)) == UPDATE_RUNNING && strcmp(msg, "Downloading")) usleep(1000);
+            usleep(i % 4 * 20000);  // (right away too, before curl runs)
+            update_cancel();
+            int ms = 0;
+            while ((st = update_status(&frac, msg, sizeof msg)) == UPDATE_RUNNING && ms < 3000) usleep(1000), ms++;
+            printf("%s: %s\n", st == UPDATE_FAILED && ms < 2000 ? "cancelled" : "not cancelled", msg);
+        }
+        if (const char *stall = getenv("TEST_STALL")) remove(stall);
+        update_start(argv[2], argv[3], atoll(argv[4]));
         while ((st = update_status(&frac, msg, sizeof msg)) == UPDATE_RUNNING) usleep(20000);
         printf("%s: %s\n", st == UPDATE_DONE ? "done" : "failed", msg);
         fflush(stdout);
