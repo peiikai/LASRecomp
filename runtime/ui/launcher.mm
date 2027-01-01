@@ -2312,6 +2312,7 @@ extern "C" uint32_t vk_gpu_vendor(void);  // runtime/nvn/vulkan/device.c
 extern "C" const char *vk_gpu_name(void);
 extern "C" const char *vk_driver_info(void);
 extern "C" const char *vk_driver_package(void);  // runtime/nvn/vulkan/android_driver.c
+extern "C" const char *vk_driver_env_at_start(void);  // runtime/nvn/vulkan/device.c
 static void driver_rows(void) {
     android_on_driver(driver_picked);
     auto base = [](const char *p) { const char *s = p ? strrchr(p, '/') : NULL; return std::string(s ? s + 1 : p ? p : ""); };
@@ -2356,6 +2357,19 @@ static void driver_rows(void) {
     if (!want.empty() && opt_action("Use the phone's own driver", "", "Goes back to the phone's own Vulkan driver. "
                                     "ReAwakening restarts to use it.", true))
         android_call("useSystemDriver");
+    static char vars[sizeof g_settings.driver_env];  // (typed here: the setting changes only when it's confirmed)
+    if (!opt_text_editing("Driver variables")) strlcpy(vars, g_settings.driver_env, sizeof vars);
+    if (opt_text("Driver variables", vars, sizeof vars, "None",
+                 "The driver's own switches, written as NAME=value with a space between them, for example TU_DEBUG=nolrz. "
+                 "A known one can work around a driver bug. Leave it empty if you don't know any. ReAwakening restarts to "
+                 "use them.") && strcmp(vars, g_settings.driver_env)) {
+        strlcpy(g_settings.driver_env, vars, sizeof g_settings.driver_env);
+        settings_save();
+        if (strcmp(vars, vk_driver_env_at_start())) {
+            stop_background_prep();
+            android_call("restartApp");
+        }
+    }
 }
 #endif
 

@@ -53,6 +53,9 @@ fails (or, worse, Gradle quietly keeps the old library).
   (`runtime/nvn/vulkan/android_driver.c`). A replacement driver has to talk to the phone's own kernel
   driver: Turnip does on Adreno, and on Mali MaliSX2 and the PanVK builds made for Android do. A package that offers no
   GPU falls back to the system's driver.
+- Settings > System > Driver variables sets the driver's own environment variables (`TU_DEBUG=nolrz`) at the app's
+  start, before a driver loads (`runtime/nvn/vulkan/driver_env.h`); the log names each one. They are the `driver_env`
+  line of `larecomp.ini`: if one stops the app from starting, empty that line.
 - Phones under 10 GB of RAM don't import the guest heap; shader memory goes through copies. The CPU and GPU still
   overlap on that path (the GPU's stores reach guest memory a frame later, and the CPU's writes win where both wrote).
 - Some drivers list no BC6H / BC7 (Samsung's Xclipse): those textures are decoded on the CPU, as ASTC is in the
