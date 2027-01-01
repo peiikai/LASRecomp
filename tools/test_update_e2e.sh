@@ -13,7 +13,8 @@ ROOT=$(pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/lasrecomp-e2e.XXXXXX")
 PORT=$((20000 + RANDOM % 20000))
 SERVER=
-cleanup() { [ -n "$SERVER" ] && kill "$SERVER" 2>/dev/null; chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"; }
+SLOW=
+cleanup() { [ -n "$SERVER" ] && kill "$SERVER" 2>/dev/null; [ -n "$SLOW" ] && kill "$SLOW" 2>/dev/null; chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 fails=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
@@ -156,6 +157,30 @@ check "own update: a later start screen keeps the update thread's lock" 'TEST_ST
 fresh
 mkdir -p "$T/app1/.lasrecomp-update" && echo theirs > "$T/app1/.lasrecomp-update/state"
 check "an update while another copy has it: refused, its work kept" '! held "$T/app" start nightly $PLAT 202611151000 > "$T/out" 2>&1; grep -q "Another copy" "$T/out" && is_v1 && [ "$(cat "$T/app1/.lasrecomp-update/state")" = theirs ]'
+
+# cancelled while downloading, from a server that stalls them halfway while $T/stall exists: each stops at once,
+# nothing stays behind, and the next update in the same session installs
+cat > "$T/slow.py" <<'EOP'
+import http.server, os, sys, time
+class H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if not self.path.endswith(".AppImage") or not os.path.exists(sys.argv[2]): return super().do_GET()
+        self.send_response(200)
+        self.send_header("Content-Length", str(os.path.getsize(self.translate_path(self.path))))
+        self.end_headers()
+        self.wfile.write(b"#!")
+        self.wfile.flush()
+        time.sleep(60)
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+EOP
+(cd "$T/srv" && exec python3 "$T/slow.py" $((PORT + 1)) "$T/stall" >/dev/null 2>&1) &
+SLOW=$!
+for _ in $(seq 50); do curl -fs "http://127.0.0.1:$((PORT + 1))/nightly/update-$PLAT.txt" >/dev/null && break; sleep 0.1; done
+fresh
+touch "$T/stall"
+check "cancelled downloads stop at once, the next update installs" 'TEST_CANCEL=8 TEST_STALL="$T/stall" LARECOMP_UPDATE_URL=http://127.0.0.1:$((PORT + 1)) app start nightly $PLAT 202611151000; [ "$(grep -c "^cancelled: Cancelled" "$T/out")" = 8 ] && grep -q "^done" "$T/out" && is_v2'
+check "no curl left from a cancelled download" '! pgrep -f "curl .*127.0.0.1:$((PORT + 1))/" >/dev/null'
 
 # failures: nothing changes, nothing left behind
 fails_clean() { ! app "$@" && grep -q "^failed" "$T/out" && is_v1 && [ ! -e "$T/app1/.lasrecomp-update" ]; }
